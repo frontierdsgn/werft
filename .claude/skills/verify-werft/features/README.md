@@ -39,6 +39,8 @@ evidence and cleanup.
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
 - [Check a site](./cli-check.md): `werft check` passes, reports a broken link with its source, leaves
   the output alone. Journey `journeys/cli-check.mjs`.
+- [Reload a site during development](./dev-reload.md): source edits refresh the site and editor,
+  and a broken theme can be fixed without restarting. Journey `journeys/dev-reload.mjs`.
 - [Publish to PHP web space](./publish-php.md): `werft publish` to `werft-publish.php`, incremental,
   foreign files kept, code refused. Journey `journeys/publish-php.mjs` (needs PHP).
 - [Users and roles](./users-roles.md): sign-in per role, what an editor and an author may change. No

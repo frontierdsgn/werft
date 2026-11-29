@@ -23,7 +23,10 @@ before(async () => {
   ({ server } = await serve({ dir: root, port: 0, secret: 'x'.repeat(32), log: () => {} }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(() => server?.close());
+after(() => {
+  server?.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
 
 test('sends e-mail only through a driver: werft dev passes log, werft serve none', async () => {
   const status = async (url) => (await (await fetch(`${url}/api/werft/status`)).json()).mail;
@@ -58,5 +61,90 @@ test('a page lives at its clean address, and its old .html address redirects the
   for (const [address, location] of [['/kontakt.html', '/kontakt/'], ['/kontakt', '/kontakt/']]) {
     const response = await fetch(`${base}${address}`, { redirect: 'manual' });
     assert.deepEqual([response.status, response.headers.get('location')], [301, location], address);
+  }
+});
+
+test('dev rebuilds and signals browsers after source edits, including recovery from a broken theme', async (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-dev-'));
+  let dev;
+  t.after(() => {
+    dev?.close();
+    fs.rmSync(site, { recursive: true, force: true });
+  });
+  const put = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(site, file)), { recursive: true });
+    fs.writeFileSync(path.join(site, file), text);
+  };
+  const config = (output) => `export default { theme: './theme/index.js', output: '${output}', content: 'data' };`;
+  put('package.json', '{"type":"module"}');
+  put('werft.config.js', config('_site'));
+  put('theme/index.js', "import { renderPage } from './layout.js'; export default { renderPage, staticDir: 'static' };");
+  const layout = (suffix) => `export const renderPage = (page, ctx) => ctx.html\`<title>\${page.title} ${suffix}</title>\`;`;
+  put('theme/layout.js', 'export const renderPage = ;');
+  put('static/style.css', 'body { color: red }');
+  put('data/pages/index.json', '{"title":"Start","status":"published"}');
+  execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: site });
+  const logs = [];
+  dev = await serve({ dir: site, port: 0, secret: 'x'.repeat(32), dev: true, log: (line) => logs.push(line) });
+  const url = `http://127.0.0.1:${dev.server.address().port}`;
+  const get = async (address = '/') => (await fetch(url + address)).text();
+  const events = await fetch(url + '/_werft/dev/events', { signal: AbortSignal.timeout(10000) });
+  const reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  async function next() {
+    while (!pending.includes('\n\n')) {
+      const { value, done } = await reader.read();
+      assert.ok(!done, 'the reload stream ended');
+      pending += value;
+    }
+    const end = pending.indexOf('\n\n');
+    const state = JSON.parse(pending.slice('data: '.length, end));
+    pending = pending.slice(end + 2);
+    return state;
+  }
+  try {
+    assert.match(events.headers.get('content-type'), /text\/event-stream/);
+    assert.match((await next()).error, /Unexpected token/);
+    const unavailable = await fetch(url + '/');
+    assert.equal(unavailable.status, 503);
+    assert.match(await unavailable.text(), /dev\/client\.js/);
+    put('theme/layout.js', layout('before'));
+    const initial = await next();
+    assert.equal(initial.error, null);
+    assert.match(await get(), /<title>Start before<\/title>/);
+    assert.match(await get(), new RegExp(`data-view="page" data-revision="${initial.page}"`));
+    assert.match(await get('/admin/'), new RegExp(`data-view="admin" data-revision="${initial.admin}"`));
+    assert.doesNotMatch(fs.readFileSync(path.join(site, '_site/index.html'), 'utf8'), /dev\/client/);
+
+    put('theme/layout.js', 'export const renderPage = ;');
+    const broken = await next();
+    assert.match(broken.error, /Unexpected token/);
+    assert.equal(broken.page, initial.page);
+    assert.match(await get(), /<title>Start before<\/title>/);
+    assert.ok(logs.some((line) => line.startsWith('Build failed:')));
+
+    put('theme/replacement.js', layout('after'));
+    fs.renameSync(path.join(site, 'theme/replacement.js'), path.join(site, 'theme/layout.js'));
+    const repaired = await next();
+    assert.equal(repaired.error, null);
+    assert.notEqual(repaired.page, initial.page);
+    assert.notEqual(repaired.admin, initial.admin);
+    assert.match(await get(), /<title>Start after<\/title>/);
+
+    put('static/style.css', 'body { color: green }');
+    await next();
+    assert.equal(await get('/style.css'), 'body { color: green }');
+
+    put('data/pages/index.json', '{"title":"Changed","status":"published"}');
+    await next();
+    assert.match(await get(), /<title>Changed after<\/title>/);
+
+    put('werft.config.js', config('public'));
+    await next();
+    assert.equal((await fetch(url + '/admin/')).status, 200);
+    assert.ok(fs.existsSync(path.join(site, 'public/index.html')));
+    assert.equal((await fetch(base + '/_werft/dev/events')).status, 404);
+  } finally {
+    await reader.cancel();
   }
 });

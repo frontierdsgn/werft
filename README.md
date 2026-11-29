@@ -297,6 +297,11 @@ npx werft secret               # a random secret for WERFT_SECRET / WERFT_PUBLIS
 npx werft publish [dir]        # send the build to werft-publish.php
 ```
 
+`werft dev` rebuilds when you save changes to the theme, its static files, content or
+`werft.config.js`. Open pages and the editor refresh automatically. The editor waits while you
+have unsaved changes. Build errors appear in the browser and terminal, and the next successful
+build refreshes the page.
+
 ### Checking a site
 
 `werft check` builds the site into a temporary directory (the output directory stays as it is) and

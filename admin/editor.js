@@ -1208,6 +1208,7 @@ document.addEventListener('keydown', (event) => {
   shortcuts(event, false);
 });
 window.addEventListener('beforeunload', (event) => { if (isDirty()) event.preventDefault(); });
+document.addEventListener('werft:reload', (event) => { if (saving || isDirty()) event.preventDefault(); });
 $('#ve-stage').addEventListener('mouseleave', () => { hover = {}; paint(); });
 
 // ---- Sidebar: everything that can be opened, the same in both views ----
