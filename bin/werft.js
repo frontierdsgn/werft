@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { buildToDisk, fsStore, loadSite } from '../lib/node.js';
+import { raw } from '../lib/html.js';
 import { USERS_FILE, hashPassword, parseUsers, serializeUsers, findUser } from '../gateway/auth.js';
 import { ROLES } from '../gateway/roles.js';
 
@@ -69,13 +70,19 @@ const commands = {
     }
     const contentFindings = checkContent({ site, theme, sources });
     printFindings(contentFindings);
-    if (contentFindings.some((f) => f.severity === 'error')) {
+    const printSummary = (errors, warnings, pages, files) => console.log(`${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'} in ${pages} pages and ${files} files, checked in ${Date.now() - started} ms`);
+    const schemaErrors = contentFindings.filter((f) => f.severity === 'error').length;
+    if (schemaErrors) {
+      printSummary(schemaErrors, contentFindings.length - schemaErrors, 0, 0);
       process.exitCode = 1;
       return;
     }
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'werft-check-'));
     try {
-      const result = await buildToDisk(dir, { out: path.join(tmp, 'site'), now: option('now') ? new Date(option('now')) : undefined });
+      const result = await buildToDisk(dir, {
+        out: path.join(tmp, 'site'), now: option('now') ? new Date(option('now')) : undefined,
+        renderUnknownBlock: () => raw(''),
+      });
       const files = [];
       for (const rel of await fsStore(result.outDir).list('')) {
         const file = path.join(result.outDir, rel);
@@ -91,7 +98,7 @@ const commands = {
       const errors = findings.filter((f) => f.severity === 'error').length;
       const warnings = findings.length - errors + contentFindings.length;
       const failed = errors + (args.includes('--strict') ? warnings : 0);
-      console.log(`${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'} in ${pages} pages and ${files.length} files, checked in ${Date.now() - started} ms`);
+      printSummary(errors, warnings, pages, files.length);
       if (failed) process.exitCode = 1;
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });

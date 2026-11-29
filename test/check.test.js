@@ -173,7 +173,7 @@ function site(t, { content = {}, config = '', theme = '' } = {}) {
   write('theme/index.js', [
     "const md = (s, ctx) => ctx.md(s);",
     'export default {',
-    '  blocks: { text: { label: "Text", fields: [{ name: "body", widget: "richtext" }], render: (s, ctx) => ctx.html`<section>${md(s.body, ctx)}</section>` } },',
+    '  blocks: { text: { label: "Text", fields: [{ name: "body", widget: "richtext" }, { name: "image", widget: "object", fields: [{ name: "src", widget: "image" }, { name: "alt", widget: "string" }] }], render: (s, ctx) => ctx.html`<section>${md(s.body ?? "", ctx)}</section>` } },',
     '  menus: { main: "Haupt" },',
     '  renderPage: (page, ctx) => ctx.html`<title>${page.title}</title><nav>${ctx.menu("main").items.map((i) => ctx.html`<a href="${i.url}">${i.label}</a>`)}</nav>${ctx.blocks(page.sections)}`,',
     theme,
@@ -202,8 +202,8 @@ test('werft check reports removed blocks and incompatible fields across the stor
       'copy/pages/index.json': { title: 'Home', sections: [{ type: 'removed' }, { type: 'text', oldBody: 'Hidden' }] },
       'copy/en/pages/draft.json': { title: 'Draft', status: 'draft', sections: [{ type: 'text', body: true }] },
       'copy/en/patterns/banner.json': { title: 'Banner', sections: [{ type: 'removed' }] },
-      'copy/en/forms/contact.json': { receive: false, headline: '  ' },
-      'copy/posts/story.json': { links: [{ url: '' }], tags: ['one', 2] },
+      'copy/en/forms/contact.json': { receive: false, headline: 7 },
+      'copy/posts/story.json': { links: [{ url: {} }], tags: ['one', 2] },
       'copy/settings/site.json': { title: 'Site', oldColour: 'red' },
       'copy/en/settings/site.json': { lang: 'en', title_suffix: null },
       'copy/en/settings/menus.json': { main: { items: [{ label: 'Home', url: 6 }] }, oldMenu: {} },
@@ -214,6 +214,7 @@ test('werft check reports removed blocks and incompatible fields across the stor
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.equal(result.stderr, '');
   assert.match(result.stdout, /error schema: Den Abschnitt „removed“ gibt es in diesem Design nicht\./);
+  assert.match(result.stdout, /11 errors, 0 warnings in 0 pages and 0 files, checked in \d+ ms/);
   assert.deepEqual(result.stdout.split('\n').filter((line) => line.startsWith('  at ')), [
     '  at copy/en/forms/contact.json (headline)',
     '  at copy/en/pages/draft.json (sections[0].body)',
@@ -223,11 +224,37 @@ test('werft check reports removed blocks and incompatible fields across the stor
     '  at copy/old-posts/story.json',
     '  at copy/pages/index.json (sections[0].type)',
     '  at copy/pages/index.json (sections[1].oldBody)',
-    '  at copy/pages/index.json (sections[1].body)',
     '  at copy/posts/story.json (links[0].url)',
     '  at copy/posts/story.json (tags[1])',
     '  at copy/settings/site.json (oldColour)',
   ]);
+});
+
+test('werft check accepts empty fields and a new section as the editor saves them', (t) => {
+  const root = site(t, { content: {
+    'content/pages/index.json': JSON.stringify({ title: 'Home', sections: [
+      { type: 'text' },
+      { type: 'text', body: '', image: { src: '', alt: '' } },
+    ] }),
+  } });
+  const result = werft('check', root, '--strict');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /0 errors, 0 warnings in 1 pages/);
+});
+
+test('werft check skips a removed block during its temporary build with schema warnings or off', (t) => {
+  const content = { 'content/pages/index.json': JSON.stringify({ title: 'Home', sections: [{ type: 'gone' }] }) };
+  const warning = site(t, { content, config: ", check: { rules: { schema: 'warning' } }" });
+  const result = werft('check', warning);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /warning schema: Den Abschnitt „gone“ gibt es in diesem Design nicht\.\n  at content\/pages\/index\.json \(sections\[0\]\.type\)/);
+  assert.match(result.stdout, /0 errors, 1 warning in 1 pages/);
+  assert.equal(werft('check', warning, '--strict').status, 1);
+  assert.match(werft('build', warning).stderr, /Unknown block type "gone" on index/);
+
+  const off = werft('check', site(t, { content, config: ", check: { rules: { schema: 'off' } }" }), '--strict');
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+  assert.match(off.stdout, /0 errors, 0 warnings in 1 pages/);
 });
 
 test('schema severity follows check.rules and --strict', (t) => {
