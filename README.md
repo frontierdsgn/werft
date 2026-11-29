@@ -100,6 +100,23 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
   anchor) open a small dialog; "Abschnitt bearbeiten" shows all fields of a section as a form.
   Layout follows the theme: no free positioning or resizing. Behind the lock ("Layout gesperrt")
   sections and list items can be added, duplicated, moved and removed. Desktop and mobile width.
+- Links: "Link" in the bar of rich text, and "Link auswählen …" beside the address of a link field
+  (`fields.link()`, menu items, a theme's own text field with `link: true`), open a dialog that
+  chooses where the link leads, by keyboard too: a page or post in the language of the entry being
+  edited (searched by title; posts of post types with pages), a document from "Bilder und Dateien",
+  a place on the page shown (an element with an `id`), a phone number, an e-mail address or another
+  website. It stores what the build already resolves: a page or post as a link in the content
+  names it from where the entry is read ([Addresses](#addresses): `kontakt.html`, the post type's
+  `url` such as `termine/fest.html`, `../kontakt.html` on a post's page, a post's address in folder
+  form relative to the entry's page), a document as its site path (`assets/files/preise.pdf`; a
+  theme writes it outside Markdown with `ctx.url()`), `#anfrage`, `tel:+49301234567` (spaces,
+  separators and `(0)` dropped, `00` as `+`), `mailto:info@beispiel.de` and `https://…`
+  (`www.beispiel.de` gets `https://`; `javascript:` and every other scheme are refused). "In neuem
+  Fenster öffnen", for another website only, writes the link in rich text as `<a …
+  target="_blank" rel="noopener">`, and in a link field or menu item stores `new_window: true`
+  beside the address (`fields.newWindow()`, part of `fields.link()`), which the theme renders as
+  `target="_blank" rel="noopener"`. A field's address can still be typed; an unchanged safe address
+  (`kontakt/`) stays as it is.
 - Both: undo and redo (Ctrl+Z, Ctrl+Y); "Speichern" (Ctrl+S) writes every changed file and upload in
   one commit. "Benutzer" (administrators only) changes users at once, without "Speichern".
 - "Mein Konto" (every role): one's own name, the [admin's language](#the-admins-language), one's

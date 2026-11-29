@@ -1,10 +1,19 @@
 // Rich text in the visual editor: an editable element holds the HTML that the site's Markdown
 // renders, and its content is turned back into Markdown on every change. Only what the CMS's
 // rich-text field offers survives: paragraphs, line breaks, bold, italic, links, headings, lists.
-import { markdown } from 'werft';
+import { markdown, escape } from 'werft';
 import { t } from './i18n.js';
 
 const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'section', 'article']);
+
+// A link in Markdown: [text](address), the address in <…> where it has spaces or brackets, so it
+// stays as it is. A link that opens in a new window is written as HTML, which Markdown keeps.
+function linkMarkdown(a, inner) {
+  const href = a.getAttribute('href') ?? '';
+  if (a.getAttribute('target') === '_blank') return `<a href="${escape(href)}" target="_blank" rel="noopener">${inner}</a>`;
+  const safe = href.replace(/[<>]/g, encodeURIComponent);
+  return `[${inner}](${/[\s()\\]/.test(safe) ? `<${safe}>` : safe})`;
+}
 
 function inline(node) {
   let out = '';
@@ -17,7 +26,7 @@ function inline(node) {
     else if (!inner.trim()) out += inner;
     else if (name === 'strong' || name === 'b') out += `**${inner}**`;
     else if (name === 'em' || name === 'i') out += `*${inner}*`;
-    else if (name === 'a') out += `[${inner}](${child.getAttribute('href') ?? ''})`;
+    else if (name === 'a') out += linkMarkdown(child, inner);
     else if (BLOCKS.has(name)) out += `\n${inner}\n`;
     else out += inner;
   }
@@ -62,17 +71,68 @@ export function editableAsRich(value) {
   return markdown(toMarkdown(new DOMParser().parseFromString(html, 'text/html').body)) === html;
 }
 
+// The address, window and rel of each link in the HTML the Markdown `value` renders, in order. The
+// address is as written (Markdown renders "a b.pdf" as "a%20b.pdf").
+export function storedLinks(value) {
+  const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const written = (href) => { try { return decodeURI(href); } catch { return href; } };
+  return [...markdown(value).matchAll(/<a\b([^>]*)>/g)].map(([, attributes]) => Object.fromEntries(
+    [...attributes.matchAll(/([a-z-]+)="([^"]*)"/g)].filter(([, name]) => ['href', 'target', 'rel'].includes(name))
+      .map(([, name, v]) => [name, name === 'href' ? written(decode(v)) : decode(v)])));
+}
+
+// The page shows links as they lead from it (../kontakt/, a file not yet saved); while its text is
+// edited, they hold what the content stores (kontakt.html), so they are kept as they were.
+export function restoreLinks(element, value) {
+  const stored = storedLinks(value);
+  const shown = [...element.querySelectorAll('a')];
+  if (stored.length !== shown.length) return;
+  shown.forEach((a, i) => {
+    for (const name of ['href', 'target', 'rel']) {
+      if (stored[i][name] === undefined) a.removeAttribute(name); else a.setAttribute(name, stored[i][name]);
+    }
+  });
+}
+
+const setWindow = (a, newWindow) => {
+  if (newWindow) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); } else { a.removeAttribute('target'); a.removeAttribute('rel'); }
+};
+
+// Opens the link dialog (pickLink(current, { newWindow }) → { href, text, newWindow } | null) for
+// the selected text in `doc` and links it, changes or removes its link, or inserts a new link where
+// nothing is selected. Returns false when nothing changed.
+async function link(doc, pickLink) {
+  const selection = doc.getSelection();
+  const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+  const node = range?.commonAncestorContainer;
+  const element = node?.nodeType === 1 ? node : node?.parentElement;
+  const editable = element?.closest('[contenteditable="true"]');
+  if (!editable) return false;
+  const anchor = element.closest('a[href]');
+  const picked = await pickLink(anchor?.getAttribute('href') ?? '', { newWindow: anchor?.getAttribute('target') === '_blank' });
+  if (!editable.isConnected) return false;
+  editable.focus();
+  if (picked && anchor?.isConnected) range.selectNodeContents(anchor);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  if (!picked) return false;
+  if (!picked.href) { doc.execCommand('unlink'); return true; }
+  if (range.collapsed) doc.execCommand('insertHTML', false, `<a href="${escape(picked.href)}"${picked.newWindow ? ' target="_blank" rel="noopener"' : ''}>${escape(picked.text || picked.href)}</a>`);
+  else doc.execCommand('createLink', false, picked.href);
+  for (const a of editable.querySelectorAll('a[href]')) {
+    if (a.getAttribute('href') === picked.href && selection.containsNode(a, true)) setWindow(a, picked.newWindow);
+  }
+  return true;
+}
+
 // A small formatting bar for an editable element in `doc` (the page frame or the editor itself).
-export function formatBar(doc, onChange) {
+export function formatBar(doc, onChange, pickLink) {
   const bar = document.createElement('div');
   bar.className = 've-format';
   const commands = [
     [t('format.bold'), t('format.boldTitle'), () => doc.execCommand('bold'), 've-fmt-bold'],
     [t('format.italic'), t('format.italicTitle'), () => doc.execCommand('italic'), 've-fmt-italic'],
-    [t('format.link'), t('format.linkTitle'), () => {
-      const url = prompt(t('format.linkPrompt'));
-      if (url) doc.execCommand('createLink', false, url);
-    }],
+    [t('format.link'), t('format.linkTitle'), () => link(doc, pickLink)],
     [t('format.heading'), t('format.headingTitle'), () => doc.execCommand('formatBlock', false, 'h2')],
     [t('format.subheading'), t('format.subheadingTitle'), () => doc.execCommand('formatBlock', false, 'h3')],
     [t('format.paragraph'), t('format.paragraphTitle'), () => doc.execCommand('formatBlock', false, 'p')],
@@ -87,7 +147,7 @@ export function formatBar(doc, onChange) {
     if (className) button.className = className;
     // The selection stays in the edited element while the button is pressed.
     button.addEventListener('mousedown', (event) => event.preventDefault());
-    button.addEventListener('click', () => { run(); onChange(); });
+    button.addEventListener('click', async () => { if ((await run()) !== false) onChange(); });
     bar.append(button);
   }
   return bar;

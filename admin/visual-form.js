@@ -5,6 +5,7 @@ import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
+import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
 
 const el = (tag, props = {}, ...children) => {
@@ -36,6 +37,8 @@ export function emptyValue(field) {
 }
 
 // ctx: { onChange(), pickImage(current), pickFile(current, accept), mediaURL(path), choices(collection) → [{ label, value }],
+//   pickLink(current, { windowChoice, newWindow }) → Promise<{ href, text, newWindow }|null>: the link
+//     dialog, for rich text and fields with `link: true`,
 //   suggest(field) → [{ label, value }] offered for a text field,
 //   pickItem(field) → Promise<item|null>: a new entry of a list with several kinds,
 //   openItems: Set of the list entries shown open (their paths as JSON), kept across redraws,
@@ -46,7 +49,7 @@ export function buildForm(fields, value, ctx, path = []) {
   const form = el('div', { className: 've-form' });
   for (const field of fields) {
     if (field.widget === 'hidden') continue;
-    form.append(control(field, value, ctx, [...path, field.name]));
+    form.append(control(field, value, ctx, [...path, field.name], fields));
   }
   return form;
 }
@@ -58,7 +61,8 @@ function labelled(field, input, { inline = false, before = null } = {}) {
   return el('div', { className: `ve-control${inline ? ' ve-inline' : ''}` }, ...(inline ? [input, label] : [label, hint, before, input]), inline ? hint : null);
 }
 
-function control(field, holder, ctx, path) {
+// siblings: the fields of the object `holder` is (a link's address keeps its window beside it).
+function control(field, holder, ctx, path, siblings = []) {
   const name = field.name;
   const set = (v) => {
     if (v === undefined || v === '') { if (field.required === false) delete holder[name]; else holder[name] = v ?? ''; } else holder[name] = v;
@@ -74,7 +78,7 @@ function control(field, holder, ctx, path) {
         editor.innerHTML = markdown(current ?? '');
         editor.addEventListener('input', () => set(toMarkdown(editor)));
         editor.addEventListener('paste', (event) => { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData.getData('text/plain')); });
-        return labelled(field, editor, { before: formatBar(document, () => editor.dispatchEvent(new Event('input'))) });
+        return labelled(field, editor, { before: formatBar(document, () => editor.dispatchEvent(new Event('input')), ctx.pickLink) });
       }
       const input = el('textarea', { value: current ?? '', rows: 8 });
       input.addEventListener('input', () => set(input.value));
@@ -308,13 +312,35 @@ function control(field, holder, ctx, path) {
     case 'list': return listControl(field, holder, ctx, path);
     default: {
       const input = el('input', { type: 'text', value: current ?? '' });
-      input.addEventListener('input', () => set(input.value));
+      // Only another website opens in a new window.
+      const windowChoice = field.link && siblings.some((f) => f.name === NEW_WINDOW);
+      input.addEventListener('input', () => {
+        if (windowChoice && !isWebLink(input.value)) delete holder[NEW_WINDOW];
+        set(input.value);
+      });
+      // A link's address is chosen in the link dialog; it can still be typed.
+      const labelledInput = labelled(field, input);
+      if (field.link) {
+        const choose = el('button', { type: 'button', className: 've-button' }, t('link.choose'));
+        choose.addEventListener('click', async () => {
+          const picked = await ctx.pickLink(input.value, { windowChoice, newWindow: !!holder[NEW_WINDOW] });
+          if (picked) {
+            if (windowChoice) { if (picked.newWindow) holder[NEW_WINDOW] = true; else delete holder[NEW_WINDOW]; }
+            input.value = picked.href;
+            set(picked.href);
+          }
+          choose.focus();
+        });
+        const row = el('div', { className: 've-link-field' });
+        input.replaceWith(row);
+        row.append(input, choose);
+      }
       // Addresses offer the site's pages; anything else can still be typed.
       const suggestions = ctx.suggest?.(field) ?? [];
-      if (!suggestions.length) return labelled(field, input);
+      if (!suggestions.length) return labelledInput;
       const list = el('datalist', { id: uid() }, ...suggestions.map((o) => el('option', { value: o.value, label: o.label })));
       input.setAttribute('list', list.id);
-      return el('div', {}, labelled(field, input), list);
+      return el('div', {}, labelledInput, list);
     }
   }
 }

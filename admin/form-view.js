@@ -88,7 +88,7 @@ export function formView(app, root) {
       if (!started) { app.pushUndo(last); started = true; }
       app.changed();
       page.querySelector('.ve-form-head h1').textContent = app.describe(source).title;
-    }),
+    }, source),
     openItems: openByEntry.get(source),
     radios: true,
     confirmRemove: (label) => app.confirmDialog(t('remove.title'), t('remove.text', { label }), t('remove')),
