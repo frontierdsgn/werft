@@ -41,6 +41,8 @@ evidence and cleanup.
 - [Menu sub-items](./menu-sub-items.md): add and reorder sub-items, save → commit → rebuilt navigation.
   Journey `journeys/menu-sub-items.mjs`.
 - [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.
+- [Links](./links.md): the link dialog in rich text, menu items and on the page, by keyboard; what it
+  stores and where the built pages lead. Journey `journeys/links.mjs`.
 - [Form submissions](./form-submission.md): visitor form, redirect, `werft-submissions`, "Einsendungen",
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
 - [Email-only forms](./form-email-only.md). Journey `journeys/form-email-only.mjs`.

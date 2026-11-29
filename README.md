@@ -100,6 +100,16 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
   anchor) open a small dialog; "Abschnitt bearbeiten" shows all fields of a section as a form.
   Layout follows the theme: no free positioning or resizing. Behind the lock ("Layout gesperrt")
   sections and list items can be added, duplicated, moved and removed. Desktop and mobile width.
+- Links: "Link" in the bar of rich text, and "Link auswählen …" beside the address of a link field
+  (`fields.link()`, menu items, a theme's own text field with `link: true`), open a dialog that
+  chooses where the link leads, by keyboard too: a page or post of the language being edited
+  (searched by title), a document from "Bilder und Dateien", a place on the page shown (an element
+  with an `id`), a phone number, an e-mail address or another website. It stores what the build
+  resolves: `kontakt.html`, the post type's `url` (`termine/fest.html`), the document's site path
+  (`assets/files/preise.pdf`), `#anfrage`, `tel:+49301234567` (spaces, separators and `(0)`
+  dropped, `00` as `+`), `mailto:info@beispiel.de` and `https://…` (`www.beispiel.de` gets
+  `https://`; `javascript:` and every other scheme are refused). A field's address can still be
+  typed, and a link opened unchanged keeps its value.
 - Both: undo and redo (Ctrl+Z, Ctrl+Y); "Speichern" (Ctrl+S) writes every changed file and upload in
   one commit. "Benutzer" (administrators only) changes users at once, without "Speichern".
 - "Mein Konto" (every role): one's own name, the [admin's language](#the-admins-language), one's

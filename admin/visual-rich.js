@@ -1,7 +1,7 @@
 // Rich text in the visual editor: an editable element holds the HTML that the site's Markdown
 // renders, and its content is turned back into Markdown on every change. Only what the CMS's
 // rich-text field offers survives: paragraphs, line breaks, bold, italic, links, headings, lists.
-import { markdown } from 'werft';
+import { markdown, escape } from 'werft';
 import { t } from './i18n.js';
 
 const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'section', 'article']);
@@ -62,17 +62,38 @@ export function editableAsRich(value) {
   return markdown(toMarkdown(new DOMParser().parseFromString(html, 'text/html').body)) === html;
 }
 
+// Opens the link dialog (pickLink(current) → { href, text } | null) for the selected text in `doc`
+// and links it, changes or removes its link, or inserts a new link where nothing is selected.
+// Returns false when nothing changed.
+async function link(doc, pickLink) {
+  const selection = doc.getSelection();
+  const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+  const node = range?.commonAncestorContainer;
+  const element = node?.nodeType === 1 ? node : node?.parentElement;
+  const editable = element?.closest('[contenteditable="true"]');
+  if (!editable) return false;
+  const anchor = element.closest('a[href]');
+  const picked = await pickLink(anchor?.getAttribute('href') ?? '');
+  if (!editable.isConnected) return false;
+  editable.focus();
+  if (picked && anchor?.isConnected) range.selectNodeContents(anchor);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  if (!picked) return false;
+  if (!picked.href) doc.execCommand('unlink');
+  else if (range.collapsed) doc.execCommand('insertHTML', false, `<a href="${escape(picked.href)}">${escape(picked.text || picked.href)}</a>`);
+  else doc.execCommand('createLink', false, picked.href);
+  return true;
+}
+
 // A small formatting bar for an editable element in `doc` (the page frame or the editor itself).
-export function formatBar(doc, onChange) {
+export function formatBar(doc, onChange, pickLink) {
   const bar = document.createElement('div');
   bar.className = 've-format';
   const commands = [
     [t('format.bold'), t('format.boldTitle'), () => doc.execCommand('bold'), 've-fmt-bold'],
     [t('format.italic'), t('format.italicTitle'), () => doc.execCommand('italic'), 've-fmt-italic'],
-    [t('format.link'), t('format.linkTitle'), () => {
-      const url = prompt(t('format.linkPrompt'));
-      if (url) doc.execCommand('createLink', false, url);
-    }],
+    [t('format.link'), t('format.linkTitle'), () => link(doc, pickLink)],
     [t('format.heading'), t('format.headingTitle'), () => doc.execCommand('formatBlock', false, 'h2')],
     [t('format.subheading'), t('format.subheadingTitle'), () => doc.execCommand('formatBlock', false, 'h3')],
     [t('format.paragraph'), t('format.paragraphTitle'), () => doc.execCommand('formatBlock', false, 'p')],
@@ -87,7 +108,7 @@ export function formatBar(doc, onChange) {
     if (className) button.className = className;
     // The selection stays in the edited element while the button is pressed.
     button.addEventListener('mousedown', (event) => event.preventDefault());
-    button.addEventListener('click', () => { run(); onChange(); });
+    button.addEventListener('click', async () => { if ((await run()) !== false) onChange(); });
     bar.append(button);
   }
   return bar;

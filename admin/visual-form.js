@@ -36,6 +36,7 @@ export function emptyValue(field) {
 }
 
 // ctx: { onChange(), pickImage(current), pickFile(current, accept), mediaURL(path), choices(collection) → [{ label, value }],
+//   pickLink(current) → Promise<{ href, text }|null>: the link dialog, for rich text and fields with `link: true`,
 //   suggest(field) → [{ label, value }] offered for a text field,
 //   pickItem(field) → Promise<item|null>: a new entry of a list with several kinds,
 //   openItems: Set of the list entries shown open (their paths as JSON), kept across redraws,
@@ -74,7 +75,7 @@ function control(field, holder, ctx, path) {
         editor.innerHTML = markdown(current ?? '');
         editor.addEventListener('input', () => set(toMarkdown(editor)));
         editor.addEventListener('paste', (event) => { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData.getData('text/plain')); });
-        return labelled(field, editor, { before: formatBar(document, () => editor.dispatchEvent(new Event('input'))) });
+        return labelled(field, editor, { before: formatBar(document, () => editor.dispatchEvent(new Event('input')), ctx.pickLink) });
       }
       const input = el('textarea', { value: current ?? '', rows: 8 });
       input.addEventListener('input', () => set(input.value));
@@ -309,12 +310,25 @@ function control(field, holder, ctx, path) {
     default: {
       const input = el('input', { type: 'text', value: current ?? '' });
       input.addEventListener('input', () => set(input.value));
+      // A link's address is chosen in the link dialog; it can still be typed.
+      const labelledInput = labelled(field, input);
+      if (field.link) {
+        const choose = el('button', { type: 'button', className: 've-button' }, t('link.choose'));
+        choose.addEventListener('click', async () => {
+          const picked = await ctx.pickLink(input.value);
+          if (picked) { input.value = picked.href; set(picked.href); }
+          choose.focus();
+        });
+        const row = el('div', { className: 've-link-field' });
+        input.replaceWith(row);
+        row.append(input, choose);
+      }
       // Addresses offer the site's pages; anything else can still be typed.
       const suggestions = ctx.suggest?.(field) ?? [];
-      if (!suggestions.length) return labelled(field, input);
+      if (!suggestions.length) return labelledInput;
       const list = el('datalist', { id: uid() }, ...suggestions.map((o) => el('option', { value: o.value, label: o.label })));
       input.setAttribute('list', list.id);
-      return el('div', {}, labelled(field, input), list);
+      return el('div', {}, labelledInput, list);
     }
   }
 }

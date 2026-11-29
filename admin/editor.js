@@ -22,6 +22,7 @@ import { duplicatePage } from './duplicate.js';
 import { entryOf, deletedEntries, restoredEntry } from './deleted.js';
 import { textsOf, search } from './search.js';
 import { helpContent } from './help.js';
+import { chooseLink } from './link-dialog.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 
 const REPO = '/api/v1/repos/werft/site';
@@ -494,6 +495,8 @@ function setText(text, value, except) {
 doc.addEventListener('focusin', (event) => {
   const node = fieldOf(event.target);
   if (!onPage() || !node?.isContentEditable) return;
+  // Back in the text it was editing (after the link dialog), the editor keeps how it edits it.
+  if (active?.el === node) { paint(); return; }
   const text = textFor(node);
   active = { el: node, source: text.source, path: text.path, mode: modeOf(text, entryFor(node)), started: false };
   paint();
@@ -530,7 +533,7 @@ doc.addEventListener('paste', (event) => {
 // everywhere and drops empty parts.
 doc.addEventListener('focusout', () => {
   setTimeout(() => {
-    if (fieldOf(doc.activeElement)?.isContentEditable) return;
+    if (linking || fieldOf(doc.activeElement)?.isContentEditable) return;
     active = null;
     if (typed) { typed = false; draw(); } else paint();
   }, 150);
@@ -712,7 +715,7 @@ function paintNow() {
       // A text of a part within a section (a link, an entry) is named with that part.
       const inPart = owner && owner.path.length > (/^(page|pattern):/.test(active.source) ? 2 : 0);
       const bar = el('div', { className: 've-bar ve-field-bar' }, el('span', { className: 've-field-label' }, `${inPart ? `${owner.label} · ` : ''}${fieldText(def?.label) ?? t('text')}`));
-      if (active.mode === 'rich') bar.append(formatBar(doc, () => active.el.dispatchEvent(new Event('input', { bubbles: true }))));
+      if (active.mode === 'rich') { const at = active.el; bar.append(formatBar(doc, () => at.dispatchEvent(new Event('input', { bubbles: true })), pickLink)); }
       if (owner) bar.append(button(t('options'), t('editThing', { name: owner.label }), () => openPanel(owner.title, owner.source, owner.path)));
       const note = sharedNote(active.source);
       if (note) bar.append(el('span', { className: 've-note' }, note));
@@ -741,7 +744,7 @@ const isPatternExpired = (slug) => {
   return !!data && isExpired(data);
 };
 const formContext = (onChange) => ({
-  onChange, pickImage, pickFile, mediaURL, isPatternExpired, embeds: theme.embeds,
+  onChange, pickImage, pickFile, pickLink, mediaURL, isPatternExpired, embeds: theme.embeds,
   suggest: (field) => (field.name === 'url' ? slugsIn('pages').map((slug) => ({ value: `${slug}.html`, label: titleOf('pages', slug) })) : []),
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: a section from the picker with examples. Other such
@@ -807,8 +810,13 @@ function openTextDialog(text, node) {
   panel.replaceChildren(
     el('header', {}, el('h2', {}, fieldText(def?.label) ?? t('text')), button(t('done'), null, closePanel, 've-primary')),
     ...(note ? [el('p', { className: 've-note' }, note)] : []),
-    ...(rich ? [formatBar(document, () => editor.dispatchEvent(new Event('input')))] : []),
+    ...(rich ? [formatBar(document, () => editor.dispatchEvent(new Event('input')), pickLink)] : []),
     editor,
+    ...(def?.link ? [el('p', {}, button(t('link.choose'), null, async () => {
+      const picked = await pickLink(editor.value);
+      if (picked) { editor.value = picked.href; save(picked.href); }
+      editor.focus();
+    }, 've-button'))] : []),
     ...(owner ? [el('p', {}, button(t('moreDetails', { name: owner.label }), null, () => openPanel(owner.title, owner.source, owner.path), 've-link'))] : []));
   panel.hidden = false;
   editor.focus();
@@ -916,6 +924,31 @@ function sectionTo(index, fn) {
   const top = rectOf(model.sections.get(index) ?? [])?.top;
   if (top != null && (top < 0 || top > win.innerHeight - 80)) win.scrollBy({ top: top - 40, behavior: 'smooth' });
   paint();
+}
+
+// ---- Links ----
+// What a link can lead to in the language being edited: its pages and posts (as the content names
+// them), the documents among the media, and the places with a name (id) on the page shown.
+function linkTargets() {
+  const pages = slugsIn('pages').filter((slug) => slug !== '404').map((slug) => ({ kind: 'page', value: pageFile(slug), label: titleOf('pages', slug), note: t('link.pageNote') }));
+  const posts = postTypes.filter((type) => type.url).flatMap((type) => slugsIn(type.name).map((slug) => {
+    const data = files.get(fileOf(`${postKind(type.name)}:${slug}`))?.data;
+    const value = data && type.url({ ...data, slug });
+    return value ? { kind: 'page', value, label: data.title ?? slug, note: fieldText(type.singular ?? type.label) } : null;
+  }).filter(Boolean));
+  const documents = mediaFiles().filter((path) => !isImage(path)).sort().map((path) => ({ kind: 'document', value: path, label: path.split('/').pop(), note: t('link.documentNote') }));
+  const anchors = [...doc.querySelectorAll('body [id]')].filter((node) => !node.id.startsWith('ve-')).map((node) => {
+    const text = (node.querySelector('h1, h2, h3, h4, h5, h6, legend, label') ?? node).textContent.replace(/\s+/g, ' ').trim();
+    return { kind: 'anchor', value: `#${node.id}`, label: text.slice(0, 60) || `#${node.id}`, note: t('link.anchorNote') };
+  });
+  const byTitle = (a, b) => a.label.localeCompare(b.label, locale());
+  return [...[...pages, ...posts].sort(byTitle), ...documents, ...new Map(anchors.map((a) => [a.value, a])).values()];
+}
+// The link dialog; while it is open, the text being edited on the page stays as it is.
+let linking = false;
+async function pickLink(current) {
+  linking = true;
+  try { return await chooseLink($('#ve-link'), { current, targets: linkTargets() }); } finally { linking = false; }
 }
 
 // ---- Adding sections ----
