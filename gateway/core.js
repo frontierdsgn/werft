@@ -407,6 +407,7 @@ export function createGateway(options) {
       if (source !== path) changes.push({ path: source, data: null });
       changes.push({ path, data });
     }
+    if (!forms.validSettings(changes, files.map((f) => f.path))) return error(422, t('submissions.mailRequired'));
     if (!changes.length) return error(422, 'No changes.');
     const message = String(body.message ?? 'Update content').slice(0, 2000);
     let result;
@@ -731,6 +732,7 @@ export function createGateway(options) {
   // a publish or unpublish date has passed since the last build. Signed-in users and holders of
   // options.tickKey may call it.
   async function tick(request, url) {
+    await forms.expire().catch(() => console.error('werft forms: expired confirmations not removed'));
     const t = say(request);
     const head = await storage.head(branch);
     const files = (await treeAt(head.sha)).filter((f) => f.path.startsWith(`${site.contentDir}/`));
@@ -776,7 +778,7 @@ export function createGateway(options) {
   }
 
   const forms = submissions({
-    storage, branch, site, now, secret, mail, turnstileSecret: options.turnstileSecret, fetch: options.fetch,
+    storage, branch, site, now, secret, mail, allowLogMail: options.allowLogMail, turnstileSecret: options.turnstileSecret, fetch: options.fetch,
     localeOf: async (addresses) => { const { users } = await loadUsers(); return addresses.map((a) => findUser(users, a)?.locale).find(Boolean); },
   });
 

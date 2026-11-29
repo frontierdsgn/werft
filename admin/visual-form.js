@@ -90,7 +90,7 @@ function control(field, holder, ctx, path) {
       return labelled(field, input);
     }
     case 'boolean': {
-      const input = el('input', { type: 'checkbox', checked: !!current });
+      const input = el('input', { type: 'checkbox', checked: !!(current ?? field.default) });
       input.addEventListener('change', () => { holder[name] = input.checked; ctx.onChange(); });
       return labelled(field, input, { inline: true });
     }

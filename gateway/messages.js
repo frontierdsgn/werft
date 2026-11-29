@@ -71,10 +71,11 @@ const de = {
   'tick.noWorkflow': 'Den Workflow {workflow} gibt es im Repository nicht.',
   'tick.notStartable': 'Der Workflow {workflow} lässt sich auf {ref} nicht starten: ihm fehlt der Auslöser workflow_dispatch, oder den Branch {ref} gibt es nicht.',
   'submissions.notAllowed': 'Nur Administratoren und Redakteure sehen Einsendungen.',
+  'submissions.mailRequired': 'Für ein Formular, das nur per E-Mail sendet, muss der E-Mail-Versand eingerichtet sein und unter „Benachrichtigung an“ eine gültige Adresse stehen.',
   'submissions.noneChosen': 'Keine Einsendung ausgewählt.',
   'submissions.notFound': 'Einsendung {ref} nicht gefunden.',
   'submissions.subject': 'Neue Einsendung: {title}',
-  'submissions.text': ({ title, fields, visitor }) => `Über das Formular „${title}“ kam eine neue Einsendung:\n\n${fields}\n\nAlle Einsendungen stehen im Editor unter „Einsendungen“.${visitor ? `\nEine Antwort auf diese E-Mail geht an ${visitor}.` : ''}\n`,
+  'submissions.text': ({ title, fields, visitor, store }) => `Über das Formular „${title}“ kam eine neue Einsendung:\n\n${fields}${store ? '\n\nAlle Einsendungen stehen im Editor unter „Einsendungen“.' : ''}${visitor ? `\nEine Antwort auf diese E-Mail geht an ${visitor}.` : ''}\n`,
   internal: 'Interner Fehler im Gateway.',
 };
 
@@ -144,10 +145,11 @@ const en = {
   'tick.noWorkflow': 'The repository has no workflow {workflow}.',
   'tick.notStartable': 'The workflow {workflow} cannot be started on {ref}: it lacks the trigger workflow_dispatch, or the branch {ref} does not exist.',
   'submissions.notAllowed': 'Only administrators and editors see submissions.',
+  'submissions.mailRequired': 'For an email-only form, set up email delivery and enter a valid notification address.',
   'submissions.noneChosen': 'No submission selected.',
   'submissions.notFound': 'Submission {ref} not found.',
   'submissions.subject': 'New submission: {title}',
-  'submissions.text': ({ title, fields, visitor }) => `A new submission came in through the form “${title}”:\n\n${fields}\n\nAll submissions are in the admin under “Submissions”.${visitor ? `\nA reply to this email goes to ${visitor}.` : ''}\n`,
+  'submissions.text': ({ title, fields, visitor, store }) => `A new submission came in through the form “${title}”:\n\n${fields}${store ? '\n\nAll submissions are in the admin under “Submissions”.' : ''}${visitor ? `\nA reply to this email goes to ${visitor}.` : ''}\n`,
   internal: 'Internal error in the gateway.',
 };
 
