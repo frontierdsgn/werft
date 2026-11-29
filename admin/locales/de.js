@@ -248,6 +248,7 @@ export default {
   'embed.recognized': 'Anbieter: {provider}',
   'embed.clear': 'Einbettung entfernen',
   'embed.httpsOnly': 'Nur Adressen mit https:// sind erlaubt.',
+  'embed.notEmbeddable': 'Diese Adresse von {provider} lässt sich nicht direkt einbetten. Bitte den Einbettungscode oder die Widget-Adresse verwenden.',
   'embed.unsupported': 'Dieser Anbieter ist hier nicht erlaubt. Erlaubt: {providers}.',
   'embed.noProviders': 'Für dieses Feld sind keine Anbieter freigegeben.',
   'upload.type': 'Dieser Dateityp ist hier nicht möglich.',

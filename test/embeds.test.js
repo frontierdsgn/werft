@@ -26,11 +26,12 @@ test('built-in providers parse links and embed codes for maps, videos and bookin
   assert.match(osmShare.resolved.src, /^https:\/\/www\.openstreetmap\.org\/export\/embed\.html\?bbox=.*&layer=mapnik&marker=52\.52%2C13\.405$/);
   assert.equal(resolveEmbed(osmShare.value).src, osmShare.resolved.src);
 
-  // Google Maps: embed snippet and place link
+  // Google Maps: embed snippet (pb links back to validated embed URL) and place link
   const gmEmbed = parseEmbed('<iframe src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2428.1!2d13.3777!3d52.5163"></iframe>');
   assert.equal(gmEmbed.ok, true);
   assert.equal(gmEmbed.value.provider, 'google-maps');
   assert.match(gmEmbed.resolved.src, /^https:\/\/www\.google\.com\/maps\/embed\?pb=/);
+  assert.equal(gmEmbed.resolved.link, gmEmbed.resolved.src);
 
   const gmPlace = parseEmbed('https://www.google.de/maps/place/Brandenburger+Tor/@52.5162746,13.3777041,17z/data=!3m1');
   assert.equal(gmPlace.ok, true);
@@ -44,7 +45,7 @@ test('built-in providers parse links and embed codes for maps, videos and bookin
   assert.equal(ytShort.ok, true);
   assert.deepEqual(ytShort.value, { provider: 'youtube', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s' });
   assert.equal(ytShort.resolved.src, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=90');
-  assert.equal(ytShort.resolved.allowFullscreen, true);
+  assert.match(ytShort.resolved.allow, /\bfullscreen\b/);
 
   const ytIframe = parseEmbed('<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" allowfullscreen></iframe>');
   assert.equal(ytIframe.ok, true);
@@ -69,20 +70,47 @@ test('built-in providers parse links and embed codes for maps, videos and bookin
   assert.deepEqual(cal.value, { provider: 'cal-com', url: 'https://cal.eu/team/beratung' });
   assert.equal(cal.resolved.src, 'https://cal.eu/team/beratung?embed=true');
 
-  // Doctolib
-  const doctolib = parseEmbed('https://www.doctolib.de/praxis/berlin/beispiel');
+  // Doctolib: frameable partners.* only
+  const doctolib = parseEmbed('https://partners.doctolib.de/praxis/berlin/beispiel');
   assert.equal(doctolib.ok, true);
   assert.equal(doctolib.value.provider, 'doctolib');
-  assert.equal(doctolib.resolved.src, 'https://www.doctolib.de/praxis/berlin/beispiel');
+  assert.equal(doctolib.resolved.src, 'https://partners.doctolib.de/praxis/berlin/beispiel');
 
-  // OpenTable: widget loader script snippet converted to canvas iframe
+  // OpenTable: single- and multi-restaurant widget snippets
   const opentable = parseEmbed('<script src="https://www.opentable.de/widget/reservation/loader?rid=123456&amp;type=standard"></script>');
   assert.equal(opentable.ok, true);
   assert.equal(opentable.value.provider, 'opentable');
   assert.equal(opentable.resolved.src, 'https://www.opentable.de/widget/reservation/canvas?rid=123456&type=standard&theme=standard&iframe=true');
   assert.equal(opentable.resolved.link, 'https://www.opentable.de/restref/client/?rid=123456');
 
+  const otMulti = parseEmbed('<script src="https://www.opentable.de/widget/reservation/loader?rid=123456&amp;rid=789012&amp;type=multi&amp;theme=tall"></script>');
+  assert.equal(otMulti.ok, true);
+  assert.equal(otMulti.value.provider, 'opentable');
+  assert.equal(otMulti.resolved.src, 'https://www.opentable.de/widget/reservation/canvas?rid=123456&rid=789012&type=multi&theme=tall&iframe=true');
+  assert.equal(otMulti.resolved.link, otMulti.resolved.src);
+  assert.equal(resolveEmbed(otMulti.value).src, otMulti.resolved.src);
+
   assert.deepEqual(Object.keys(EMBED_PROVIDERS).sort(), ['cal-com', 'calendly', 'doctolib', 'google-maps', 'openstreetmap', 'opentable', 'vimeo', 'youtube']);
+});
+
+test('non-frameable Doctolib profiles and OpenTable restaurant pages are refused clearly', () => {
+  assert.deepEqual(
+    parseEmbed('https://www.doctolib.de/praxis/berlin/beispiel', undefined, ['doctolib']),
+    { ok: false, reason: 'notEmbeddable', provider: 'Doctolib' },
+  );
+  assert.equal(resolveEmbed({ provider: 'doctolib', url: 'https://www.doctolib.de/praxis/berlin/beispiel' }), null);
+
+  assert.deepEqual(
+    parseEmbed('https://www.opentable.de/r/beispiel-restaurant', undefined, ['opentable']),
+    { ok: false, reason: 'notEmbeddable', provider: 'OpenTable' },
+  );
+  assert.equal(resolveEmbed({ provider: 'opentable', url: 'https://www.opentable.de/r/beispiel-restaurant' }), null);
+  assert.equal(parseEmbed('https://www.opentable.de/widget/reservation/loader?rid=123&rid=abc&type=multi').ok, false);
+  // When Doctolib is not allowed on the field, it stays 'unsupported' rather than 'notEmbeddable'.
+  assert.deepEqual(
+    parseEmbed('https://www.doctolib.de/praxis/berlin/beispiel', undefined, ['openstreetmap']),
+    { ok: false, reason: 'unsupported' },
+  );
 });
 
 test('non-https addresses, raw HTML, lookalike hosts and disallowed providers are rejected', () => {
@@ -112,13 +140,19 @@ test('non-https addresses, raw HTML, lookalike hosts and disallowed providers ar
   assert.equal(resolveEmbed({ provider: '__proto__', url: 'https://example.org' }), null);
 });
 
-test('themes can extend providers via theme.embeds, still enforcing https://', () => {
+test('themes can extend providers via theme.embeds, ignoring stateful regex flags and enforcing https://', () => {
   const custom = {
     booking: {
       label: 'Buchungsdienst',
-      match: /^https:\/\/booking\.example\.org\/([a-z0-9-]+)$/i,
+      match: /^https:\/\/booking\.example\.org\/([a-z0-9-]+)$/gi,
       embed: (url, m) => `https://booking.example.org/embed/${m[1]}`,
-      sandbox: 'allow-scripts allow-forms allow-same-origin',
+      allow: 'fullscreen',
+      sandbox: 'allow-scripts',
+      referrerPolicy: 'no-referrer',
+    },
+    arrayIgnored: {
+      label: 'Array',
+      match: [/^https:\/\/array\.example\.org\/.+$/],
     },
     unsafe: {
       label: 'Unsafe',
@@ -126,11 +160,19 @@ test('themes can extend providers via theme.embeds, still enforcing https://', (
       embed: () => 'http://unsafe.example.org/frame',
     },
   };
-  const parsed = parseEmbed('https://booking.example.org/tisch-1', custom, ['booking']);
-  assert.equal(parsed.ok, true);
-  assert.deepEqual(parsed.value, { provider: 'booking', url: 'https://booking.example.org/tisch-1' });
-  assert.equal(parsed.resolved.src, 'https://booking.example.org/embed/tisch-1');
-  assert.equal(parsed.resolved.sandbox, 'allow-scripts allow-forms allow-same-origin');
+  // Stateful /g flag must not alternate match/miss across calls.
+  for (let i = 0; i < 3; i++) {
+    const parsed = parseEmbed('https://booking.example.org/tisch-1', custom, ['booking']);
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.value, { provider: 'booking', url: 'https://booking.example.org/tisch-1' });
+    assert.equal(parsed.resolved.src, 'https://booking.example.org/embed/tisch-1');
+    assert.equal(parsed.resolved.allow, 'fullscreen');
+    assert.equal('sandbox' in parsed.resolved, false);
+    assert.equal('referrerPolicy' in parsed.resolved, false);
+  }
+
+  // Array match form is not part of the theme API.
+  assert.equal(parseEmbed('https://array.example.org/1', custom, ['arrayIgnored']).ok, false);
 
   // Even if a theme provider's embed() returns http://, werft refuses it.
   assert.equal(parseEmbed('https://unsafe.example.org/1', custom, ['unsafe']).ok, false);
@@ -223,8 +265,10 @@ test('a site without embeds does not emit _werft/embed.js, and empty or invalid 
   assert.equal(files.some((f) => f.path.includes('embed.js')), false);
   assert.equal(files.find((f) => f.path === 'index.html').text, '<main></main>');
 
-  // Direct createContext check for options: custom texts, class and remember: false.
+  // Direct createContext check: ctx.embed() accepts stored { provider, url } only, never raw strings or HTML.
   const ctx = createContext({ site: {}, theme, content: { pages: [], posts: [], patterns: [], forms: [], settings: {}, menus: {}, redirects: [] } });
+  assert.equal(ctx.embed('https://youtu.be/dQw4w9WgXcQ').value, '');
+  assert.equal(ctx.embed('<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>').value, '');
   const custom = ctx.embed({ provider: 'vimeo', url: 'https://vimeo.com/123456' }, {
     title: 'Film',
     text: 'External video',
@@ -314,19 +358,18 @@ test('_werft/embed.js loads an iframe only after click, supports per-visit remem
   const makeBox = (attrs, withRemember = true) => {
     const box = fakeElement('div', { 'data-werft-embed': '', ...(withRemember ? { 'data-remember': '' } : {}), ...attrs });
     const button = fakeElement('button');
+    const link = fakeElement('a', { class: 'werft-embed-link', href: 'https://example.org/fallback' });
     const checkbox = withRemember ? fakeElement('input') : null;
-    box.bySelector = { '[data-werft-embed-load]': button, '[data-werft-embed-remember]': checkbox };
-    return { box, button, checkbox };
+    box.bySelector = { '[data-werft-embed-load]': button, '[data-werft-embed-remember]': checkbox, '.werft-embed-link': link };
+    return { box, button, checkbox, link };
   };
 
-  // 1. Click without "remember": only that embed loads, sessionStorage stays empty, iframe gets focus.
+  // 1. Click without "remember": only that embed loads, sessionStorage stays empty, iframe stays in Tab order and keeps fallback link.
   const first = makeBox({
     'data-provider': 'youtube',
     'data-src': 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
     'data-title': 'Video 1',
-    'data-allow': 'picture-in-picture',
-    'data-referrerpolicy': 'strict-origin-when-cross-origin',
-    'data-allowfullscreen': '',
+    'data-allow': 'fullscreen; picture-in-picture',
   });
   const second = makeBox({
     'data-provider': 'youtube',
@@ -353,15 +396,16 @@ test('_werft/embed.js loads an iframe only after click, supports per-visit remem
   assert.equal(storage.size(), 0);
 
   first.button.dispatch('click');
-  assert.equal(first.box.children.length, 1);
+  assert.equal(first.box.children.length, 2, 'loaded embed keeps iframe and fallback link');
   assert.equal(first.box.children[0].tag, 'iframe');
   assert.equal(first.box.children[0].src, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
   assert.equal(first.box.children[0].title, 'Video 1');
   assert.equal(first.box.children[0].loading, 'lazy');
   assert.equal(first.box.children[0].referrerPolicy, 'strict-origin-when-cross-origin');
-  assert.equal(first.box.children[0].allowFullscreen, true);
-  assert.equal(first.box.children[0].attributes.allow, 'picture-in-picture');
+  assert.equal(first.box.children[0].attributes.allow, 'fullscreen; picture-in-picture');
+  assert.equal(first.box.children[0].tabIndex, undefined, 'iframe stays in natural Tab order');
   assert.equal(first.box.children[0].focused, true);
+  assert.equal(first.box.children[1], first.link, 'fallback link stays usable after activation');
   assert.equal(second.box.children.length, 0, 'sibling stays unloaded without remember');
   assert.equal(storage.size(), 0);
 
@@ -378,8 +422,8 @@ test('_werft/embed.js loads an iframe only after click, supports per-visit remem
   boxes.push(third.box);
   second.checkbox.checked = true;
   second.button.dispatch('click');
-  assert.equal(second.box.children.length, 1);
-  assert.equal(third.box.children.length, 1, 'sibling of same provider loads once remembered');
+  assert.equal(second.box.children.length, 2);
+  assert.equal(third.box.children.length, 2, 'sibling of same provider loads once remembered');
   assert.equal(third.box.children[0].focused, false, 'auto-loaded sibling does not steal focus');
   assert.equal(noRemember.box.children.length, 0, 'embed with remember: false stays gated');
   assert.deepEqual(JSON.parse(storage.getItem('werft-embed-consent')), ['youtube']);
@@ -396,7 +440,7 @@ test('_werft/embed.js loads an iframe only after click, supports per-visit remem
     'data-title': 'Other provider',
   });
   run({ querySelectorAll: () => [nextPage.box, otherProvider.box], createElement: fakeElement }, storage);
-  assert.equal(nextPage.box.children.length, 1);
+  assert.equal(nextPage.box.children.length, 2);
   assert.equal(nextPage.box.children[0].focused, false);
   assert.equal(otherProvider.box.children.length, 0, 'other providers stay gated');
 });

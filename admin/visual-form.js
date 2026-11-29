@@ -228,7 +228,11 @@ function control(field, holder, ctx, path) {
           setError('');
         } else {
           showResolved(null);
-          setError(parsed.reason === 'https' ? t('embed.httpsOnly') : t('embed.unsupported', { providers: names }));
+          setError(parsed.reason === 'https'
+            ? t('embed.httpsOnly')
+            : parsed.reason === 'notEmbeddable'
+              ? t('embed.notEmbeddable', { provider: parsed.provider })
+              : t('embed.unsupported', { providers: names }));
         }
       };
       if (current && typeof current === 'object' && (current.provider || current.url)) {

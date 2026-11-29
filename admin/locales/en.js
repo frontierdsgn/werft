@@ -248,6 +248,7 @@ export default {
   'embed.recognized': 'Provider: {provider}',
   'embed.clear': 'Remove embed',
   'embed.httpsOnly': 'Only addresses starting with https:// are allowed.',
+  'embed.notEmbeddable': 'This {provider} address cannot be embedded directly. Please use the embed code or widget address.',
   'embed.unsupported': 'This provider is not allowed here. Allowed: {providers}.',
   'embed.noProviders': 'No providers are allowed for this field.',
   'upload.type': 'This file type is not accepted here.',
