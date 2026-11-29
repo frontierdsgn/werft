@@ -13,7 +13,11 @@ const cli = fileURLToPath(new URL('../bin/werft.js', import.meta.url));
 
 // A build: { path: text } for HTML and CSS, { path: size } for other files.
 const files = (map) => Object.entries(map).map(([p, v]) => (typeof v === 'number' ? { path: p, size: v } : { path: p, size: v.length, text: v }));
-const run = (map, options = {}) => check({ files: files(map), ...options });
+const run = (map, options = {}) => {
+  const result = check({ files: files(map), ...options });
+  // These fixtures are HTML fragments for tests of other rules.
+  return { ...result, findings: result.findings.filter(({ rule }) => rule !== 'missing-lang' && rule !== 'heading-order') };
+};
 const rules = (result) => result.findings.map((f) => `${f.file}:${f.line}:${f.column} ${f.severity} ${f.rule}`);
 
 test('a clean build has no findings', () => {
@@ -98,7 +102,7 @@ test('untranslated-link: links the build leads to the default language pass, oth
     'content/pages/index.json': page('Start'), 'content/pages/impressum.json': page('Impressum'), 'content/en/pages/index.json': page('Home'),
     'content/settings/menus.json': JSON.stringify({ footer: { items: [{ label: 'Impressum', url: 'impressum.html' }] } }),
   }) });
-  const { findings } = check({ files: result.files.map((f) => ({ path: f.path, size: f.text.length, text: f.text })), site, redirects: result.redirects });
+  const { findings } = run(Object.fromEntries(result.files.map(({ path, text }) => [path, text])), { site, redirects: result.redirects });
   assert.deepEqual(findings.map((f) => `${f.file} ${f.rule} ${f.message}`), ['en/index.html untranslated-link "/en/impressum.html" leads to en/impressum.html, a page "en" does not have; the "de" page is impressum/index.html. Write the link relative to the page ("impressum.html") so the build leads there, or translate the page.'],
     'with clean addresses the page\'s old address /impressum.html redirects to it');
 });
@@ -175,7 +179,7 @@ function site(t, { content = {}, config = '', theme = '' } = {}) {
     'export default {',
     '  blocks: { text: { label: "Text", fields: [{ name: "body", widget: "richtext" }, { name: "image", widget: "object", fields: [{ name: "src", widget: "image" }, { name: "alt", widget: "string" }] }], render: (s, ctx) => ctx.html`<section>${md(s.body ?? "", ctx)}</section>` } },',
     '  menus: { main: "Haupt" },',
-    '  renderPage: (page, ctx) => ctx.html`<title>${page.title}</title><nav>${ctx.menu("main").items.map((i) => ctx.html`<a href="${i.url}">${i.label}</a>`)}</nav>${ctx.blocks(page.sections)}`,',
+    '  renderPage: (page, ctx) => ctx.html`<html lang="${ctx.lang}"><title>${page.title}</title><h1>${page.title}</h1><nav>${ctx.menu("main").items.map((i) => ctx.html`<a href="${i.url}">${i.label}</a>`)}</nav>${ctx.blocks(page.sections)}</html>`,',
     theme,
     '};',
   ].join('\n'));
@@ -300,13 +304,13 @@ test('werft check builds the site elsewhere, prints each problem once with its p
   const lines = result.stdout.trim().split('\n');
   assert.deepEqual(lines.slice(0, -1), [
     'error broken-link: "preise.html": there is no preise.html in the build',
-    '  at index.html:1:59, team.html:1:58',
+    '  at index.html:1:89, team.html:1:87',
     '  written in content/settings/menus.json:10',
     'warning empty-alt: the image "assets/img/a.jpg" has no alt text: fill in "Alternativtext" in the editor, or mark it as decoration with role="presentation"',
-    '  at team.html:1:105',
+    '  at team.html:1:134',
     '  written in content/pages/index.json:7, content/pages/team.json:7',
     'error missing-file: "assets/img/weg.jpg": there is no assets/img/weg.jpg in the build',
-    '  at team.html:1:146',
+    '  at team.html:1:175',
     '  written in content/pages/team.json:7',
   ]);
   assert.match(lines.at(-1), /^3 errors, 1 warning in 2 pages and \d+ files, checked in \d+ ms$/);
@@ -335,7 +339,7 @@ test('werft check names the first places of a problem on many pages and counts t
   const pages = Object.fromEntries(['a', 'b', 'c', 'd'].map((slug) => [`content/pages/${slug}.json`, JSON.stringify({ title: slug, status: 'published' })]));
   const root = site(t, { config: ", urls: 'html'", content: { ...pages, 'content/settings/menus.json': JSON.stringify({ main: { items: [{ label: 'Preise', url: 'preise.html' }] } }) } });
   const lines = werft('check', root).stdout.split('\n');
-  assert.deepEqual(lines.slice(0, 2), ['error broken-link: "preise.html": there is no preise.html in the build', '  at a.html:1:25, b.html:1:25, c.html:1:25 and 2 more']);
+  assert.deepEqual(lines.slice(0, 2), ['error broken-link: "preise.html": there is no preise.html in the build', '  at a.html:1:51, b.html:1:51, c.html:1:51 and 2 more']);
 });
 
 test('the directory after a flag without a value is not taken for its value', (t) => {
@@ -346,4 +350,69 @@ test('the directory after a flag without a value is not taken for its value', (t
   const result = spawnSync(process.execPath, [cli, 'user', 'add', 'a@example.org', '--password-prompt', dir, '--iterations', '1000'], { cwd: elsewhere, encoding: 'utf8', env: { ...process.env, WERFT_PASSWORD: 'x'.repeat(12) } });
   assert.equal(result.status, 0, result.stderr);
   assert.match(fs.readFileSync(path.join(dir, '.werft/users.json'), 'utf8'), /a@example\.org/);
+});
+
+test('werft check warns about accessibility and points to the rendered HTML and source', (t) => {
+  const root = site(t, {
+    content: {
+      'content/pages/index.json': JSON.stringify({ title: 'Start', status: 'published', sections: [
+        { type: 'text', body: '### Kontakt\n\n[hier](#top)' },
+      ] }, null, 2),
+    },
+    theme: `renderPage: (page, ctx) => ctx.html\`<html lang="">
+      <h1>Start</h1>
+      \${ctx.blocks(page.sections)}
+      <h1>Noch eine Hauptüberschrift</h1>
+      <input placeholder="Name">
+      <a href="#top">&nbsp;</a>
+      <button><svg aria-hidden="true"></svg></button>
+      </html>\`,`,
+  });
+  const result = werft('check', root);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual([...result.stdout.matchAll(/^warning ([\w-]+):/gm)].map((m) => m[1]), [
+    'missing-lang', 'heading-order', 'vague-link-text', 'heading-order', 'unlabelled-control', 'empty-link', 'unnamed-button',
+  ]);
+  assert.match(result.stdout, /heading <h3> skips a level after <h1>\n  at index\.html:\d+:\d+\n  written in content\/pages\/index\.json:7/);
+  assert.match(result.stdout, /vague-link-text: .*\n  at index\.html:\d+:\d+\n  written in content\/pages\/index\.json:7/);
+  assert.match(result.stdout, /unlabelled-control: .*\n  at index\.html:\d+:\d+\n  written in theme\/index\.js:10/);
+  assert.match(result.stdout, /0 errors, 7 warnings/);
+  assert.equal(werft('check', root, '--strict').status, 1);
+});
+
+test('werft check accepts named elements, regional languages and headings that go back up', (t) => {
+  const root = site(t, {
+    theme: `renderPage: (page, ctx) => ctx.html\`<html lang="en-GB">
+      <h1>Start</h1><h2>Contact</h2><h3>Phone</h3><h2>Hours</h2>
+      <label for="email">Email</label><input id="email">
+      <label>Message <textarea></textarea></label>
+      <span id="option">Option</span><select aria-labelledby="missing option"></select>
+      <input type="hidden"><input type="submit">
+      <button aria-label="Close"><svg></svg></button>
+      <button><span>Send</span></button>
+      <a href="#top"><img src="assets/img/a.jpg" alt="Home"></a>
+      <a href="#top">Hier</a><a href="#top" aria-label="Opening hours">Click here</a>
+      <template><h1>Template</h1><button></button></template>
+      <div hidden><h6>Hidden</h6><input></div>
+      </html>\`,`,
+  });
+  const result = werft('check', root, '--strict');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /0 errors, 0 warnings/);
+});
+
+test('werft check can disable a missing heading and promote a vague link in its own language', (t) => {
+  const root = site(t, {
+    config: ", check: { rules: { 'heading-order': 'off', 'vague-link-text': 'error' } }",
+    theme: `renderPage: (page, ctx) => ctx.html\`<html lang="de"><a href="#top" lang="en">CLICK HERE!</a></html>\`,`,
+  });
+  const result = werft('check', root);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /^error vague-link-text:/);
+  assert.match(result.stdout, /1 error, 0 warnings/);
+
+  const missing = site(t, {
+    theme: `renderPage: (page, ctx) => ctx.html\`<html lang="de"><h2>Kontakt</h2></html>\`,`,
+  });
+  assert.match(werft('check', missing).stdout, /^warning heading-order: give the page one main heading/);
 });

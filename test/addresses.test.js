@@ -104,7 +104,7 @@ test('werft check finds nothing wrong in a site with clean addresses', async () 
     'content/pages/kontakt.json': page('Kontakt', { sections: [{ type: 'text', body: '[Start](index.html) [Alt](/alt.html) [Preise](/preise.html) [Umzug](/umzug.html)' }] }),
     'content/settings/redirects.json': json({ redirects: [{ from: '/alt.html', to: '/kontakt.html' }, { from: '/umzug/', to: '/tagen/' }] }),
   });
-  const result = check({ files: [...files.map((f) => ({ path: f.path, size: f.text.length, text: f.text })), { path: 'assets/site.css', size: 1, text: '' }, { path: 'assets/img/a.jpg', size: 1 }], redirects });
+  const result = check({ files: [...files.map((f) => ({ path: f.path, size: f.text.length, text: f.text })), { path: 'assets/site.css', size: 1, text: '' }, { path: 'assets/img/a.jpg', size: 1 }], redirects, site: { check: { rules: { 'missing-lang': 'off', 'heading-order': 'off' } } } });
   assert.deepEqual(result.findings, [], 'links to old .html addresses pass: they redirect');
 });
 

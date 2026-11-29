@@ -387,7 +387,19 @@ nicht mehr angezeigt” and can be duplicated or removed.
 | `missing-file` | error | an image, `srcset` candidate, stylesheet, script, video, poster or CSS `url()`/`@import` that is not in the build |
 | `missing-alt` | error | `<img>` without an `alt` attribute |
 | `empty-alt` | warning | `<img alt="">` not marked as decoration (`role="presentation"` or `"none"`, `aria-hidden="true"`); an image without a source (filled in by a script) passes |
+| `heading-order` | warning | a missing or repeated `<h1>`, or a heading that goes down more than one level (e.g. from `<h2>` to `<h4>`); going back up is allowed |
+| `unlabelled-control` | warning | a visible input, select or textarea without a label; a placeholder alone does not count |
+| `empty-link` | warning | a link with an `href` but no text or other accessible name |
+| `vague-link-text` | warning | a link named only “hier”, “hier klicken”, “mehr” or “weiterlesen” in German, or “here”, “click here”, “more” or “read more” in English |
+| `missing-lang` | warning | a missing or blank `lang` on `<html>` (themes can use `ctx.lang`) |
+| `unnamed-button` | warning | a button, including a button made with `<input>`, without an accessible name |
 | `large-file` | warning | a file above 1 MB (`check.maxFileSize`) |
+
+The accessibility rules inspect rendered HTML. They recognize labels associated by `for` or by
+wrapping a control, ARIA names, and image alt text in links and buttons. They use the HTML language
+for vague link text, falling back to the configured language for that page and then to German.
+Each finding names its place in the build and gives a content or theme source when matching text
+is found there. CSS visibility and names added by JavaScript are outside these checks.
 
 Addresses on other hosts, `mailto:`/`tel:` and the gateway (`/api/werft/…`) are not checked, nor
 are the admin and `_werft/`. A link must name a file or a folder with an `index.html`: `kontakt`
