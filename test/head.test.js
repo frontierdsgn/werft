@@ -282,3 +282,187 @@ test('ctx.head() writes the organization the site settings describe as JSON-LD o
   assert.equal(jsonLd((await built({}, { ...files, 'content/settings/site.json': json({ title: 'Praxis', organization: { type: 'Dentist', phone: '1' } }) }, named))['index.html'])['@type'], 'Dentist', 'types as plain names');
   assert.deepEqual(fields.organization({ types: [] }).fields[0].options.map((o) => o.value), ['LocalBusiness', 'Organization'], 'no types: the default kinds');
 });
+
+test('fields.organization() writes special opening hours and business details to JSON-LD and drops past entries', async () => {
+  const { fields } = await import('../lib/index.js');
+  const withOrg = { ...theme, settingsFields: [fields.organization()] };
+  const jsonLd = (text) => JSON.parse(text.match(/<script type="application\/ld\+json">(.*?)<\/script>/)?.[1] ?? 'null');
+  const files = {
+    'content/settings/site.json': json({
+      title: 'Lokal', url: 'https://lokal.example/',
+      organization: {
+        type: 'LocalBusiness',
+        description: 'Kleine Küche am Markt.',
+        service_area: 'Stadt und Umland',
+        price_range: '€€',
+        latitude: '52,5200',
+        longitude: '13.4050',
+        profiles: [
+          'https://instagram.com/lokal',
+          'https://instagram.com/lokal',
+          'http://maps.example/lokal',
+          'javascript:alert(1)',
+          'mailto:info@lokal.example',
+          'not a url',
+          '',
+        ],
+        special_hours: [
+          { from: '2026-05-01', to: '2026-05-31', closed: true, note: 'Vergangen' },
+          { from: '2026-05-30', to: '2026-06-01', closed: true, opens: '09:00', closes: '18:00', note: 'Betriebsferien' },
+          { from: '2026-06-15', closed: true },
+          { from: '2026-07-01', to: '2026-07-03', closed: false, opens: '10:00', closes: '14.30', note: 'Sommerzeit' },
+          { from: '2026-08-01', opens: '00:00', closes: '00:00', note: 'Ruhetag' },
+          { from: '2026-02-30', closed: true, note: 'Kein Datum' },
+          { from: '2026-09-10', to: '2026-09-05', closed: true, note: 'Rückwärts' },
+          { from: '2026-09-10', closed: false, opens: '', closes: '' },
+          { from: '2026-09-10', closed: false, opens: 'mittags', closes: '18:00' },
+          null,
+        ],
+      },
+    }),
+    'content/en/settings/site.json': json({
+      organization: {
+        description: 'Small kitchen by the market.',
+        special_hours: [{ from: '2026-05-30', to: '2026-06-01', closed: true, note: 'Holidays' }],
+      },
+    }),
+    'content/pages/index.json': json({ title: 'Start' }),
+    'content/en/pages/index.json': json({ title: 'Home' }),
+  };
+  const out = await built({ languages: ['de', 'en'] }, files, withOrg);
+  assert.deepEqual(jsonLd(out['index.html']), {
+    '@context': 'https://schema.org',
+    '@type': 'LocalBusiness',
+    '@id': 'https://lokal.example/#organization',
+    name: 'Lokal',
+    description: 'Kleine Küche am Markt.',
+    url: 'https://lokal.example/',
+    sameAs: ['https://instagram.com/lokal', 'http://maps.example/lokal'],
+    areaServed: 'Stadt und Umland',
+    priceRange: '€€',
+    geo: { '@type': 'GeoCoordinates', latitude: 52.52, longitude: 13.405 },
+    specialOpeningHoursSpecification: [
+      { '@type': 'OpeningHoursSpecification', validFrom: '2026-05-30', validThrough: '2026-06-01', opens: '00:00', closes: '00:00', description: 'Betriebsferien' },
+      { '@type': 'OpeningHoursSpecification', validFrom: '2026-06-15', validThrough: '2026-06-15', opens: '00:00', closes: '00:00' },
+      { '@type': 'OpeningHoursSpecification', validFrom: '2026-07-01', validThrough: '2026-07-03', opens: '10:00', closes: '14:30', description: 'Sommerzeit' },
+      { '@type': 'OpeningHoursSpecification', validFrom: '2026-08-01', validThrough: '2026-08-01', opens: '00:00', closes: '00:00', description: 'Ruhetag' },
+    ],
+  });
+  const en = jsonLd(out['en/index.html']);
+  assert.equal(en.description, 'Small kitchen by the market.');
+  assert.deepEqual(en.sameAs, ['https://instagram.com/lokal', 'http://maps.example/lokal'], 'inherited from default language');
+  assert.deepEqual(en.specialOpeningHoursSpecification, [
+    { '@type': 'OpeningHoursSpecification', validFrom: '2026-05-30', validThrough: '2026-06-01', opens: '00:00', closes: '00:00', description: 'Holidays' },
+  ]);
+
+  // Coordinates: zero and negative work; incomplete or out-of-range coordinates are dropped.
+  const zero = await built({}, {
+    'content/settings/site.json': json({ title: 'Lokal', organization: { latitude: 0, longitude: -180 } }),
+    'content/pages/index.json': json({ title: 'Start' }),
+  }, withOrg);
+  assert.deepEqual(jsonLd(zero['index.html']).geo, { '@type': 'GeoCoordinates', latitude: 0, longitude: -180 });
+  for (const organization of [
+    { latitude: '52.52' },
+    { latitude: '91', longitude: '13.4' },
+    { latitude: '52.52', longitude: '181' },
+    { latitude: 'abc', longitude: '13.4' },
+    { special_hours: [{ from: '2026-05-01', closed: true }] },
+    { profiles: ['javascript:alert(1)'] },
+  ]) {
+    const empty = await built({}, { 'content/settings/site.json': json({ title: 'Lokal', organization }), 'content/pages/index.json': json({ title: 'Start' }) }, withOrg);
+    assert.equal(jsonLd(empty['index.html']), null, JSON.stringify(organization));
+  }
+});
+
+test('ctx.organization() returns normalized details, weekly hours and active special hours matching JSON-LD', async () => {
+  const { fields } = await import('../lib/index.js');
+  const orgTheme = {
+    blocks: {},
+    settingsFields: [fields.organization()],
+    renderPage: (page, ctx) => {
+      const org = ctx.organization();
+      return html`<head>${ctx.head()}</head><ul>${(org?.specialHours ?? []).map((s) => html`<li>${s.from}–${s.to}:${s.closed ? 'closed' : `${s.opens}-${s.closes}`}:${s.note ?? ''}</li>`)}</ul>`;
+    },
+  };
+  const files = {
+    'content/settings/site.json': json({
+      title: 'Werkstatt',
+      url: 'https://werkstatt.example/',
+      organization: {
+        description: 'Meisterbetrieb',
+        street: 'Hauptstraße 1',
+        postal_code: '10115',
+        city: 'Berlin',
+        country: 'DE',
+        phone: '030 1234',
+        email: 'hallo@werkstatt.example',
+        profiles: ['https://instagram.com/werkstatt'],
+        service_area: 'Berlin',
+        price_range: '€€',
+        latitude: '52.52',
+        longitude: '13.405',
+        hours: [
+          { from: 'Mo', to: 'Fr', opens: '9:00', closes: '12:00' },
+          { from: 'Sa', opens: '10:00', closes: '13:00' },
+          { from: 'So', opens: 'bad', closes: '14:00' },
+        ],
+        special_hours: [
+          { from: '2026-05-01', closed: true, note: 'Vergangen' },
+          { from: '2026-06-01', to: '2026-06-03', closed: true, note: 'Betriebsferien' },
+          { from: '2026-06-05', closed: false, opens: '9:00', closes: '11.30', note: 'Brückentag' },
+          { from: '2026-06-06', closed: true },
+        ],
+      },
+    }),
+    'content/en/settings/site.json': json({
+      organization: {
+        special_hours: [
+          { from: '2026-06-01', to: '2026-06-03', closed: true, note: 'Winter break' },
+        ],
+      },
+    }),
+    'content/pages/index.json': json({ title: 'Start' }),
+    'content/en/pages/index.json': json({ title: 'Home' }),
+  };
+
+  // Built pages render the same active special hours as JSON-LD (past entry dropped).
+  const out = await built({ languages: ['de', 'en'] }, files, orgTheme);
+  assert.match(out['index.html'], /<ul><li>2026-06-01–2026-06-03:closed:Betriebsferien<\/li><li>2026-06-05–2026-06-05:09:00-11:30:Brückentag<\/li><li>2026-06-06–2026-06-06:closed:<\/li><\/ul>$/);
+  assert.match(out['en/index.html'], /<ul><li>2026-06-01–2026-06-03:closed:Winter break<\/li><\/ul>$/);
+
+  const baseContent = {
+    pages: [{ slug: 'index', title: 'Start' }], posts: [], patterns: [], forms: [], menus: {}, redirects: [],
+    settings: JSON.parse(files['content/settings/site.json']),
+    languages: { en: { pages: [{ slug: 'index', title: 'Home' }], posts: [], patterns: [], forms: [], menus: {}, settings: JSON.parse(files['content/en/settings/site.json']) } },
+  };
+  const ctxDe = createContext({ site: { languages: ['de', 'en'] }, theme: orgTheme, content: baseContent, now: NOW, lang: 'de' });
+  assert.deepEqual(ctxDe.organization(), {
+    type: 'LocalBusiness',
+    name: 'Werkstatt',
+    description: 'Meisterbetrieb',
+    address: { street: 'Hauptstraße 1', postalCode: '10115', city: 'Berlin', country: 'DE' },
+    phone: '030 1234',
+    email: 'hallo@werkstatt.example',
+    profiles: ['https://instagram.com/werkstatt'],
+    serviceArea: 'Berlin',
+    priceRange: '€€',
+    geo: { latitude: 52.52, longitude: 13.405 },
+    hours: [
+      { from: 'Mo', to: 'Fr', days: ['Mo', 'Di', 'Mi', 'Do', 'Fr'], opens: '09:00', closes: '12:00' },
+      { from: 'Sa', days: ['Sa'], opens: '10:00', closes: '13:00' },
+    ],
+    specialHours: [
+      { from: '2026-06-01', to: '2026-06-03', closed: true, note: 'Betriebsferien' },
+      { from: '2026-06-05', to: '2026-06-05', closed: false, opens: '09:00', closes: '11:30', note: 'Brückentag' },
+      { from: '2026-06-06', to: '2026-06-06', closed: true },
+    ],
+  });
+  const ctxEn = createContext({ site: { languages: ['de', 'en'] }, theme: orgTheme, content: baseContent, now: NOW, lang: 'en' });
+  assert.deepEqual(ctxEn.organization().specialHours, [{ from: '2026-06-01', to: '2026-06-03', closed: true, note: 'Winter break' }]);
+
+  assert.equal(createContext({ site: {}, theme: { blocks: {} }, content: baseContent, now: NOW }).organization(), null, 'null without fields.organization()');
+  assert.equal(createContext({
+    site: {}, theme: orgTheme, now: NOW,
+    content: { pages: [], posts: [], patterns: [], forms: [], menus: {}, redirects: [], settings: { title: 'Werkstatt', organization: { type: 'LocalBusiness', country: 'DE' } } },
+  }).organization(), null, 'null while holding only defaults');
+});
