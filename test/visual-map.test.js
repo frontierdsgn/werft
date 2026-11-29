@@ -7,7 +7,7 @@ import { html } from '../lib/index.js';
 // The admin imports `werft`, which its import map points at the copied lib/; here it is lib/.
 const lib = new URL('../lib/index.js', import.meta.url).href;
 registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
-const { pageRenderer, unmark } = await import('../admin/visual-map.js');
+const { pageRenderer, editableOn, unmark } = await import('../admin/visual-map.js');
 
 const theme = {
   blocks: {
@@ -55,6 +55,16 @@ test('the signed-in role leaves out what it cannot change', () => {
   const result = pageRenderer({ site: {}, theme, editable: (source) => source !== 'settings' })(content(), 'index');
   assert.ok(!result.texts.some((t) => t.source === 'settings'));
   assert.ok(result.texts.some((t) => t.source === 'page:index'));
+});
+
+test('on the page, settings and menus follow the role and the fields the theme opens', () => {
+  const field = (source, path) => (path[0] === 'phone' ? { name: 'phone' } : null);
+  const admin = editableOn({ can: () => true, fieldAt: () => null });
+  assert.ok(admin('settings', ['undeclared']) && admin('menus', ['main', 'items', 0, 'label']), 'administrators keep every rendered setting');
+  const editor = editableOn({ can: (kind) => ['content', 'post', 'media'].includes(kind), fieldAt: field });
+  assert.ok(editor('settings', ['phone']));
+  assert.ok(!editor('settings', ['tracking']) && !editor('menus', ['main', 'label']));
+  assert.ok(editor('page:index', ['title']));
 });
 
 test('a page without sections opens', () => {

@@ -463,9 +463,10 @@ describe('settings and menus a theme opens to editors', () => {
       fields.object('footer', 'Fußzeile', [fields.string('text', 'Text', { edit: 'editor' }), fields.string('code', 'Code')]),
       fields.object('contact', 'Kontakt', [fields.string('email', 'E-Mail'), fields.string('secret', 'Schlüssel', { show: 'administrator' })], { edit: 'editor' }),
       fields.list('links', 'Links', [fields.string('url', 'Adresse')]),
+      fields.object('address', 'Anschrift', [fields.string('street', 'Straße')], { edit: 'editor' }),
     ],
   };
-  const settings = { title: 'Site', phone: '1', tracking: 'T-1', footer: { text: 'Hallo', code: 'C' }, contact: { email: 'a@test', secret: 'S' }, links: [{ url: 'a' }] };
+  const settings = { title: 'Site', phone: '1', tracking: 'T-1', footer: { text: 'Hallo', code: 'C' }, contact: { email: 'a@test', secret: 'S' }, links: [{ url: 'a' }], address: { street: 'A' } };
   const menus = { main: { label: 'Haupt', items: [{ label: 'Start', url: 'index.html' }] }, footer: { label: 'Fuß', items: [] } };
   const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
@@ -500,8 +501,8 @@ describe('settings and menus a theme opens to editors', () => {
   test('editors change what the theme opens, also inside a group and in another language', async () => {
     const editor = await signIn('editor@test', 'editor-password');
     const site = current('content/settings/site.json');
-    assert.equal((await save(editor, 'content/settings/site.json', { ...site, phone: '2', footer: { ...site.footer, text: 'Servus' }, contact: { ...site.contact, email: 'b@test' } })).status, 201);
-    assert.deepEqual(current('content/settings/site.json'), { ...settings, phone: '2', footer: { text: 'Servus', code: 'C' }, contact: { email: 'b@test', secret: 'S' } });
+    assert.equal((await save(editor, 'content/settings/site.json', { ...site, phone: '2', footer: { ...site.footer, text: 'Servus' }, contact: { ...site.contact, email: 'b@test' }, address: { street: 'B' } })).status, 201);
+    assert.deepEqual(current('content/settings/site.json'), { ...settings, phone: '2', footer: { text: 'Servus', code: 'C' }, contact: { email: 'b@test', secret: 'S' }, address: { street: 'B' } });
     // Keys in another order are no change.
     const { tracking, ...rest } = current('content/settings/site.json');
     assert.equal((await save(editor, 'content/settings/site.json', { tracking, ...rest, phone: '3' })).status, 201);
@@ -530,6 +531,8 @@ describe('settings and menus a theme opens to editors', () => {
       [{ ...site, contact: 'b@test' }, 'Kontakt', 'a group replaced by something else'],
       [{ ...site, links: [{ url: 'b' }] }, 'Links', 'a list item'],
       [{ ...site, links: [...site.links, { url: 'b' }] }, 'Links', 'a new list item'],
+      [{ ...site, address: { ...site.address, extra: 'x' } }, 'Anschrift › extra', 'a key an opened group does not declare'],
+      [{ ...site, address: 'Hauptstraße 1' }, 'Anschrift', 'an opened group replaced by something else'],
     ];
     for (const [value, field, why] of refusals) {
       const response = await save(editor, path, value);
@@ -539,7 +542,14 @@ describe('settings and menus a theme opens to editors', () => {
     assert.deepEqual(current(path), site, 'nothing was saved');
     assert.equal((await save(editor, path, undefined, 'delete')).status, 403, 'deleting the settings');
     assert.equal((await save(editor, 'content/settings/old.json', undefined, 'update', { from_path: path })).status, 403, 'renaming them');
-    assert.equal((await call('/contents', { token: editor, method: 'POST', body: { files: [{ operation: 'update', path, sha: await shaOf(editor, path), content: b64('not json') }] } })).status, 403, 'a file that is not JSON');
+    const notJSON = await call('/contents', { token: editor, method: 'POST', body: { files: [{ operation: 'update', path, sha: await shaOf(editor, path), content: b64('not json') }] } });
+    assert.equal(notJSON.status, 403, 'a file that is not JSON');
+    assert.equal(notJSON.data.message, 'Nur Administratoren dürfen das ändern.', 'a file that is not JSON names no field');
+    const page = await save(editor, 'content/pages/menu.json', { title: 'Menü' }, 'create');
+    assert.equal(page.status, 201);
+    const into = await save(editor, 'content/en/settings/menus.json', { main: { label: 'Main', items: [] } }, 'update', { from_path: 'content/pages/menu.json' });
+    assert.equal(into.status, 403, 'renaming a page into missing menus');
+    assert.equal(store.working('content/en/settings/menus.json'), null);
     assert.equal((await save(editor, 'content/en/settings/site.json', { ...current('content/en/settings/site.json'), title: 'Site' })).status, 403, 'another language too');
 
     const menus = current('content/settings/menus.json');

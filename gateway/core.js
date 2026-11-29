@@ -403,7 +403,9 @@ export function createGateway(options) {
       // An editor may change only some keys of the site settings and menus: the check compares
       // the file before and after.
       const settings = user.role === 'editor' && [source, path].some((p) => ['settings', 'structure'].includes(classify(p, site)));
-      const before = settings && existing && source === path ? decoder.decode(await storage.read(head.sha, source)) : undefined;
+      // Renaming into or out of the settings is the administrators'.
+      if (settings && source !== path) return error(403, t('denied.adminsOnly'));
+      const before = settings && existing ? decoder.decode(await storage.read(head.sha, source)) : undefined;
       for (const [p, operation] of source !== path ? [[source, 'delete'], [path, 'create']] : [[path, file.operation]]) {
         const text = (user.role === 'contributor' || settings) && data && !media ? decoder.decode(data) : undefined;
         const reason = denial(user, { operation, path: p, text, before, creator, wasPublished }, site);

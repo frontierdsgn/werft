@@ -57,6 +57,15 @@ export function sourcesOf(content, slug) {
   return [`page:${slug}`, ...[...patterns].map((p) => `pattern:${p}`), ...content.forms.map((f) => `form:${f.slug}`), 'settings', 'menus'];
 }
 
+// Whether the signed-in user may change a text or image of `source` at `path` on the page: the
+// settings and menus where the role may change the whole file, else only where `fieldAt(source,
+// path)` finds a field the theme opens to the role; every other source with `content`.
+export const editableOn = ({ can, fieldAt }) => (source, path) => {
+  const kind = { settings: 'settings', menus: 'structure' }[source];
+  if (!kind) return can('content');
+  return can(kind) || !!fieldAt(source, path);
+};
+
 // render(content, slug) → { html, texts, images }. `texts[id]` is a marked text and where it lives;
 // `images` are the media files the page's content names. `editable(source, path)` leaves out
 // what the signed-in role cannot change.

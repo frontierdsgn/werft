@@ -12,7 +12,7 @@ import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile,
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
-import { pageRenderer, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
+import { pageRenderer, editableOn, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
@@ -200,13 +200,12 @@ function topFields(source) {
 }
 function schemaAt(source, path) {
   let node = { widget: 'object', fields: topFields(source) ?? [], label: sourceLabel(source) };
-  const root = dataOf(source);
   for (let i = 0; i < path.length && node; i++) {
     const key = path[i];
     if (typeof key === 'number') {
       if (node.widget !== 'list') return null;
       if (node.types) {
-        const item = getAt(root, path.slice(0, i + 1));
+        const item = getAt(dataOf(source), path.slice(0, i + 1));
         const type = node.types.find((t) => t.name === item?.[node.typeKey ?? 'type']);
         node = type && { widget: 'object', fields: type.fields, label: type.label };
       } else if (node.field) node = node.field;
@@ -339,7 +338,7 @@ const mediaURL = (value) => {
 const renderer = pageRenderer({
   site, theme, media,
   // An editor changes only the settings and menus the theme opens to editors.
-  editable: (source, path) => (SETTINGS[source] ? !!schemaAt(source, path) : can('content')),
+  editable: editableOn({ can, fieldAt: schemaAt }),
 });
 
 // The page the form view previews for its selection: the page itself; for a pattern or a form the

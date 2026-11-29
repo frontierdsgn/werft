@@ -57,7 +57,8 @@ function editorSettings(change, site) {
   if (!forEditors(fields).length) return 'denied.adminsOnly';
   if (change.operation === 'delete' || (change.operation !== 'create' && change.before === undefined)) return 'denied.adminsOnly';
   const refused = refusedForEditors(parse(change.before), parse(change.text ?? ''), fields);
-  return refused && { key: 'denied.editorField', field: refused.join(' › ') };
+  if (!refused) return null;
+  return refused.length ? { key: 'denied.editorField', field: refused.join(' › ') } : 'denied.adminsOnly';
 }
 
 // The status an entry's text is saved with; a file without one is published.
