@@ -9,6 +9,7 @@ import { createGateway, gatewaySite } from '../gateway/core.js';
 import { gitStorage } from '../gateway/storage/git.js';
 import { mailFromEnv } from '../gateway/mail.js';
 import { smtpFromEnv } from '../gateway/mail-smtp.js';
+import { devReload } from './dev.js';
 
 const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', xml: 'application/xml', woff2: 'font/woff2', pdf: 'application/pdf', map: 'application/json', webmanifest: 'application/manifest+json' };
 
@@ -27,7 +28,7 @@ async function send(res, response) {
 // Whether `file` lies inside `dir` (a prefix test would also accept a sibling such as _site-old).
 const inside = (dir, file) => { const rel = path.relative(dir, file); return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`); };
 
-async function serveFile(res, outDir, pathname, status = 200) {
+async function serveFile(res, outDir, pathname, status = 200, inject) {
   let file = path.join(outDir, decodeURIComponent(pathname));
   if (!inside(outDir, file)) return false;
   try {
@@ -37,9 +38,10 @@ async function serveFile(res, outDir, pathname, status = 200) {
       if (!pathname.endsWith('/')) { res.writeHead(301, { location: `${pathname}/` }); res.end(); return true; }
       file = path.join(file, 'index.html');
     }
+    const ext = path.extname(file).slice(1).toLowerCase();
     const data = await fs.readFile(file);
-    res.writeHead(status, { 'content-type': TYPES[path.extname(file).slice(1).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
-    res.end(data);
+    res.writeHead(status, { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    res.end(inject && ext === 'html' ? inject(file, data.toString()) : data);
     return true;
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
@@ -49,45 +51,62 @@ async function serveFile(res, outDir, pathname, status = 200) {
 
 // For an address the site does not have: the nearest 404.html above it (en/404.html for /en/…, else
 // 404.html), with status 404, as Cloudflare Pages does.
-async function serveNotFound(res, outDir, pathname) {
+async function serveNotFound(res, outDir, pathname, inject) {
   const folders = pathname.split('/').slice(1, -1);
   for (let i = folders.length; i >= 0; i--) {
-    if (await serveFile(res, outDir, `/${folders.slice(0, i).map((f) => `${f}/`).join('')}404.html`, 404)) return true;
+    if (await serveFile(res, outDir, `/${folders.slice(0, i).map((f) => `${f}/`).join('')}404.html`, 404, inject)) return true;
   }
   return false;
 }
 
 // options: { dir, port, host, secret, branch, tickMinutes, mail (the e-mail driver when WERFT_MAIL
 // is unset: 'log' in werft dev, none in werft serve), dev (werft dev: links in e-mails lead to the
-// listening address) }
+// listening address and source edits rebuild and reload the page) }
 export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret, branch, tickMinutes = 0, mail, dev = false, log = console.log } = {}) {
-  const { root, site, theme } = await loadSite(dir);
-  const outDir = path.resolve(root, site.output ?? '_site');
+  const root = path.resolve(dir);
+  const render = dev ? { site: {}, theme: {} } : await loadSite(root);
+  const gatewayConfig = gatewaySite(render.site, render.theme);
+  let outDir = path.resolve(root, render.site.output ?? '_site');
   const storage = await gitStorage(root);
   const { execFileSync } = await import('node:child_process');
   branch ??= execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 
   let building = null;
   let again = false;
-  async function rebuild(reason) {
+  let refreshAdmin = false;
+  const live = dev && devReload(root, rebuild, log);
+  async function rebuild(reason, reloadAdmin = false) {
+    refreshAdmin ||= reloadAdmin;
     if (building) { again = true; return building; }
     building = (async () => {
       do {
         again = false;
+        const reload = refreshAdmin;
+        refreshAdmin = false;
         const started = Date.now();
         try {
-          const result = await buildToDisk(root);
+          const result = await buildToDisk(root, { importModule: live ? live.importer(reload) : undefined });
+          if (live) {
+            Object.assign(gatewayConfig, gatewaySite(result.site, result.theme));
+            Object.assign(render, { site: result.site, theme: result.theme });
+            outDir = result.outDir;
+            live.built(null, reload);
+          }
           log(`Built ${result.files.length} files in ${Date.now() - started} ms${reason ? ` (${reason})` : ''}`);
-        } catch (error) { log(`Build failed: ${error.stack ?? error}`); }
+        } catch (error) {
+          log(`Build failed: ${error?.stack ?? error}`);
+          if (live) live.built(error?.message ?? String(error), reload);
+        }
       } while (again);
       building = null;
     })();
     return building;
   }
+  if (live) live.watch();
   await rebuild('start');
 
   const lastBuild = async () => {
-    try { return JSON.parse(await fs.readFile(path.join(outDir, site.base ?? '', '_werft/build.json'), 'utf8')).built_at; } catch { return null; }
+    try { return JSON.parse(await fs.readFile(path.join(outDir, render.site.base ?? '', '_werft/build.json'), 'utf8')).built_at; } catch { return null; }
   };
   // The server's own timer publishes scheduled entries; the key lets it call the tick.
   const tickKey = crypto.randomUUID();
@@ -95,21 +114,25 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
     storage, secret, branch, tickKey,
     turnstileSecret: process.env.TURNSTILE_SECRET_KEY || undefined,
     mail: mailFromEnv(process.env, { fallback: mail, log, drivers: { smtp: smtpFromEnv } }),
-    site: gatewaySite(site, theme),
-    render: { site, theme },
-    onCommit: (commit) => { rebuild(commit.message); },
+    site: gatewayConfig,
+    render,
+    onCommit: (commit) => {
+      if (live) live.committed(commit.paths);
+      rebuild(commit.message);
+    },
     onTick: ({ due }) => rebuild(`scheduled: ${due.join(', ')}`),
     lastBuild,
   });
 
   const redirects = async () => {
-    try { return JSON.parse(await fs.readFile(path.join(outDir, site.base ?? '', '_werft/build.json'), 'utf8')).redirects ?? []; } catch { return []; }
+    try { return JSON.parse(await fs.readFile(path.join(outDir, render.site.base ?? '', '_werft/build.json'), 'utf8')).redirects ?? []; } catch { return []; }
   };
 
   const server = http.createServer(async (req, res) => {
     try {
       const origin = `http://${req.headers.host ?? `${host}:${port}`}`;
       const url = new URL(req.url, origin);
+      if (live && live.handle(req, res, url.pathname)) return;
       if (url.pathname.startsWith('/api/werft')) {
         // Links in e-mails lead to the listening address on werft dev; otherwise (werft serve, behind
         // a proxy) to the site setting url, never to a Host header someone sent.
@@ -120,8 +143,14 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
       }
       const redirect = (await redirects()).find((r) => r.from === url.pathname);
       if (redirect) { res.writeHead(redirect.status ?? 301, { location: redirect.to }); return res.end(); }
-      if (await serveFile(res, outDir, url.pathname)) return;
-      if (await serveNotFound(res, outDir, url.pathname)) return;
+      const inject = live ? live.injector(render.site.admin === false ? null : path.join(outDir, render.site.admin ?? 'admin')) : undefined;
+      if (await serveFile(res, outDir, url.pathname, 200, inject)) return;
+      if (await serveNotFound(res, outDir, url.pathname, inject)) return;
+      const ext = path.extname(url.pathname).toLowerCase();
+      if (live && live.failed && (!ext || ext === '.html')) {
+        res.writeHead(503, { 'content-type': TYPES.html, 'cache-control': 'no-cache' });
+        return res.end(inject(null, '<!doctype html><html lang="de"><body></body></html>'));
+      }
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('Not found');
     } catch (error) {
@@ -132,5 +161,5 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   });
   await new Promise((resolve) => server.listen(port, host, resolve));
   const timer = tickMinutes > 0 && setInterval(() => gateway(new Request(`http://${host}:${port}/api/werft/tick?key=${tickKey}`)).catch(() => {}), tickMinutes * 60000);
-  return { server, rebuild, close: () => { if (timer) clearInterval(timer); server.close(); }, url: `http://${host}:${port}` };
+  return { server, rebuild, close: () => { if (timer) clearInterval(timer); if (live) live.close(); server.close(); }, url: `http://${host}:${port}` };
 }
