@@ -1504,7 +1504,9 @@ Setup, once, by the owner:
    `git switch --detach vX.Y.Z && npm publish`. This one version has no provenance.
 3. Shortly before merging the next release pull request: on npmjs.com, package
    `@frontierdsgn/werft` → Settings → Trusted publishing → GitHub Actions: organization or user
-   `frontierdsgn`, repository `werft`, workflow filename `release.yml`, environment `npm`. npm
+   `frontierdsgn`, repository `werft`, workflow filename `release.yml`, environment `npm`, and
+   under "Allowed actions" enable `npm publish` (the workflow publishes directly; new
+   configurations allow only `npm stage publish`, and npm would refuse the job's publish). npm
    lets a new trusted publisher expire unless a publish through it succeeds within 2 days; if it
    expired, register it again. Under "Publishing access", choose "Require two-factor
    authentication and disallow tokens", and revoke any token made for step 2.
