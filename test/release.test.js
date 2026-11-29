@@ -24,14 +24,14 @@ Object.assign(process.env, {
 const REPO = 'frontierdsgn/site';
 
 // A site in a bare repository at <root>/frontierdsgn/site.git.
-function fixtureSite(t, scripts, tag = 'v0.1.0') {
+function fixtureSite(t, scripts, tag = 'v0.1.0', werft = `github:frontierdsgn/werft#${tag}`) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-sites-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const remote = path.join(root, `${REPO}.git`);
   const work = path.join(root, 'work');
   run('git', ['init', '--quiet', '--bare', '-b', 'main', remote]);
   run('git', ['clone', '--quiet', remote, work]);
-  const pkg = { name: 'site', private: true, type: 'module', scripts, dependencies: { werft: `github:frontierdsgn/werft#${tag}` } };
+  const pkg = { name: 'site', private: true, type: 'module', scripts, dependencies: { werft } };
   fs.writeFileSync(path.join(work, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
   fs.writeFileSync(path.join(work, 'package-lock.json'), `${JSON.stringify({ werft: tag })}\n`);
   run('git', ['-C', work, 'add', '.']);
@@ -54,11 +54,14 @@ function exec(root, { runs = [], checks = [[]], open = [], changelog, changeBuil
     if (cmd === 'npm' && args[0] === 'run') return run(cmd, args, opts);
     if (cmd === 'npm' && args[0] === 'ci') return '';
     if (cmd === 'npm' && args[0] === 'install') {
+      // Only `werft@<spec>` keeps the dependency's name; the package is @frontierdsgn/werft.
+      const spec = args.at(-1).replace(/^werft@/, '');
+      if (spec === args.at(-1)) throw new Error(`npm install without the name werft: ${args.join(' ')}`);
       const file = path.join(opts.cwd, 'package.json');
       const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
-      pkg.dependencies.werft = args[1];
+      pkg.dependencies.werft = spec;
       fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
-      fs.writeFileSync(path.join(opts.cwd, 'package-lock.json'), `${JSON.stringify({ werft: args[1] })}\n`);
+      fs.writeFileSync(path.join(opts.cwd, 'package-lock.json'), `${JSON.stringify({ werft: spec })}\n`);
       return '';
     }
     if (cmd === 'npx' && args[1] === 'build') {
@@ -125,6 +128,7 @@ test('update-sites opens a pull request and merges it once the site\'s gate chec
   assert.equal(updateSite(REPO, 'v0.1.1', { exec: fn, wait }), 'updated');
   assert.equal(waits, 2);
   assert.ok(fn.calls.includes('npm run gate'));
+  assert.ok(fn.calls.includes('npm install werft@github:frontierdsgn/werft#v0.1.1'));
   const head = branchHead(site);
   assert.equal(run('git', ['-C', site.remote, 'rev-parse', `${head}^`]), before);
   assert.ok(fn.calls.some((c) => c.startsWith(`gh pr create -R ${REPO} --head ${BRANCH} --title build(deps): bump werft from v0.1.0 to v0.1.1`)));
@@ -235,6 +239,40 @@ test('update-sites --repo accepts a changed patch build for only the selected re
   assert.ok(fn.calls.some((c) => c.startsWith('gh pr merge ')));
   assert.ok(!fn.calls.some((c) => c.includes('other-site')));
   assert.equal(site.head(), branchHead(site));
+});
+
+test('update-sites moves a site on the npm package to the new version, keeping its range', (t) => {
+  const site = fixtureSite(t, { build: 'werft build' }, 'v0.1.0', 'npm:@frontierdsgn/werft@^0.1.0');
+  const log = t.mock.method(console, 'log', () => {});
+  const fn = exec(site.root, { checks: [[{ id: 1, status: 'completed', conclusion: 'success' }]] });
+  assert.equal(updateSites(['v0.1.1'], { exec: fn, wait: noWait }), 0);
+  assert.ok(fn.calls.includes('npm install werft@npm:@frontierdsgn/werft@^0.1.1'));
+  assert.ok(fn.calls.some((c) => c.startsWith(`gh pr create -R ${REPO} --head ${BRANCH} --title build(deps): bump werft from v0.1.0 to v0.1.1`)));
+  assert.equal(JSON.parse(run('git', ['-C', site.remote, 'show', 'main:package.json'])).dependencies.werft, 'npm:@frontierdsgn/werft@^0.1.1');
+  assert.match(output(log), /v0\.1\.0 → v0\.1\.1, no gate script; public pages unchanged/);
+
+  assert.equal(updateSites(['v0.1.1'], { exec: exec(site.root), wait: noWait }), 0);
+  assert.match(output(log), /frontierdsgn\/site: already on v0\.1\.1\./);
+});
+
+test('update-sites keeps an exact npm version exact and holds a breaking npm step like a tag', (t) => {
+  const exact = fixtureSite(t, { build: 'werft build' }, 'v0.1.0', 'npm:@frontierdsgn/werft@0.1.0');
+  t.mock.method(console, 'log', () => {});
+  const fn = exec(exact.root);
+  assert.equal(updateSite(REPO, 'v0.1.1', { exec: fn, dryRun: true }), 'updated');
+  assert.ok(fn.calls.includes('npm install --save-exact werft@npm:@frontierdsgn/werft@0.1.1'));
+
+  const breaking = fixtureSite(t, { build: 'werft build' }, 'v0.1.0', 'npm:@frontierdsgn/werft@~0.1.0');
+  const held = exec(breaking.root);
+  assert.equal(updateSite(REPO, 'v0.2.0', { exec: held, acceptChanges: true }), 'held');
+  assert.ok(!held.calls.some((c) => c.startsWith('npm ') || c.includes(' push ')));
+});
+
+test('update-sites reports a site whose werft dependency it cannot move as failed', (t) => {
+  const site = fixtureSite(t, { build: 'werft build' }, 'v0.1.0', 'npm:@frontierdsgn/werft@>=0.1.0');
+  const error = t.mock.method(console, 'error', () => {});
+  assert.equal(updateSite(REPO, 'v0.1.1', { exec: exec(site.root) }), 'failed');
+  assert.match(output(error), /werft is neither github:frontierdsgn\/werft#<tag> nor npm:@frontierdsgn\/werft@<version>/);
 });
 
 test('update-sites runs as a script and not when imported', () => {

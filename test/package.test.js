@@ -14,7 +14,10 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 test('the installed package loads, builds a site with its admin, and holds every file it imports', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-pack-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const [{ filename, files }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', tmp], { cwd: root, encoding: 'utf8' }));
+  const [{ name, filename, files }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', tmp], { cwd: root, encoding: 'utf8' }));
+  // The npm package; npm accepts its provenance only when `repository` names this repository.
+  assert.equal(name, '@frontierdsgn/werft');
+  assert.equal(pkg.repository.url, 'git+https://github.com/frontierdsgn/werft.git');
   execFileSync('tar', ['-xzf', path.join(tmp, filename), '-C', tmp]);
   const installed = path.join(tmp, 'package');
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(installed, 'node_modules'));

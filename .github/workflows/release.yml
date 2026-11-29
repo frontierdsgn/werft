@@ -1,12 +1,16 @@
 # release-please keeps a release pull request open from the Conventional Commits on main: the next
 # version in package.json, package-lock.json and README.md, and CHANGELOG.md. Merging it tags
-# vX.Y.Z and creates the GitHub Release. Sites install werft from the tag; nothing else is published.
+# vX.Y.Z and creates the GitHub Release; the job `npm` then publishes that tag to npm as
+# @frontierdsgn/werft with trusted publishing (OIDC, with provenance; no npm token is stored).
+# A branch release/vX.Y made from the newest tag gets its own release pull request, for a patch
+# release while main holds breaking changes.
 # It signs in as a GitHub App, because a pull request opened with GITHUB_TOKEN gets no gate run.
-# Until the variable RELEASE_APP_CLIENT_ID is set, the job is skipped.
+# Until the variable RELEASE_APP_CLIENT_ID is set, both jobs are skipped; until NPM_PUBLISH is
+# `true`, the job `npm` is.
 name: release
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/v*']
 permissions:
   contents: read
 concurrency:
@@ -17,6 +21,9 @@ jobs:
     if: vars.RELEASE_APP_CLIENT_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: app-token
@@ -27,7 +34,29 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
+          target-branch: ${{ github.ref_name }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+  npm:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true' && vars.NPM_PUBLISH == 'true' && github.repository == 'frontierdsgn/werft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      # Trusted publishing needs npm 11.5.1 or newer, which Node 24 brings.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm publish --provenance
