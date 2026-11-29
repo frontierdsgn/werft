@@ -564,6 +564,18 @@ describe('settings and menus a theme opens to editors', () => {
     assert.equal((await save(admin, 'content/settings/site.json', { ...current('content/settings/site.json'), tracking: 'T-9', extra: 'x' })).status, 201);
   });
 
+  test('editors set an opened group a language had removed, only with keys opened to them', async () => {
+    const path = 'content/en/settings/site.json';
+    const admin = await signIn('admin@test', 'admin-password');
+    assert.equal((await save(admin, path, { ...current(path), address: null })).status, 201);
+    const editor = await signIn('editor@test', 'editor-password');
+    const refused = await save(editor, path, { ...current(path), address: { street: 'C', extra: 'x' } });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.data.message, 'Nur Administratoren dürfen „Anschrift › extra“ ändern.');
+    assert.equal((await save(editor, path, { ...current(path), address: { street: 'C' } })).status, 201);
+    assert.deepEqual(current(path).address, { street: 'C' });
+  });
+
   test('a theme that opens nothing keeps settings and menus for administrators', async () => {
     const closed = createGateway({ storage: store.storage, secret: 'x'.repeat(32), site: gatewaySite({ name: 'Test' }, { blocks: {}, menus: { main: 'Hauptmenü' }, settingsFields: [fields.string('phone', 'Telefon')] }) });
     const ask = async (body, token) => (await closed(new Request(body ? `${API}/contents` : `${ORIGIN}/api/werft/session`, {

@@ -198,14 +198,15 @@ function topFields(source) {
   if (typeOfKind(kind) || taxonomyOfKind(kind)) return collection(FOLDERS[kind])?.fields;
   return settingsFile(SETTINGS[kind])?.fields;
 }
-function schemaAt(source, path) {
+// `root`: the entry's data where the caller has it (the preview's), else it is read with dataOf().
+function schemaAt(source, path, root) {
   let node = { widget: 'object', fields: topFields(source) ?? [], label: sourceLabel(source) };
   for (let i = 0; i < path.length && node; i++) {
     const key = path[i];
     if (typeof key === 'number') {
       if (node.widget !== 'list') return null;
       if (node.types) {
-        const item = getAt(dataOf(source), path.slice(0, i + 1));
+        const item = getAt(root ?? dataOf(source), path.slice(0, i + 1));
         const type = node.types.find((t) => t.name === item?.[node.typeKey ?? 'type']);
         node = type && { widget: 'object', fields: type.fields, label: type.label };
       } else if (node.field) node = node.field;

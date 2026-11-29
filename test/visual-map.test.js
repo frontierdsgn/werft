@@ -65,6 +65,12 @@ test('on the page, settings and menus follow the role and the fields the theme o
   assert.ok(editor('settings', ['phone']));
   assert.ok(!editor('settings', ['tracking']) && !editor('menus', ['main', 'label']));
   assert.ok(editor('page:index', ['title']));
+  // The page's own data goes to the field lookup, so the editor needs not read the entry again.
+  const roots = [];
+  const theme = { blocks: {}, renderPage: (page, ctx) => ctx.html`<p>${ctx.settings.phone}</p>` };
+  pageRenderer({ site: {}, theme, editable: editableOn({ can: () => false, fieldAt: (source, path, root) => roots.push([source, root]) }) })(
+    { pages: [{ slug: 'index', sections: [] }], patterns: [], forms: [], settings: { phone: '1' }, menus: {} }, 'index');
+  assert.deepEqual(roots, [['settings', { phone: '1' }]]);
 });
 
 test('a page without sections opens', () => {
