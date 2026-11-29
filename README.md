@@ -1165,7 +1165,7 @@ in it ("Einsendungen annehmen" in the editor; the default language's form decide
 only for a form the default language lacks). Any other form,
 such as one that posts to `mailto:` or another service, answers 404, so nobody can fill the
 submissions through it. werft 0.6 took submissions for every form: after updating, switch it on
-for each form that posts to the gateway. The gateway commits each submission as
+for each form that posts to the gateway. By default the gateway commits each submission as
 `.werft/submissions/<form>/<time>-<random>.json` to the branch `werft-submissions`, which it creates
 with the first one; the site's own branch and history stay untouched. Administrators and editors
 read them in the editor under "Einsendungen" (shown when the site has a form), download them as
@@ -1248,10 +1248,37 @@ In the editor, each form has "E-Mail bei neuer Einsendung" (the field `notify` o
   theme through `ctx.form()`, sees the addresses. The confirmation's subject and text come from the
   form in the page's language, with the same fallbacks as `thanks`.
 
+#### E-mail only
+
+Turn off "Einsendungen speichern" in the form or set `"store": false` in its JSON. Leave
+`"receive": true`, configure an e-mail driver and set at least one valid `notify.to` address.
+The same form stays on the site. The team gets the submitted fields by e-mail. The gateway
+writes no submission fields or submission file, and there is nothing new to read or export
+under "Einsendungen". Previously stored submissions remain until deleted. The `log` driver is
+allowed for this mode only under `werft dev`, where it prints the message for testing.
+
+If the team message cannot be sent, the gateway returns 502 with a message in the visitor's
+language. The plain HTML response keeps the entered text in fields for retry. With Turnstile,
+return to the original form for a new security check. Themes posting with `Accept: application/json`
+can show the error beside their existing fields and clear them only on success. Once the team
+message is accepted, the visitor gets the usual thanks or redirect. An optional confirmation
+can fail separately without asking the visitor to send the team message again.
+
+For an optional confirmation, the gateway keeps only an empty file named
+`.werft/confirmations/<UTC day>/<HMAC-SHA-256>` on `werft-submissions`. The HMAC uses the
+gateway secret, the lowercase address and the UTC day. This reserves at most one confirmation
+per address per UTC day across email-only forms and also counts when sending confirmations
+for stored forms. Recent stored confirmations count toward the email-only limit too. The next
+successful submission or scheduled tick after the UTC day ends removes expired markers and
+rewrites the branch without the old history. Without confirmations there is no confirmation
+record. Providers and mailboxes still receive e-mail as described under [Personal data](#personal-data).
+
 #### Spam
 
 - `_gotcha` above stops simple bots.
-- Each form takes at most 60 submissions an hour; more get status 429 ("Gerade kommen sehr viele
+- Stored forms take at most 60 submissions in the last hour. Email-only forms allow 60
+  delivery attempts per form per clock hour per running gateway instance through a temporary
+  in-memory count. Above the limit the gateway returns status 429 ("Gerade kommen sehr viele
   Nachrichten an …"). This bounds what a flood costs in commits and GitHub requests, and it also
   turns away real visitors while a flood lasts.
 - [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) (free, also outside
@@ -1283,7 +1310,8 @@ content or hosting settings can add external requests or cookies.
 | Active sessions | The browser's open editor holds the access token. The browser holds the refresh token in the `werft_refresh` cookie, scoped to `/api/werft/`. The tokens contain the account's e-mail address. | Access token valid for 12 hours, refresh token for 30 days. Renewal issues new tokens. |
 | Sign-outs and preview links | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address. | The next write drops expired entries. All-device sign-outs count for 30 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
 | Editor browser data | Local storage holds the remembered e-mail addresses and device tokens, editor preferences and unsaved edits. | Device tokens are valid for 365 days. The browser can keep their records and preferences until its site data is cleared. Saving, discarding or signing out removes the corresponding unsaved edits. |
-| Accepted form submissions | The gateway commits the form name, time and submitted fields to `.werft/submissions/` on `werft-submissions`. The saved file excludes the request's IP address and referrer. A file name can include a short keyed hash of the visitor's e-mail for confirmations. | Until deleted by an editor or administrator. Deleting rewrites the branch without its old history. Clones, CSV downloads, e-mails and old git objects can still hold copies. |
+| Accepted form submissions with storage enabled | The gateway commits the form name, time and submitted fields to `.werft/submissions/` on `werft-submissions`. The saved file excludes the request's IP address and referrer. A file name can include a short keyed hash of the visitor's e-mail for confirmations. | Until deleted by an editor or administrator. Deleting rewrites the branch without its old history. Clones, CSV downloads, e-mails and old git objects can still hold copies. |
+| Confirmations for email-only forms | Only the UTC day and a keyed hash of that day and the lowercase address, as an empty file on `werft-submissions`. | Until the first successful submission or cleanup tick after the UTC day ends. Unreachable Git objects and clones can still hold the marker. |
 
 Sign-in limits use hashed keys based on e-mail, IP address (IPv6 by /64), device or session ID.
 In memory, counts stop applying after an hour without attempts, or a day for password-reset

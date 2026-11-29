@@ -40,6 +40,7 @@ evidence and cleanup.
 - [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.
 - [Form submissions](./form-submission.md): visitor form, redirect, `werft-submissions`, "Einsendungen",
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
+- [Email-only forms](./form-email-only.md). Journey `journeys/form-email-only.mjs`.
 - [Whether a save is online](./save-status.md): after a save "Wird veröffentlicht …", "Online seit
   …", "Nicht veröffentlicht" when the build fails; no requests while merely open. Journey
   `journeys/save-status.mjs`.

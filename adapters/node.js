@@ -116,7 +116,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   // The server's own timer publishes scheduled entries; the key lets it call the tick.
   const tickKey = crypto.randomUUID();
   const gateway = createGateway({
-    storage, secret, branch, tickKey,
+    storage, secret, branch, tickKey, allowLogMail: dev,
     turnstileSecret: process.env.TURNSTILE_SECRET_KEY || undefined,
     mail: mailFromEnv(process.env, { fallback: mail, log, drivers: { smtp: smtpFromEnv } }),
     site: gatewayConfig,
