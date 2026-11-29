@@ -339,6 +339,8 @@ through environment variables.
 
 ### Hosting
 
+See [Personal data](#personal-data) for what each host receives and keeps.
+
 #### Cloudflare Pages (default)
 
 The site's GitHub Actions workflow deploys production: every push to `main` runs the site's `gate`,
@@ -1008,8 +1010,7 @@ domain's DNS is at Cloudflare (Email Service → Email Sending → Onboard Domai
 Resend, add the domain in their dashboard and its records at the DNS host; for SMTP, the mail
 server's provider names them.
 
-A provider processes personal data (recipients, and what a visitor wrote): the site's operator
-needs a data processing agreement with the provider and names it in the privacy policy.
+See [Personal data](#personal-data) for what each mail driver sends and what the provider keeps.
 
 Every driver gets the same checked message (one to 20 recipients, plain addresses, subject and
 sender name on one line), so a value from a visitor cannot add a header. A driver for another
@@ -1019,6 +1020,8 @@ provider drivers are tested against fakes of their APIs ([fake-mail.js](test/fak
 
 ### Form submissions
 
+See [Personal data](#personal-data) for where submissions go on each host.
+
 A form posts to the gateway at `/api/werft/forms/<form>`, where `<form>` is a file in
 `content/forms/` ([submissions.js](gateway/submissions.js)) that takes submissions: `"receive": true`
 in it ("Einsendungen annehmen" in the editor; the default language's form decides, a translation
@@ -1027,9 +1030,9 @@ such as one that posts to `mailto:` or another service, answers 404, so nobody c
 submissions through it. werft 0.6 took submissions for every form: after updating, switch it on
 for each form that posts to the gateway. The gateway commits each submission as
 `.werft/submissions/<form>/<time>-<random>.json` to the branch `werft-submissions`, which it creates
-with the first one; the site's own branch and history stay untouched, and no other service is
-involved. Administrators and editors read them in the editor under "Einsendungen" (shown when the
-site has a form), download them as CSV and delete them. In the CSV, a cell that starts with `=`,
+with the first one; the site's own branch and history stay untouched. Administrators and editors
+read them in the editor under "Einsendungen" (shown when the site has a form), download them as
+CSV and delete them. In the CSV, a cell that starts with `=`,
 `+`, `-`, `@`, a tab or a line break gets a leading `'`, so a visitor's text never becomes a
 spreadsheet formula. Submissions hold personal data: keep the
 repository private.
@@ -1118,8 +1121,7 @@ In the editor, each form has "E-Mail bei neuer Einsendung" (the field `notify` o
   Cloudflare hosting) stops most bots without a puzzle: create a widget for the site's domain in the
   Cloudflare dashboard (Turnstile → Add widget), put its site key in the form and its secret key in
   `TURNSTILE_SECRET_KEY` (Pages environment variable, or the environment of `werft serve`). The
-  gateway then takes only submissions Turnstile confirms, from every form of the site, and does not
-  store the token. The widget loads from Cloudflare: name it in the privacy policy.
+  gateway then takes only submissions Turnstile confirms, from every form of the site.
 
 ```html
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
@@ -1129,6 +1131,68 @@ In the editor, each form has "E-Mail bei neuer Einsendung" (the field `notify` o
   <button>Abonnieren</button>
 </form>
 ```
+
+### Personal data
+
+werft sets no cookies for public pages or form submissions. The built-in editor loads its own
+assets and libraries from the editor's host and uses the system font. A site's theme, preview
+content or hosting settings can add external requests or cookies.
+
+#### On every gateway
+
+| Data | Where it goes | How long it is kept |
+|---|---|---|
+| Sign-in and account details | The gateway checks passwords and two-factor codes. The site's git branch stores names, e-mail addresses, roles, language, password hashes and, when enabled, encrypted two-factor secrets and hashed recovery codes in `.werft/users.json`. Editor saves record the editor's name and e-mail as commit author. | Accounts stay until removed. Past versions and authors remain in git history. |
+| Active sessions | The browser's open editor holds the access token. The browser holds the refresh token in the `werft_refresh` cookie, scoped to `/api/werft/`. The tokens contain the account's e-mail address. | Access token valid for 12 hours, refresh token for 30 days. Renewal issues new tokens. |
+| Sign-outs and preview links | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address. | The next write drops expired entries. All-device sign-outs count for 30 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
+| Editor browser data | Local storage holds the remembered e-mail addresses and device tokens, editor preferences and unsaved edits. | Device tokens are valid for 365 days. The browser can keep their records and preferences until its site data is cleared. Saving, discarding or signing out removes the corresponding unsaved edits. |
+| Accepted form submissions | The gateway commits the form name, time and submitted fields to `.werft/submissions/` on `werft-submissions`. The saved file excludes the request's IP address and referrer. A file name can include a short keyed hash of the visitor's e-mail for confirmations. | Until deleted by an editor or administrator. Deleting rewrites the branch without its old history. Clones, CSV downloads, e-mails and old git objects can still hold copies. |
+
+Sign-in limits use hashed keys based on e-mail, IP address (IPv6 by /64), device or session ID.
+In memory, counts stop applying after an hour without attempts, or a day for password-reset
+counts by e-mail. The process can keep expired entries in memory until they are replaced,
+evicted or the process ends.
+
+#### Cloudflare Pages
+
+| Data | Where it goes | How long it is kept |
+|---|---|---|
+| Page and editor requests, including sign-ins and form posts | Cloudflare serves the site and runs the gateway. It receives the requests, including client IP addresses. | Cloudflare's [Pages Functions live logs](https://developers.cloudflare.com/pages/functions/debugging-and-logging/) are transient. Any separate request logging follows the site's settings and provider. |
+| Git records above | The gateway sends files and commit metadata to the site's GitHub repository (or configured GitHub Enterprise Server) through the [GitHub API](https://docs.github.com/en/rest/git/commits). | The git lifetimes above apply. On GitHub, old commits can remain accessible by commit ID after a rewrite. See [Removing sensitive data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository). |
+| Failed sign-in and password-reset counts | Function memory and, with `WERFT_KV`, [Cloudflare Workers KV](https://developers.cloudflare.com/kv/api/write-key-value-pairs/) store the hashed keys, counts and times. | The gateway sets KV expiry to the wait for the next attempt plus one hour (one day for reset counts by e-mail). |
+| Builds | In the setup above, GitHub Actions checks out the site branch, including its account file, and uploads the build to Pages. Cloudflare's [Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/) reads the source for configured preview builds. | [GitHub workflow logs](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository) follow the repository's retention settings. [Pages deployments](https://developers.cloudflare.com/pages/platform/limits/#deployments) stay for 30 days, with the latest 100 and the current production deployment kept longer. |
+
+#### Own server or local development
+
+| Data | Where it goes | How long it is kept |
+|---|---|---|
+| Page, editor and gateway requests | `werft serve` or `werft dev` handles them on the Node host. With a reverse proxy, the proxy receives the requests first and its IP address is what Node uses for sign-in limits. | The Node adapter writes errors to its log. Log retention depends on the server and any proxy. Sign-in counts live in Node memory. |
+| Git records above | The local checkout. The Node adapter makes local commits. A push sends the branches it includes to the configured git host. | The git lifetimes above apply. Each remote and checkout keeps its own copies. |
+
+#### PHP web space
+
+| Data | Where it goes | How long it is kept |
+|---|---|---|
+| Public page requests | The PHP web host receives them, including client IP addresses. | Access logs and their retention depend on the web host. |
+| Published content | The build machine sends changed public files to the PHP receiver, which also keeps a list of their paths and hashes. | The published files stay until replaced or removed by a later publish. The host sets its own backup retention. |
+| Editor and form requests, accounts, sessions and submissions | Editors use the admin on the build host. Forms handled by werft post straight to the build host's gateway, when there is one. | Follow the gateway host's table above. A build and publish from a local computer can also supply just the static site. |
+
+#### Optional services
+
+| Service | What it receives | How long it is kept |
+|---|---|---|
+| Cloudflare Turnstile | The theme embeds Cloudflare's widget, which loads in the visitor's browser and collects what [Cloudflare's Turnstile addendum](https://www.cloudflare.com/turnstile-privacy-policy/) describes. The gateway sends Cloudflare the widget token, its secret and, when present, the visitor's IP address from `CF-Connecting-IP` as `remoteip`. | The [token is valid for five minutes](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/), and werft does not save it. Cloudflare handles the widget data under its own policy. |
+| Cloudflare Email Service | The message described below, via its API. | The [Activity log](https://developers.cloudflare.com/email-service/observability/logs/) shows delivery details. Message previews are [on by default for sending domains onboarded since 2026-07-02](https://developers.cloudflare.com/changelog/post/2026-07-17-email-message-preview/) and kept for about seven days; they can be turned off in the sending domain's settings. |
+| Brevo | The message described below, via its transactional API. | Transactional logs and any saved previews follow the account's [retention settings](https://help.brevo.com/hc/en-us/articles/4415743225746-Configure-a-custom-retention-period-for-your-transactional-logs-and-email-previews). |
+| Resend | The message described below, via its API. | Resend [stores e-mail and logs in the United States](https://resend.com/security/gdpr), for 30 days on Free, Pro and Scale, with flexible retention on Enterprise. |
+| SMTP | The configured SMTP server receives the message below from `werft serve` or `werft dev`. | The SMTP provider and receiving mailboxes set their own retention. |
+| `log` mail driver | Recipients, reply-to, subject and message text go to the gateway log, including password-reset links, which work for one hour. This is the default in `werft dev` when no driver is set. | As long as that log or a copy is kept. |
+
+Every mail driver receives the sender address and optional name, recipient addresses, subject,
+plain text and any reply-to address. A team notification includes what the visitor wrote and
+uses their address as reply-to when available. A visitor confirmation sends the site's confirmation
+text to the visitor's address. A password-reset e-mail includes a link valid for one hour.
+Messages delivered to mailboxes follow the receiving provider's and recipient's retention settings.
 
 ### Site search
 
@@ -1167,8 +1231,7 @@ html`<header>${ctx.search({ label: 'Suche', placeholder: 'Suchbegriff', empty: '
 Last verified on 18 October 2026 with werft 0.5.0 and `main`: the gate on Node 22 and 24 with PHP
 8.3 (GitHub's `ubuntu-24.04` runner).
 
-- Admin: a current Chrome, Edge, Brave, Firefox or Safari (import maps and ES modules). It loads
-  nothing from other hosts and uses the system font.
+- Admin: a current Chrome, Edge, Brave, Firefox or Safari (import maps and ES modules).
 - Build and `werft serve`: Node 22 or newer. Receiver: PHP 7.4 or newer.
 
 ### Known limits
