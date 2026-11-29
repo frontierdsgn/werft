@@ -33,6 +33,9 @@ evidence and cleanup.
 
 ## Features
 
+- [Editor help](./editor-help.md): first sign-in, contact links, theme guidance and language.
+  Journey `journeys/editor-help.mjs`.
+
 - [Edit and save a page](./edit-page.md): admin form, live preview, save → commit → rebuilt page.
   Journey `journeys/edit-page.mjs`.
 - [Menu sub-items](./menu-sub-items.md): add and reorder sub-items, save → commit → rebuilt navigation.

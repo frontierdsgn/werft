@@ -21,6 +21,7 @@ import { draftKey, collectDraft, changedSince, applyDraft } from './drafts.js';
 import { duplicatePage } from './duplicate.js';
 import { entryOf, deletedEntries, restoredEntry } from './deleted.js';
 import { textsOf, search } from './search.js';
+import { helpContent } from './help.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 
 const REPO = '/api/v1/repos/werft/site';
@@ -1937,11 +1938,32 @@ const app = {
   },
 };
 
+function openHelp() {
+  const dialog = $('#ve-help');
+  const { contact, guide } = helpContent(site, theme);
+  $('#ve-help-contact').hidden = !contact.length;
+  $('#ve-help-contact ul').replaceChildren(...contact.map(({ label, href }) =>
+    el('li', {}, href ? el('a', { href }, label) : label)));
+  $('#ve-help-guide').replaceChildren(...guide.map(({ title, text }) =>
+    el('details', {}, el('summary', {}, title), el('p', {}, text))));
+  $('#ve-help-offer').hidden = true;
+  dialog.showModal();
+}
+
 // ---- Start ----
 $('#ve-user').textContent = me.name ?? me.email;
 $('#ve-site').textContent = site.name;
 $('#ve-signout').addEventListener('click', () => app.signOut());
 for (const b of document.querySelectorAll('.ve-views button[data-view]')) b.addEventListener('click', () => { if (b.dataset.view !== view) setView(b.dataset.view); });
+$('#ve-help-open').addEventListener('click', openHelp);
+$('#ve-help-close').addEventListener('click', () => $('#ve-help').close());
+const helpKey = `werft.helpSeen:${base}:${me.email.toLowerCase()}`;
+try {
+  if (!localStorage.getItem(helpKey)) {
+    localStorage.setItem(helpKey, '1');
+    $('#ve-help-offer').hidden = false;
+  }
+} catch { /* The help button also works without browser storage. */ }
 $('#ve-app').hidden = false;
 if (hashOpen && /^(page|post\.[^:]+|term\.[^:]+|pattern|form):/.test(hashOpen) && FOLDERS[hashOpen.split(':')[0]] ? dataOf(hashOpen) : ['settings', 'menus', 'redirects', 'media', 'submissions', 'users', 'deleted', 'account'].includes(hashOpen)) {
   if (hashOpen.startsWith('page:')) current = hashOpen.slice(5);
