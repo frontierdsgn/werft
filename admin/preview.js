@@ -69,6 +69,7 @@ export function postPreview(entry, content, { site, theme, media, type = postTyp
   const value = (field) => {
     const v = post[field.name];
     if (field.widget === 'image' || v?.src) return html`<img src="${v?.src ?? v}" alt="" style="max-width:100%;max-height:50vh">`;
+    if (field.widget === 'embed' && v?.url) return v.url;
     if (field.widget === 'datetime') return new Date(v).toLocaleString(intlLocale(), { dateStyle: 'long', ...(field.time_format !== false && { timeStyle: 'short' }) });
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
   };
