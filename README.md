@@ -357,6 +357,28 @@ a `werft.config.js`, a theme and a `content/` folder. The steps below show every
      same data the JSON-LD gets — so a theme renders visible hours from that exact data. Because a
      page is built at save time, a theme that wants to show today's state (e.g. "heute
      geschlossen") must work it out in the visitor's browser from that data.
+   - Structured data of posts and blocks: `postType.structuredData` names the schema.org type of
+     a post type's posts, and `ctx.head()` on a post's page writes the post as that type:
+     `'BlogPosting'`, `'NewsArticle'` or `'Article'` get `headline` (the title), `datePublished`
+     (`publish_date`, else the type's `date` field) and `publisher` (the organization);
+     `'Event'` gets `name` and `startDate` (the type's `date` field, never `publish_date`);
+     `'Service'` gets `name` and `provider` (the organization); any other type gets `name`. Each
+     also gets `url`, `description` and `image` as `ctx.head()` writes them (the description and
+     image passed to it, else the SEO fields, else for the image the post's `image` field; no
+     share image of the site), which need the site setting `url`. werft takes only what the
+     post holds, so a property the content lacks stays out. `{ type: 'Event', map: (post, ctx) =>
+     ({ … }) }` lays what `map` returns over these (with the post's `ctx`; a key set to
+     `undefined` removes one), e.g.
+     `map: (post) => ({ endDate: post.end, location: { '@type': 'Place', name: post.place, address: post.address } })`.
+     A post type without a page of its own (no `url`) writes none. A block adds its own with
+     `structuredData(section, ctx)` beside `render`, returning a schema.org node, a list of nodes
+     or nothing, for each of its sections `ctx.blocks()` shows on the page, e.g. an FAQ block:
+     `structuredData: (s) => ({ '@type': 'FAQPage', mainEntity: s.items.map((i) => ({ '@type': 'Question', name: i.question, acceptedAnswer: { '@type': 'Answer', text: i.answer } })) })`;
+     several `FAQPage` nodes on one page become one. `ctx.head()` writes all of a page's nodes
+     and the organization (`fields.organization()`, then on every page that has nodes) in one
+     JSON-LD graph; a page without any writes none, as before. Nothing depends on the day of the
+     build: a past event keeps its node. `werft check` warns where Google's required properties
+     are missing (rule `structured-data`).
 4. **Content**: `content/pages/<slug>.json` (`index` is the home page; addresses: see
    [Addresses](#addresses)), `content/patterns/`,
    `content/forms/` (see [Form submissions](#form-submissions)), `content/<post type>/`, `content/settings/{site,menus,redirects}.json`;
@@ -419,6 +441,7 @@ nicht mehr angezeigt” and can be duplicated or removed.
 | `missing-lang` | warning | a missing or blank `lang` on `<html>` (themes can use `ctx.lang`) |
 | `unnamed-button` | warning | a button, including a button made with `<input>`, without an accessible name |
 | `large-file` | warning | a file above 1 MB (`check.maxFileSize`) |
+| `structured-data` | warning | JSON-LD that is not valid JSON, an `Event` without `name`, `startDate` or `location` (a `Place` with an `address` or a `VirtualLocation` with a `url`), an `FAQPage` without questions or a question without `name` and `acceptedAnswer.text`: what Google requires for these types (schema.org itself requires none) |
 
 The accessibility rules inspect rendered HTML. They recognize labels associated by `for` or by
 wrapping a control, ARIA names, and image alt text in links and buttons. They use the HTML language
