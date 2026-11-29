@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildToDisk } from 'werft/node';
+import { buildToDisk } from '../lib/node.js';
 
 test('site support and theme guides reach the built editor', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'werft-help-'));

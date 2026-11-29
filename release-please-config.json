@@ -6,7 +6,7 @@
   "bootstrap-sha": "cb32ee1edb5dc5ae7eba821ea29ae90eff7825c1",
   "packages": {
     ".": {
-      "package-name": "werft",
+      "package-name": "@frontierdsgn/werft",
       "changelog-path": "CHANGELOG.md",
       "extra-files": ["README.md"]
     }

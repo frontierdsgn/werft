@@ -4,7 +4,8 @@
 //
 //   npm run update-sites -- [vx.y.z] [--dry-run] [--accept-changes] [--repo owner/name]
 //     Moves every site in the frontierdsgn organization (a repository whose package.json depends on
-//     github:frontierdsgn/werft) to the given or the newest tag: npm install of the tag, one commit
+//     werft as github:frontierdsgn/werft#<tag> or as npm:@frontierdsgn/werft@<version>) to the given
+//     or the newest tag, keeping the site's form: npm install of the tag or version, one commit
 //     with package.json and package-lock.json on the branch build/werft-<tag>, and a pull request
 //     to the site's default branch. If the site's package.json has a gate script, `npm run gate`
 //     must pass on the new werft first, or the site is reported as failed and nothing is pushed.
@@ -26,6 +27,8 @@ import { parseArgs } from 'node:util';
 
 const ORG = 'frontierdsgn';
 const WERFT = `${ORG}/werft`;
+const GIT_SPEC = `github:${WERFT}#`;
+const NPM_SPEC = `npm:@${ORG}/werft@`;
 const usage = 'Usage: npm run update-sites -- [vx.y.z] [--dry-run] [--accept-changes] [--repo owner/name]';
 
 // Output is shown only when a command fails.
@@ -44,13 +47,32 @@ function inTemp(prefix, fn) {
 
 const latestTag = (exec) => exec('git', ['ls-remote', '--tags', '--refs', '--sort=-v:refname', `https://github.com/${WERFT}.git`, 'v*']).split('\n')[0].split('refs/tags/')[1];
 
+// The site's `werft` dependency: the tag it is on, the spec of the same form for another tag, and
+// the npm install arguments for it. An npm version keeps its range operator (`^0.7.0` becomes
+// `^0.7.1`); npm installs exactly the tag's version, since a range could install a newer one.
+// Named, so npm keeps the dependency `werft` (the package itself is @frontierdsgn/werft).
+function werftDependency(spec) {
+  if (spec.startsWith(GIT_SPEC)) {
+    return { from: spec.slice(GIT_SPEC.length), to: (tag) => `${GIT_SPEC}${tag}`, install: (tag) => [`werft@${GIT_SPEC}${tag}`] };
+  }
+  const npm = spec.startsWith(NPM_SPEC) && /^([~^]?)(\d+\.\d+\.\d+)$/.exec(spec.slice(NPM_SPEC.length));
+  if (!npm) return null;
+  const [, op, from] = npm;
+  const versionOf = (tag) => tag.replace(/^v/, '');
+  return {
+    from: `v${from}`,
+    to: (tag) => `${NPM_SPEC}${op}${versionOf(tag)}`,
+    install: (tag) => [op ? `--save-prefix=${op}` : '--save-exact', `werft@${NPM_SPEC}${versionOf(tag)}`],
+  };
+}
+
 function sites(exec, onlyRepo) {
   const repos = exec('gh', ['api', '--paginate', `/orgs/${ORG}/repos?per_page=100`, '--jq', '.[] | select(.archived | not) | .full_name']).split('\n').filter(Boolean);
   return repos.filter((repo) => {
     if (onlyRepo && repo.toLowerCase() !== onlyRepo.toLowerCase()) return false;
     try {
       const pkg = JSON.parse(exec('gh', ['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/package.json`]));
-      return String(pkg.dependencies?.werft ?? '').startsWith(`github:${WERFT}#`);
+      return Boolean(werftDependency(String(pkg.dependencies?.werft ?? '')));
     } catch { return false; }
   });
 }
@@ -121,10 +143,12 @@ export function updateSite(repo, tag, { dryRun = false, acceptChanges = false, s
       const dir = path.join(tmp, 'site');
       const git = (...a) => exec('git', ['-C', dir, ...a]);
       exec('git', ['clone', '--quiet', `https://github.com/${repo}.git`, dir]);
-      const spec = `github:${WERFT}#${tag}`;
       const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      const dependency = werftDependency(String(pkg.dependencies?.werft ?? ''));
+      if (!dependency) throw new Error(`werft is neither ${GIT_SPEC}<tag> nor ${NPM_SPEC}<version> in package.json`);
+      const spec = dependency.to(tag);
       if (pkg.dependencies.werft === spec) { console.log(`${repo}: already on ${tag}.`); return 'current'; }
-      const from = pkg.dependencies.werft.split('#')[1];
+      const { from } = dependency;
       const oldVersion = version(from);
       const newVersion = version(tag);
       const patch = oldVersion && newVersion && oldVersion[0] === newVersion[0]
@@ -142,7 +166,7 @@ export function updateSite(repo, tag, { dryRun = false, acceptChanges = false, s
       }
       exec('npm', ['ci'], { cwd: dir });
       exec('npx', ['werft', 'build', '--out', path.join(tmp, 'old')], { cwd: dir });
-      exec('npm', ['install', spec], { cwd: dir });
+      exec('npm', ['install', ...dependency.install(tag)], { cwd: dir });
       // The site's own gate on the new werft; when it fails, exec throws with its last lines.
       const gate = Boolean(pkg.scripts?.gate);
       if (gate) exec('npm', ['run', 'gate'], { cwd: dir });

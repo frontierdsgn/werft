@@ -1,9 +1,13 @@
 {
-  "name": "werft",
+  "name": "@frontierdsgn/werft",
   "version": "0.6.0",
   "description": "Git-based, host-independent CMS: static build, theme API, editor and auth gateway.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/frontierdsgn/werft.git"
+  },
   "bin": {
     "werft": "bin/werft.js"
   },
@@ -29,6 +33,9 @@
     "gateway",
     "adapters"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "optionalDependencies": {
     "sharp": "^0.35.5"
   }
