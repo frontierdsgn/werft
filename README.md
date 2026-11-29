@@ -205,7 +205,7 @@ a `werft.config.js`, a theme and a `content/` folder. The steps below show every
      [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings);
      the feed lists the first.
    - `ctx` offers `settings`, `menu(id)`, `image(src)` (with width and height), `img(image, options)`
-     (a responsive `<img>`, see [Images](#images)), `posts()`, `form(slug)`,
+     (a responsive `<img>`, see [Images](#images)), `posts()`, `form(slug)`, `organization()`,
      `md()`, `inline()`. `posts()` returns the published posts newest first by their date, posts
      without a date last by slug; `posts({ slugs })` returns the named posts in that order, and
      `limit` cuts the list. The admin lists posts newest first too. `posts({ type })` lists another
@@ -257,18 +257,28 @@ a `werft.config.js`, a theme and a `content/` folder. The steps below show every
      a file of that name. The theme keeps
      writing `<meta charset>`, the viewport and its assets.
    - Structured data: with `fields.organization()` in `settingsFields`, the site settings get
-     "Firma, Adresse und Öffnungszeiten für Suchmaschinen" (kind, name, address, phone, e-mail,
-     opening hours), and `ctx.head()` writes them on each language's home page as JSON-LD
+     "Firma, Adresse und Öffnungszeiten für Suchmaschinen" (kind, name, short description, address,
+     phone, e-mail, opening hours, special opening hours, web profiles, service area, price range
+     and coordinates), and `ctx.head()` writes them on each language's home page as JSON-LD
      (schema.org `LocalBusiness` or `Organization`, with the site's address, icon and share
      image), which search engines read for their results. Nothing is written while the group
-     holds no more than its defaults; the address only with a street or a city. A language's
+     holds no more than its defaults; the address only with a street or a city, and `geo`
+     (`GeoCoordinates`) only with both latitude and longitude (decimal dot or comma). A language's
      settings can change single values (another city, other hours). `organization({ types })`
      offers schema.org types of the theme's choice instead, e.g.
      `[{ label: 'Friseursalon', value: 'HairSalon' }]` (or plain names like `'HairSalon'`). Stored as `organization: { type, name,
-     street, postal_code, city, country, phone, email, hours: [{ from: 'Mo', to: 'Fr', opens:
-     '09:00', closes: '18:00' }] }` (days `Mo` … `So`, `to` empty for a single day; times like
-     `09:00` or `9.30`, `24:00` for midnight; a line werft cannot read is left out), so a theme
-     can show the opening hours itself; `fields.WEEKDAYS` maps the days to schema.org's.
+     description, street, postal_code, city, country, phone, email, hours: [{ from: 'Mo', to: 'Fr', opens:
+     '09:00', closes: '18:00' }], special_hours: [{ from: '2026-12-24', to: '2026-12-26', closed: true, opens, closes, note }],
+     profiles: ['https://…'], service_area, price_range, latitude, longitude }` (days `Mo` … `So`, `to` empty for a single day; times like
+     `09:00` or `9.30`, `24:00` for midnight; a line werft cannot read is left out); `fields.WEEKDAYS` maps the days to schema.org's.
+     `special_hours` becomes `specialOpeningHoursSpecification` (past entries are dropped by the
+     build; closed days are written with `00:00`–`00:00`, optional `note` as `description`).
+     `profiles` becomes `sameAs` (only `http://` and `https://` URLs), `service_area` becomes
+     `areaServed`, and `price_range` becomes `priceRange`. `ctx.organization()` returns the
+     normalized details (`null` while empty) with `hours` and active/upcoming `specialHours` — the
+     same data the JSON-LD gets — so a theme renders visible hours from that exact data. Because a
+     page is built at save time, a theme that wants to show today's state (e.g. "heute
+     geschlossen") must work it out in the visitor's browser from that data.
 4. **Content**: `content/pages/<slug>.json` (`index` is the home page; addresses: see
    [Addresses](#addresses)), `content/patterns/`,
    `content/forms/` (see [Form submissions](#form-submissions)), `content/<post type>/`, `content/settings/{site,menus,redirects}.json`;
