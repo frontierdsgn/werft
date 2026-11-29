@@ -519,6 +519,7 @@ export const fields = {
   Name: 'Name',
   'Bezeichnung (für Screenreader)': 'Name (for screen readers)',
   Einträge: 'Entries',
+  Unterpunkte: 'Sub-items',
   Weiterleitungen: 'Redirects',
   Von: 'From',
   'Pfad, z. B. /alt.html; /alt/* nimmt alles darunter mit': 'Path, e.g. /old.html; /old/* takes everything below it along',

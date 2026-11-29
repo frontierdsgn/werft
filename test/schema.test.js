@@ -11,6 +11,23 @@ test('a theme without menus gets no menu settings', () => {
   assert.deepEqual(files({ blocks: {}, menus: { main: 'Hauptmenü' } }), ['site', 'menus', 'redirects']);
 });
 
+test('menu settings offer sub-items up to the depth each location allows', () => {
+  const theme = { blocks: {}, menus: { main: 'Hauptmenü', footer: { label: 'Fußmenü', depth: 2 }, legal: { label: 'Rechtliches', depth: 0 } } };
+  const { fields } = schema({ site: {}, theme }).collections.find((c) => c.name === 'settings').files.find((f) => f.name === 'menus');
+  const levels = (location) => {
+    const labels = [];
+    for (let items = location.fields.find((f) => f.name === 'items'); items; items = items.fields.find((f) => f.name === 'items')) {
+      assert.equal(items.widget, 'list');
+      assert.equal(items.required, false);
+      assert.deepEqual(items.fields.slice(0, 2).map((f) => f.name), ['label', 'url']);
+      labels.push(items.label);
+    }
+    return labels;
+  };
+  assert.deepEqual(fields.map((f) => f.label), ['Hauptmenü', 'Fußmenü', 'Rechtliches']);
+  assert.deepEqual(fields.map(levels), [['Einträge', 'Unterpunkte'], ['Einträge', 'Unterpunkte', 'Unterpunkte'], ['Einträge']]);
+});
+
 test('the status field offers only the statuses the user may save', () => {
   // A contributor who picks "Veröffentlicht" is refused by the gateway after filling in the form.
   const theme = { blocks: {}, postType: { name: 'events', label: 'E', singular: 'E', fields: [] } };
