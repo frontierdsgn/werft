@@ -805,7 +805,9 @@ file field. Documents show their filename, format, size and where they are used.
 and editors can replace a document with another of the same format. "Ersetzen" updates references
 in the content they may change, and removes the old file on save once no content names it. They
 can also delete an unused file directly. Authors can upload files and contributors can choose
-existing files for their own posts.
+existing files for their own posts. Uploads must start with the signature for their format. The
+limit is 25 MiB per file, measured after any image resizing. A site can set `mediaMaxBytes` in
+`werft.config.js` to a lower byte limit.
 
 Themes declare a field such as `fields.file('download', 'Download', { accept: '.pdf' })`. The
 optional `accept` string matches extensions, MIME types or groups such as `video/*`, separated by
@@ -814,10 +816,9 @@ commas. It limits both picking and uploading in that field. The field stores
 With `poster: true`, a field for video or audio also lets the editor pick a preview image, saved
 as a path in `poster`. The theme decides how to display it.
 
-`ctx.file(section.download)` gives the same fields with `src` ready to use in a link. Current size
-and MIME type come from the media index when available. It returns `undefined` for an empty
-field and also accepts a plain media path. A theme can use `ctx.url(file.poster)` for a video
-poster or `ctx.img(file.poster)` for an image beside an audio player.
+`ctx.file(section.download)` resolves `src` and any `poster` for the page being rendered. Current
+size and MIME type come from the media index when available. The link title defaults to the file's
+name. It returns `undefined` for an empty field and also accepts a plain media path.
 
 ```js
 const file = ctx.file(section.download);

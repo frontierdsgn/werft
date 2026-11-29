@@ -7,7 +7,7 @@
 import { schema as adminSchema } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
-import { isImage, mediaAccept, mediaType } from 'werft/media';
+import { isImage, matchesMediaType, mediaAccept, mediaMaxBytes, mediaType } from 'werft/media';
 import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf } from 'werft/content';
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
@@ -29,6 +29,7 @@ const me = await requireUser(site.name);
 const { branch } = await api('/status');
 const contentDir = site.contentDir ?? site.content ?? 'content';
 const mediaDir = site.mediaDirs?.[0] ?? 'assets/img';
+const maxMedia = mediaMaxBytes(site);
 const siteURL = new URL(base, location.origin).href;
 const can = (kind) => (me.editable ?? []).includes(kind);
 const schema = adminSchema({ site, theme, editable: me.editable, statuses: me.statuses });
@@ -831,7 +832,7 @@ async function pickFile(current, accept) {
   const path = await pickMedia(current?.src, { accept: mediaAccept(accept) });
   if (!path) return null;
   const src = path.startsWith(base) ? path.slice(base.length) : path;
-  return { src: path, title: src.split('/').pop(), size: media[src]?.size, type: mediaType(src) };
+  return { src: path, title: '', size: media[src]?.size, type: mediaType(src) };
 }
 
 function pickMedia(current, { accept, image = false }) {
@@ -1748,7 +1749,10 @@ function restoreDeleted(entry) {
 async function upload(file) {
   const type = mediaType(file.name);
   if (!type) throw new Error(t('upload.type'));
+  const tooLarge = () => new Error(t('upload.tooLarge', { bytes: maxMedia.toLocaleString(intlLocale()) }));
+  if (!isImage(file.name) && file.size > maxMedia) throw tooLarge();
   let bytes = new Uint8Array(await file.arrayBuffer());
+  if (!matchesMediaType(bytes, type)) throw new Error(t('upload.mediaType'));
   let note = '';
   if (isImage(file.name) && downscaleTarget(bytes, maxSize(site))) {
     toast(t('upload.scaling', { name: file.name }));
@@ -1759,6 +1763,7 @@ async function upload(file) {
       bytes = smaller.bytes;
     } else note = t('upload.notScaled', { name: file.name });
   }
+  if (bytes.byteLength > maxMedia) throw tooLarge();
   const dot = file.name.lastIndexOf('.');
   const ext = file.name.slice(dot).toLowerCase();
   const stem = file.name.slice(0, dot).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'file';

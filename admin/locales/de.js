@@ -222,6 +222,8 @@ export default {
   'file.poster': 'Vorschaubild',
   'file.clearPoster': 'Vorschaubild entfernen',
   'upload.type': 'Dieser Dateityp ist hier nicht möglich.',
+  'upload.tooLarge': 'Die Datei ist zu groß. Pro Datei sind höchstens {bytes} Byte erlaubt.',
+  'upload.mediaType': 'Der Inhalt der Datei passt nicht zur Dateiendung.',
   'focus.noImage': 'Erst ein Bild wählen.',
   'focus.reset': 'Zurück zur Mitte',
   'focus.label': 'Wichtiger Bildteil: {x} % von links, {y} % von oben. Pfeiltasten verschieben ihn.',

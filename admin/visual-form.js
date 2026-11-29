@@ -173,7 +173,7 @@ function control(field, holder, ctx, path) {
           const picked = await ctx.pickFile(file, field.accept);
           if (!picked) return;
           if (picked.src === file?.src) return;
-          set({ ...picked, ...(file?.poster && { poster: file.poster }) });
+          set({ ...picked, title: file?.title ?? '', ...(file?.poster && { poster: file.poster }) });
           draw();
           group.querySelector('button').focus();
         };

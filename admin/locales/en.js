@@ -222,6 +222,8 @@ export default {
   'file.poster': 'Poster image',
   'file.clearPoster': 'Remove poster image',
   'upload.type': 'This file type is not accepted here.',
+  'upload.tooLarge': 'The file is too large. The limit per file is {bytes} bytes.',
+  'upload.mediaType': 'The contents of the file do not match its file extension.',
   'focus.noImage': 'Choose an image first.',
   'focus.reset': 'Back to the centre',
   'focus.label': 'Important part of the image: {x} % from the left, {y} % from the top. The arrow keys move it.',

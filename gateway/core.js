@@ -35,6 +35,7 @@ import { previewTarget, renderPreview } from './preview.js';
 import { throttle, addressKey } from './throttle.js';
 import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes, recoveryHash } from './totp.js';
 import { loadContent, isScheduled, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
+import { matchesMediaType, mediaMaxBytes, mediaType } from '../lib/media.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 
 const PREFIX = '/api/werft';
@@ -52,14 +53,19 @@ const decoder = new TextDecoder();
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 const error = (status, message) => json({ message }, status);
 const toBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
-const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const fromBase64 = (text) => {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+};
 
 async function sha256(text) {
   return base64url.encode(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text))));
 }
 
 // The gateway's view of a site (werft.config.js and its theme).
-export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], languages: siteLanguages(site), base: site.base, admin: site.admin });
+export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], mediaMaxBytes: site.mediaMaxBytes, languages: siteLanguages(site), base: site.base, admin: site.admin });
 
 // options: { storage, secret, branch, site: { name, contentDir, postTypes (or one postType), taxonomies?, mediaDirs, languages? },
 //   onCommit?(commit), onTick?({ due, head }) (due: the slugs, head: the branch's commit), tickKey?, maxFiles? (per save), now?(),
@@ -74,6 +80,7 @@ export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: 
 export function createGateway(options) {
   const { storage, secret, branch = 'main', site, onCommit, onTick, mail = null } = options;
   const now = options.now ?? (() => Date.now());
+  const maxMedia = mediaMaxBytes(site);
   if (!secret || secret.length < 32) throw new Error('WERFT_SECRET must be set to at least 32 characters.');
 
   // Users are read from the branch head; cached per head commit.
@@ -363,7 +370,12 @@ export function createGateway(options) {
       const path = String(file.path ?? '').replace(/^\/+/, '');
       if (!path || path.split('/').some((s) => s === '..' || s === '.')) return error(422, `Invalid path ${file.path}`);
       if (!visible(path)) return error(403, t('denied.private'));
-      const data = file.operation === 'delete' ? null : fromBase64(file.content ?? '');
+      const media = file.operation !== 'delete' && classify(path, site) === 'media';
+      const content = file.content ?? '';
+      const tooLarge = () => error(413, t('save.mediaTooLarge', { path, bytes: maxMedia }));
+      if (media && content.length > 4 * Math.ceil(maxMedia / 3)) return tooLarge();
+      const data = file.operation === 'delete' ? null : fromBase64(content);
+      if (media && data.byteLength > maxMedia) return tooLarge();
       const source = file.from_path && file.from_path !== path ? String(file.from_path).replace(/^\/+/, '') : path;
       if (source.split('/').some((s) => s === '..' || s === '.' || s === '') || !visible(source)) return error(422, `Invalid path ${file.from_path}`);
       // Each path once per save, so no change can slip past the checks of another.
@@ -382,9 +394,11 @@ export function createGateway(options) {
       const old = ownPostsOnly && user.role === 'contributor' ? decoder.decode(await storage.read(head.sha, source)) : '';
       const wasPublished = !!old && (() => { try { return (JSON.parse(old).status ?? 'published') === 'published'; } catch { return true; } })();
       for (const [p, operation] of source !== path ? [[source, 'delete'], [path, 'create']] : [[path, file.operation]]) {
-        const reason = denial(user, { operation, path: p, text: data && decoder.decode(data), creator, wasPublished }, site);
+        const text = user.role === 'contributor' && data && !media ? decoder.decode(data) : undefined;
+        const reason = denial(user, { operation, path: p, text, creator, wasPublished }, site);
         if (reason) return error(403, t(reason));
       }
+      if (media && !matchesMediaType(data, mediaType(path))) return error(422, t('save.mediaType', { path }));
       if (source !== path) changes.push({ path: source, data: null });
       changes.push({ path, data });
     }

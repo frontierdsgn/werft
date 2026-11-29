@@ -62,7 +62,7 @@ before(async () => {
   store = await setup(await repoFiles());
   gateway = createGateway({
     storage: store.storage, secret: 'x'.repeat(32), branch: 'main', iterations: 1000,
-    site: { name: 'Test', contentDir: 'content', postType: 'events', mediaDirs: ['assets/img'] },
+    site: { name: 'Test', contentDir: 'content', postType: 'events', mediaDirs: ['assets/img'], mediaMaxBytes: 32 },
     onCommit: (c) => commits.push(c),
     onTick: ({ due }) => { ticks.push(due); },
     lastBuild: () => '2026-01-01T00:00:00Z',
@@ -143,12 +143,32 @@ test('applies WordPress-style roles', async () => {
   assert.equal((await create(contrib, 'assets/img/x.png', 'x')).status, 403, 'contributors cannot upload');
   assert.deepEqual((await call(`${ORIGIN}/api/werft/me`, { token: contrib })).data.statuses, ['draft', 'pending'], 'the admin offers contributors only what they may save');
   assert.deepEqual((await call(`${ORIGIN}/api/werft/me`, { token: author })).data.statuses, ['draft', 'pending', 'published']);
-  assert.equal((await create(author, 'assets/img/photo.jpg', 'x')).status, 201, 'authors upload images');
+  assert.equal((await create(author, 'assets/img/photo.jpg', Buffer.from([0xff, 0xd8, 0xff]))).status, 201, 'authors upload images');
   assert.equal((await create(author, 'assets/img/author-guide.PDF', '%PDF-1.4')).status, 201, 'authors upload documents');
   assert.equal((await create(contrib, 'assets/img/contributor-guide.pdf', '%PDF-1.4')).status, 403, 'contributors cannot upload documents');
   for (const name of ['evil.html', 'evil.svg', 'evil.js', 'evil.jpg.html', 'evil.constructor']) {
     assert.equal((await create(author, `assets/img/${name}`, '<script>alert(1)</script>')).status, 403, `no ${name} as media`);
   }
+});
+
+test('rejects oversized media on create and update and rejects mismatched media', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const path = 'assets/img/limited.pdf';
+  const save = (operation, text, target = path) => call('/contents', {
+    token, method: 'POST', body: { files: [{ operation, path: target, content: b64(text) }] },
+  });
+  const pdf = '%PDF-1.4'.padEnd(32, ' ');
+  const large = await save('create', pdf + ' ');
+  assert.equal(large.status, 413);
+  assert.match(large.data.message, /höchstens 32 Byte/);
+  assert.equal(store.working(path) ?? null, null);
+  assert.equal((await save('create', pdf)).status, 201);
+  assert.equal((await save('update', pdf + ' ')).status, 413);
+  const mismatch = await save('update', 'This is plain text.');
+  assert.equal(mismatch.status, 422);
+  assert.match(mismatch.data.message, /passt nicht zur Dateiendung/);
+  assert.equal((await save('create', 'This is plain text.', 'assets/img/clip.webm')).status, 422);
+  assert.equal(store.working(path), pdf);
 });
 
 test('lets administrators manage users and revokes tokens of changed users', async () => {

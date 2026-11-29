@@ -70,7 +70,15 @@ try {
     const picker = page.getByRole('dialog', { name: 'Datei wählen' });
     assert.equal(await picker.locator('input[type=file]').getAttribute('accept'), '.pdf');
     await picker.getByRole('button', { name: original.name }).click();
-    await page.getByRole('textbox', { name: 'Linktext' }).fill(title);
+    const linkText = page.getByRole('textbox', { name: 'Linktext' });
+    assert.equal(await linkText.inputValue(), '');
+    await linkText.fill(title);
+    for (const file of [unused, original]) {
+      await page.getByRole('group', { name: 'Dokument' }).getByRole('button', { name: 'Datei ändern' }).click();
+      await picker.getByRole('button', { name: file.name }).click();
+      await page.getByRole('group', { name: 'Dokument' }).getByText(file.name, { exact: true }).waitFor();
+      assert.equal(await linkText.inputValue(), title);
+    }
   });
   await j.step('save the PDF and its page in the same commit', async (page) => {
     await save(page);

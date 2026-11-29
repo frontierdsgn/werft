@@ -24,7 +24,7 @@ test('themes can publish a file field as a download on a nested page', async () 
   const theme = { renderPage(page, ctx) {
     const file = ctx.file(page.download);
     assert.equal(ctx.file(), undefined);
-    assert.deepEqual(file, { src: `../${pdf}`, title: 'Guide', size: document.length, type: 'application/pdf', poster });
+    assert.deepEqual(file, { src: `../${pdf}`, title: 'Guide', size: document.length, type: 'application/pdf', poster: `../${poster}` });
     assert.deepEqual(ctx.file(pdf), { src: `../${pdf}`, title: 'guide.pdf', size: document.length, type: 'application/pdf' });
     return ctx.html`<a href="${file.src}" download>${file.title}</a>`;
   } };
