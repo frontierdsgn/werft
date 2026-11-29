@@ -3,6 +3,7 @@
 import { createContext, safeURL, html } from 'werft';
 import { postTypesOf } from 'werft/content';
 import { t, intlLocale } from './i18n.js';
+import { renderUnknownBlock } from './unknown-section.js';
 
 const replaceIn = (list, entry) => [...list.filter((e) => e.slug !== entry.slug), entry].sort((a, b) => (a.slug < b.slug ? -1 : 1));
 
@@ -43,7 +44,7 @@ export function postPreview(entry, content, { site, theme, media, type = postTyp
   const first = type.name === postTypesOf(theme)[0]?.name;
   const others = (content.types?.[type.name] ?? (first ? content.posts : [])).filter((p) => p.slug !== post.slug);
   const withPost = replaceIn(others, post);
-  const contextWith = (posts) => createContext({ site, theme, content: { ...content, types: { ...content.types, [type.name]: posts }, ...(first && { posts }) }, media, now: new Date(), preview: true });
+  const contextWith = (posts) => createContext({ site, theme, content: { ...content, types: { ...content.types, [type.name]: posts }, ...(first && { posts }) }, media, now: new Date(), preview: true, renderUnknownBlock });
   const render = (posts, page) => theme.renderPage(page, contextWith(posts).for(page)).value;
   if (theme.renderPost && type.url) return { html: theme.renderPost(post, contextWith(withPost).for(post, 'post', { type: type.name })).value };
 

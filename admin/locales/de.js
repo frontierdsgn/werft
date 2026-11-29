@@ -157,6 +157,7 @@ export default {
   'sections.pageLead': 'Die Seite besteht aus Abschnitten, von oben nach unten. Öffnen Sie einen Abschnitt, um ihn zu bearbeiten, oder klicken Sie rechts in der Vorschau darauf.',
   'sections.patternLead': 'Die Abschnitte dieses Musters, von oben nach unten.',
   'section.edit': 'Abschnitt bearbeiten',
+  'section.unknown': 'Dieser Abschnitt wird nicht mehr angezeigt',
   'section.removeTitle': 'Abschnitt entfernen?',
   'section.removeText': 'Der Abschnitt verschwindet von dieser Seite. Mit „Rückgängig“ oder ohne Speichern kommt er zurück.',
   'section.empty': 'Leerer Abschnitt',

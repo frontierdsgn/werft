@@ -4,6 +4,7 @@
 // which element shows which value. A text whose markers would change the page (a value the theme
 // compares, cuts or turns into a name) is left unmarked and stays editable in the side panel.
 import { createContext, raw } from 'werft';
+import { renderUnknownBlock } from './unknown-section.js';
 
 const OPEN = '';
 const CLOSE = '';
@@ -68,7 +69,7 @@ export function pageRenderer({ site, theme, media = {}, now = () => new Date(), 
 
   function draw(content, slug) {
     const page = content.pages.find((p) => p.slug === slug);
-    const ctx = createContext({ site, theme, content, media, now: now(), preview: true }).for(page);
+    const ctx = createContext({ site, theme, content, media, now: now(), preview: true, renderUnknownBlock }).for(page);
     // Each section of the page between comments, so the editor knows which elements it rendered.
     const blocks = ctx.blocks;
     ctx.blocks = (sections) => (sections !== page.sections ? blocks(sections)

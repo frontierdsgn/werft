@@ -10,6 +10,7 @@ import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } fr
 import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf } from 'werft/content';
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
+import { renderUnknownBlock } from './unknown-section.js';
 import { pageRenderer, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
@@ -312,7 +313,8 @@ frameStyle.textContent = `html.ve-editing [data-werft-field][contenteditable]{cu
   html.ve-editing a,html.ve-editing button,html.ve-editing summary{cursor:default}
   html.ve-editing [data-werft-image],html.ve-editing [data-werft-part]{cursor:pointer}
   [contenteditable]:empty::before{content:"…";opacity:.4}
-  .ve-preview-note{position:sticky;top:0;z-index:1000;margin:0;padding:10px 16px;background:#1f1c19;color:#fff;font:600 15px/1.4 system-ui,sans-serif}
+  .ve-preview-note,.ve-unknown-section{margin:0;padding:10px 16px;background:#1f1c19;color:#fff;font:600 15px/1.4 system-ui,sans-serif}
+  .ve-preview-note{position:sticky;top:0;z-index:1000}
   [data-werft-focus]{outline:4px solid #2563eb!important;outline-offset:4px}`;
 for (const node of [baseEl, frameStyle]) node.dataset.ve = '';
 
@@ -628,7 +630,7 @@ function paintNow() {
     overlay.append(chip);
     place(chip, sectionRect.left + 8, sectionRect.top + 8);
     const bar = el('div', { className: 've-bar ve-section-bar' });
-    bar.append(button(`✎ ${t('section.edit')}`, null, () => openSectionPanel(index), 've-tool ve-wide'));
+    if (def) bar.append(button(`✎ ${t('section.edit')}`, null, () => openSectionPanel(index), 've-tool ve-wide'));
     if (!locked) {
       const row = el('div', { className: 've-row' },
         button('⧉', t('duplicate'), () => sectionTo(index + 1, () => page.sections.splice(index + 1, 0, structuredClone(page.sections[index])))),
@@ -644,8 +646,10 @@ function paintNow() {
         place(add, sectionRect.left + sectionRect.width / 2 - add.offsetWidth / 2, (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - add.offsetHeight / 2);
       }
     }
-    overlay.append(bar);
-    place(bar, sectionRect.left + sectionRect.width - bar.offsetWidth - 12, Math.max(sectionRect.top + 12, 12));
+    if (bar.childElementCount) {
+      overlay.append(bar);
+      place(bar, sectionRect.left + sectionRect.width - bar.offsetWidth - 12, Math.max(sectionRect.top + 12, 12));
+    }
   }
 
   // A list entry, when the layout may be changed.
@@ -880,7 +884,7 @@ function sectionHTML(section) {
   const data = content();
   const page = { slug: current, title: '', sections: [JSON.parse(JSON.stringify(section), mediaPaths(site))] };
   data.pages = [...data.pages.filter((p) => p.slug !== current), page];
-  const ctx = createContext({ site, theme, content: data, media, now: new Date(), preview: true }).for(page);
+  const ctx = createContext({ site, theme, content: data, media, now: new Date(), preview: true, renderUnknownBlock }).for(page);
   const blocks = ctx.blocks;
   ctx.blocks = (sections) => (sections === page.sections ? raw(`<!--ve-->${blocks(sections).value}<!--/ve-->`) : blocks(sections));
   const out = new DOMParser().parseFromString(theme.renderPage(page, ctx).value, 'text/html');

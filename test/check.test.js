@@ -165,7 +165,7 @@ test('a finding names where its address is written in the content or theme', () 
 });
 
 // A site on disk with a broken link from its menu, an image that is missing and one without alt text.
-function site(t, { content = {}, config = '' } = {}) {
+function site(t, { content = {}, config = '', theme = '' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-check-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
@@ -173,9 +173,10 @@ function site(t, { content = {}, config = '' } = {}) {
   write('theme/index.js', [
     "const md = (s, ctx) => ctx.md(s);",
     'export default {',
-    '  blocks: { text: { label: "Text", fields: [], render: (s, ctx) => ctx.html`<section>${md(s.body, ctx)}</section>` } },',
+    '  blocks: { text: { label: "Text", fields: [{ name: "body", widget: "richtext" }], render: (s, ctx) => ctx.html`<section>${md(s.body, ctx)}</section>` } },',
     '  menus: { main: "Haupt" },',
     '  renderPage: (page, ctx) => ctx.html`<title>${page.title}</title><nav>${ctx.menu("main").items.map((i) => ctx.html`<a href="${i.url}">${i.label}</a>`)}</nav>${ctx.blocks(page.sections)}`,',
+    theme,
     '};',
   ].join('\n'));
   write('assets/img/a.jpg', 'jpg');
@@ -188,6 +189,59 @@ function site(t, { content = {}, config = '' } = {}) {
   return root;
 }
 const werft = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+
+test('werft check reports removed blocks and incompatible fields across the stored content', (t) => {
+  const root = site(t, {
+    config: ", content: 'copy', languages: ['de', 'en']",
+    theme: `formFields: [{ name: 'headline', widget: 'string' }],
+      postTypes: [{ name: 'posts', fields: [
+        { name: 'links', widget: 'list', fields: [{ name: 'url', widget: 'string' }] },
+        { name: 'tags', widget: 'relation', multiple: true, required: false },
+      ] }],`,
+    content: Object.fromEntries(Object.entries({
+      'copy/pages/index.json': { title: 'Home', sections: [{ type: 'removed' }, { type: 'text', oldBody: 'Hidden' }] },
+      'copy/en/pages/draft.json': { title: 'Draft', status: 'draft', sections: [{ type: 'text', body: true }] },
+      'copy/en/patterns/banner.json': { title: 'Banner', sections: [{ type: 'removed' }] },
+      'copy/en/forms/contact.json': { receive: false, headline: '  ' },
+      'copy/posts/story.json': { links: [{ url: '' }], tags: ['one', 2] },
+      'copy/settings/site.json': { title: 'Site', oldColour: 'red' },
+      'copy/en/settings/site.json': { lang: 'en', title_suffix: null },
+      'copy/en/settings/menus.json': { main: { items: [{ label: 'Home', url: 6 }] }, oldMenu: {} },
+      'copy/old-posts/story.json': {},
+    }).map(([file, value]) => [file, JSON.stringify(value)])),
+  });
+  const result = werft('check', root);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(result.stderr, '');
+  assert.match(result.stdout, /error schema: Den Abschnitt „removed“ gibt es in diesem Design nicht\./);
+  assert.deepEqual(result.stdout.split('\n').filter((line) => line.startsWith('  at ')), [
+    '  at copy/en/forms/contact.json (headline)',
+    '  at copy/en/pages/draft.json (sections[0].body)',
+    '  at copy/en/patterns/banner.json (sections[0].type)',
+    '  at copy/en/settings/menus.json (oldMenu)',
+    '  at copy/en/settings/menus.json (main.items[0].url)',
+    '  at copy/old-posts/story.json',
+    '  at copy/pages/index.json (sections[0].type)',
+    '  at copy/pages/index.json (sections[1].oldBody)',
+    '  at copy/pages/index.json (sections[1].body)',
+    '  at copy/posts/story.json (links[0].url)',
+    '  at copy/posts/story.json (tags[1])',
+    '  at copy/settings/site.json (oldColour)',
+  ]);
+});
+
+test('schema severity follows check.rules and --strict', (t) => {
+  const content = { 'content/pages/index.json': JSON.stringify({ title: 'Home', parent: 'overview', oldTitle: 'Home' }) };
+  const warning = site(t, { content, config: ", check: { rules: { schema: 'warning' } }" });
+  const result = werft('check', warning);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /warning schema: .*\n  at content\/pages\/index\.json \(oldTitle\)/);
+  assert.match(result.stdout, /0 errors, 1 warning in 1 pages/);
+  assert.equal(werft('check', warning, '--strict').status, 1);
+  const off = werft('check', site(t, { content, config: ", check: { rules: { schema: 'off' } }" }), '--strict');
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+  assert.match(off.stdout, /0 errors, 0 warnings in 1 pages/);
+});
 
 test('werft check builds the site elsewhere, prints each problem once with its places and fails on errors', (t) => {
   // With werft 0.5's addresses, where every page lies in one folder.

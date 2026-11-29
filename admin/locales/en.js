@@ -157,6 +157,7 @@ export default {
   'sections.pageLead': 'The page is made of sections, from top to bottom. Open a section to edit it, or click it in the preview on the right.',
   'sections.patternLead': 'The sections of this pattern, from top to bottom.',
   'section.edit': 'Edit section',
+  'section.unknown': 'This section is no longer displayed',
   'section.removeTitle': 'Remove section?',
   'section.removeText': 'The section disappears from this page. “Undo”, or leaving without saving, brings it back.',
   'section.empty': 'Empty section',
