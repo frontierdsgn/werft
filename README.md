@@ -369,7 +369,7 @@ a `werft.config.js`, a theme and a `content/` folder. The steps below show every
      post holds, so a property the content lacks stays out. `{ type: 'Event', map: (post, ctx) =>
      ({ … }) }` lays what `map` returns over these (with the post's `ctx`; a key set to
      `undefined` removes one), e.g.
-     `map: (post) => ({ endDate: post.end, location: { '@type': 'Place', name: post.place, address: post.address } })`.
+     `map: (post) => ({ endDate: post.end, location: post.place ? { '@type': 'Place', name: post.place, address: post.address } : undefined })`.
      A post type without a page of its own (no `url`) writes none. A block adds its own with
      `structuredData(section, ctx)` beside `render`, returning a schema.org node, a list of nodes
      or nothing, for each of its sections `ctx.blocks()` shows on the page, e.g. an FAQ block:

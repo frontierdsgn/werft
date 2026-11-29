@@ -99,6 +99,10 @@ test('blocks add JSON-LD to their page in one graph with the organization; FAQPa
     ],
   }] }, 'the pattern\'s questions join; the expired section\'s are left out');
   assert.doesNotMatch(out['fragen/index.html'].match(/ld\+json">(.*?)<\/script>/)[1], /<\//, 'no text ends the script early');
+  // An expired pattern's questions are left out, as ctx.blocks() leaves out the pattern.
+  const expired = await built(theme, { ...files, 'content/patterns/mehr-fragen.json': json({ ...JSON.parse(files['content/patterns/mehr-fragen.json']), unpublish_date: '2026-05-01T00:00:00Z' }) });
+  assert.doesNotMatch(expired['fragen/index.html'], /Hunde\?/);
+  assert.deepEqual(jsonLd(expired['fragen/index.html'])['@graph'][1].mainEntity.map((q) => q.name), ['Parken?']);
   // Pages without such content stay as they were: the home page with only the organization, the
   // others without JSON-LD, the same as for a theme that declares no structured data.
   const without = await built({ ...theme, blocks: { faq: { ...faq, structuredData: undefined }, text }, postTypes: theme.postTypes.map((t) => ({ ...t, structuredData: undefined })) });
