@@ -126,5 +126,8 @@ export async function gitStorage(siteDir) {
     return out.trim().split('\n').filter(Boolean).pop() ?? null;
   }
 
-  return { kind: 'git', root: top, prefix, head, tree, read, commit, removeBranch, log, creator };
+  // Whether commit a is b or one of its ancestors.
+  const contains = (a, b) => git(top, ['merge-base', '--is-ancestor', a, b]).then(() => true, () => false);
+
+  return { kind: 'git', root: top, prefix, head, tree, read, commit, removeBranch, log, creator, contains };
 }

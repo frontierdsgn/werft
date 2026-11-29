@@ -4,12 +4,15 @@
 // ({ id, slug, publicKey }), it is a GitHub App installed on the repository: it checks the app's
 // JWTs, issues installation tokens for the permissions it was granted (`grant()` changes them) and
 // accepts only those on the repository. `workflows` (file → has a workflow_dispatch trigger, or
-// 'forbidden' for a token without the permission) can be started; `dispatches` lists the starts. `now` is its clock.
+// 'forbidden' for a token without the permission) can be started; `dispatches` lists the starts.
+// `run()` adds a workflow run for a commit (its jobs and steps say what failed) and returns it, to
+// change its status; the runs are listed per workflow and commit. `now` is its clock.
 import { createHash, verify } from 'node:crypto';
 
 export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.test', app = null, tokenTtl = 3600, now = Date.now, workflows = {} } = {}) {
   let granted = { contents: 'write' };
   const dispatches = [];
+  const runs = [];
   const objects = new Map();
   const refs = new Map();
   const put = (object) => { const sha = createHash('sha1').update(JSON.stringify(object)).digest('hex'); objects.set(sha, object); return sha; };
@@ -124,6 +127,26 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
       dispatches.push({ workflow: file, ref: body.ref });
       return new Response(null, { status: 204 });
     }
+    const actionsAllowed = (file) => (app ? !!tokens.get(bearer(init))?.permissions?.actions : workflows[file] !== 'forbidden');
+    if ((m = path.match(/^\/actions\/workflows\/([^/]+)\/runs$/)) && method === 'GET') {
+      const file = decodeURIComponent(m[1]);
+      if (!actionsAllowed(file)) return json({ message: 'Resource not accessible by integration' }, 403);
+      if (!(file in workflows)) return json({ message: 'Not Found' }, 404);
+      const list = runs.filter((r) => r.workflow === file && (!u.searchParams.get('head_sha') || r.head_sha === u.searchParams.get('head_sha'))).reverse();
+      return json({ total_count: list.length, workflow_runs: list.map(({ jobs, workflow, ...r }) => r) });
+    }
+    if ((m = path.match(/^\/actions\/runs\/(\d+)\/jobs$/)) && method === 'GET') {
+      const found = runs.find((r) => r.id === Number(m[1]));
+      if (!found) return json({ message: 'Not Found' }, 404);
+      if (!actionsAllowed(found.workflow)) return json({ message: 'Resource not accessible by integration' }, 403);
+      return json({ total_count: found.jobs.length, jobs: found.jobs });
+    }
+    if ((m = path.match(/^\/compare\/(\w+)\.\.\.(\w+)$/)) && method === 'GET') {
+      if (objects.get(m[1])?.type !== 'commit' || objects.get(m[2])?.type !== 'commit') return json({ message: 'Not Found' }, 404);
+      const ancestors = (sha) => { const seen = new Set(); for (const queue = [sha]; queue.length;) { const c = queue.pop(); if (!seen.has(c)) { seen.add(c); queue.push(...objects.get(c).parents); } } return seen; };
+      const status = m[1] === m[2] ? 'identical' : ancestors(m[2]).has(m[1]) ? 'ahead' : ancestors(m[1]).has(m[2]) ? 'behind' : 'diverged';
+      return json({ status });
+    }
     if ((m = path.match(/^\/git\/ref\/heads\/(.+)$/)) && method === 'GET') {
       const sha = refs.get(decodeURIComponent(m[1]));
       return sha ? json({ object: { sha, type: 'commit' } }) : json({ message: 'Not Found' }, 404);
@@ -189,5 +212,11 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
   // The app is uninstalled and installed again: a new installation id.
   const reinstall = () => { installation += 1; };
   const grant = (permissions) => { granted = permissions; };
-  return { fetch, seed, fileAt, history, headCommit: (branch) => objects.get(refs.get(branch)), tokens, reinstall, grant, dispatches, requests, owner, repo, api };
+  // jobs: [{ name, conclusion, steps: [{ name, conclusion }] }]
+  const run = ({ workflow, sha, status = 'queued', conclusion = null, jobs = [] }) => {
+    const added = { id: runs.length + 1, workflow, head_sha: sha, status, conclusion, html_url: `https://github.test/${owner}/${repo}/actions/runs/${runs.length + 1}`, jobs };
+    runs.push(added);
+    return added;
+  };
+  return { fetch, seed, fileAt, history, headCommit: (branch) => objects.get(refs.get(branch)), head: (branch) => refs.get(branch), tokens, reinstall, grant, dispatches, run, requests, owner, repo, api };
 }

@@ -59,6 +59,7 @@ Journeys are Node scripts on [journeys/lib.mjs](journeys/lib.mjs); each takes th
 ```sh
 node .claude/skills/verify-werft/journeys/edit-page.mjs "$RUN"        # admin: edit, preview, save → commit → public page
 node .claude/skills/verify-werft/journeys/form-submission.mjs "$RUN"  # visitor form → submissions → CSV; opt-in
+node .claude/skills/verify-werft/journeys/save-status.mjs "$RUN"      # save → "Wird veröffentlicht …" → "Online seit …"; stopped
 node .claude/skills/verify-werft/journeys/cli-check.mjs "$RUN"        # werft check: pass, broken link, restore
 node .claude/skills/verify-werft/journeys/publish-php.mjs "$RUN"      # werft publish → werft-publish.php (exit 3 without PHP)
 ```

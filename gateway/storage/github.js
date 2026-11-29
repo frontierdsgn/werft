@@ -5,7 +5,8 @@
 // The token needs "Contents: read and write" on that one repository: a fine-grained token, or
 // `auth`, a function resolving to { token, committer } such as githubApp (./github-app.js) returns.
 // The committer, if given, makes the commits; the editor is always the author. dispatch() starts a
-// workflow and needs "Actions: Read and write" as well (githubApp: auth.actions()).
+// workflow and needs "Actions: Read and write" as well (githubApp: auth.actions()); runs() and
+// failure() read a workflow's runs with the same credentials.
 
 import { messages } from '../messages.js';
 
@@ -167,6 +168,29 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     }
   }
 
+  // Whether commit a is b or one of its ancestors; commits do not change, so neither does the answer.
+  const ancestry = new Map();
+  async function contains(a, b) {
+    if (a === b) return true;
+    const key = `${a}...${b}`;
+    if (!ancestry.has(key)) {
+      ancestry.set(key, gh(`/compare/${a}...${b}?per_page=1`).then((r) => ['identical', 'ahead'].includes(r.data.status), (e) => { ancestry.delete(key); if (e.github === 404) return false; throw e; }));
+      if (ancestry.size > 100) ancestry.delete(ancestry.keys().next().value);
+    }
+    return ancestry.get(key);
+  }
+
+  // A workflow's runs for a commit, newest first, and the first failed job and step of a run.
+  async function runs(workflow, sha) {
+    const { data } = await gh(`/actions/workflows/${encodeURIComponent(workflow)}/runs?head_sha=${sha}&per_page=10`, { credentials: auth.actions ?? auth });
+    return data.workflow_runs.map((r) => ({ id: r.id, status: r.status, conclusion: r.conclusion, url: r.html_url }));
+  }
+  async function failure(id) {
+    const { data } = await gh(`/actions/runs/${id}/jobs?filter=latest`, { credentials: auth.actions ?? auth });
+    const job = data.jobs.find((j) => j.conclusion === 'failure');
+    return job ? { job: job.name, step: job.steps?.find((s) => s.conclusion === 'failure')?.name ?? null } : null;
+  }
+
   // Deletes a branch if its head is still `sha` (GitHub cannot make a commit without files).
   const removeBranch = (branch, sha) => replaceRef(branch, sha, '0'.repeat(sha.length));
 
@@ -186,5 +210,5 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     return page.data.at(-1)?.commit.author.email ?? null;
   }
 
-  return { kind: 'github', head, tree, read, readMany, commit, removeBranch, log, creator, dispatch };
+  return { kind: 'github', head, tree, read, readMany, commit, removeBranch, log, creator, dispatch, contains, runs, failure };
 }

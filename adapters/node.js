@@ -74,6 +74,8 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   let building = null;
   let again = false;
   let refreshAdmin = false;
+  // Whether the last build failed: the site stays as it was until a build succeeds.
+  let failed = false;
   const live = dev && devReload(root, rebuild, log);
   async function rebuild(reason, reloadAdmin = false) {
     refreshAdmin ||= reloadAdmin;
@@ -86,6 +88,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
         const started = Date.now();
         try {
           const result = await buildToDisk(root, { importModule: live ? live.importer(reload) : undefined });
+          failed = false;
           if (live) {
             Object.assign(gatewayConfig, gatewaySite(result.site, result.theme));
             Object.assign(render, { site: result.site, theme: result.theme });
@@ -94,6 +97,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
           }
           log(`Built ${result.files.length} files in ${Date.now() - started} ms${reason ? ` (${reason})` : ''}`);
         } catch (error) {
+          failed = true;
           log(`Build failed: ${error?.stack ?? error}`);
           if (live) live.built(error?.message ?? String(error), reload);
         }
@@ -105,8 +109,8 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   if (live) live.watch();
   await rebuild('start');
 
-  const lastBuild = async () => {
-    try { return JSON.parse(await fs.readFile(path.join(outDir, render.site.base ?? '', '_werft/build.json'), 'utf8')).built_at; } catch { return null; }
+  const liveBuild = async () => {
+    try { return JSON.parse(await fs.readFile(path.join(outDir, render.site.base ?? '', '_werft/build.json'), 'utf8')); } catch { return null; }
   };
   // The server's own timer publishes scheduled entries; the key lets it call the tick.
   const tickKey = crypto.randomUUID();
@@ -121,7 +125,10 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
       rebuild(commit.message);
     },
     onTick: ({ due }) => rebuild(`scheduled: ${due.join(', ')}`),
-    lastBuild,
+    lastBuild: async () => (await liveBuild())?.built_at ?? null,
+    live: liveBuild,
+    // A save that is not online yet is in the build under way, or the last build failed.
+    progress: ({ included }) => (included ? null : building ? { state: 'publishing' } : failed ? { state: 'stopped', reason: { kind: 'build' } } : null),
   });
 
   const redirects = async () => {

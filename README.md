@@ -119,6 +119,48 @@ only where the page without markers is unchanged, so a value the theme compares 
 never marked. Themes need nothing extra. Theme scripts do not run in the editor (e.g. a mobile menu
 shows open).
 
+### Whether a save is online
+
+After "Speichern" the top bar says, beside "Alles gespeichert", whether that save is on the website:
+
+| Text | State (`/api/werft/live`) | Means |
+|---|---|---|
+| "Online seit 14:32" | `online` | the build the host serves contains the save (the time that build was made) |
+| "Wird veröffentlicht …" | `publishing` | a build that contains it is under way |
+| "Nicht veröffentlicht" | `stopped` | that build failed; a message says whether the check found an error, the website could not be built or could not be transferred, and that the change stays saved |
+| "Noch nicht online" | `waiting` | not online yet, and the host cannot tell whether it is under way or stopped |
+| nothing | `unknown` | the live build does not name its commit (built without git or by an older werft) |
+
+The editor asks after a save, 3, 6 and 12 seconds later and then every 15 seconds, until the save
+is online or stopped, for at most 15 minutes; and once more whenever its tab comes back into view.
+It does not ask while the tab is hidden or while the editor is merely open. The build writes the
+commit it was made from into `_werft/build.json` (`commit`: the checkout's `HEAD`, else
+`GITHUB_SHA`), and the gateway compares it with the save and the branch head. Per host:
+
+- **Cloudflare Pages deployed by the site's workflow**: the live build is the deployment's
+  `_werft/build.json`. With `WERFT_DEPLOY_WORKFLOW` set, the gateway reads that workflow's runs
+  (needs "Actions: Read", which the scheduling permission includes): while the save is not live, a
+  run of the branch head that is queued or running (or not created yet, up to 2 minutes after the
+  commit) is `publishing`, a failed one `stopped`, with the first failed job and step (`deploy`
+  is "could not be transferred", any other job "the check found an error"); a run of the live
+  commit that is still running or failed without one that passed counts the same way. Without
+  `WERFT_DEPLOY_WORKFLOW` a save that is not live is `waiting`. A check costs three GitHub
+  requests (four for a failed run, one more to compare with an older live build).
+- **`werft serve` and `werft dev`**: the live build is the server's own; `publishing` while it
+  rebuilds, `stopped` when the last build failed (the server's log says why). `werft serve` runs
+  no `werft check`.
+- **PHP web space**: the build host's state counts. With Cloudflare Pages as the build host,
+  `werft publish` runs in the `deploy` job, so a failed publish is `stopped` ("could not be
+  transferred") and the save is `online` only once that job passed. The published
+  `_werft/build.json` names the commit that is on the web space. Built and published from the
+  owner's computer, the editor shows that computer's `werft dev` build; whether `werft publish`
+  ran after it, it cannot see.
+
+`GET /api/werft/live?commit=<sha>` (any signed-in user; without `commit`, the branch head) answers
+`{ state, live: { commit, built_at }, head, since, reason: { kind, job, step, url } }`, `since`
+only when online, `reason` only when stopped (`kind`: `check`, `deploy`, `build` or null; `job`,
+`step` and the run's `url` from GitHub Actions).
+
 ### The admin's language
 
 The admin speaks German (the default) or English, whatever language the site's content is in (see
@@ -380,7 +422,7 @@ each save is a commit to `main` that goes live once its `gate` passed.
    | `WERFT_REPO` | `owner/repository` |
    | `WERFT_DIR` | the site's directory in the repository (e.g. `classic`), empty for the root |
    | `WERFT_BRANCH` | production branch, default `main` |
-   | `WERFT_DEPLOY_WORKFLOW` | optional: the deploy workflow's file, `gate.yml`; scheduled entries start it, so they pass `gate` (needs "Actions: Read and write"), see [Scheduling](#scheduling) |
+   | `WERFT_DEPLOY_WORKFLOW` | optional: the deploy workflow's file, `gate.yml`; scheduled entries start it, so they pass `gate` (needs "Actions: Read and write"), see [Scheduling](#scheduling), and the editor reads its runs to tell whether a save is on its way or stopped, see [Whether a save is online](#whether-a-save-is-online) |
    | `WERFT_DEPLOY_HOOK` | optional, instead: a deploy hook URL (Settings → Builds → Deploy hooks), for scheduled publishing; it bypasses `gate` |
    | `WERFT_TICK_KEY` | optional, secret: lets a cron service publish scheduled entries (see [Scheduling](#scheduling)) |
    | `WERFT_GITHUB_API` | optional: GitHub Enterprise Server API URL |
@@ -496,7 +538,8 @@ webhook; any account can install it.
 The gateway signs a JWT with the key, finds the installation on `WERFT_REPO` and gets a token
 that lasts an hour and is limited to that repository and contents. It keeps the token until five
 minutes before it expires; a new one costs three requests. Starting the deploy workflow (see
-[Scheduling](#scheduling)) asks for a second token limited to actions each time: two requests.
+[Scheduling](#scheduling)) and reading its runs (see [Whether a save is online](#whether-a-save-is-online))
+use a second token limited to actions, kept the same way: two requests for a new one.
 
 Limits of the free plan that apply: Pages Functions share the Workers free plan's daily request
 quota, with 50 outgoing requests and 10 ms CPU time per request. The gateway reads up to 100 content
@@ -544,7 +587,8 @@ environment, and this step after the Wrangler step, with the same `if`:
 ```
 
 Without any build host, the owner can build and publish from their own computer with the same two
-commands.
+commands. The editor shows the build host's state, see
+[Whether a save is online](#whether-a-save-is-online).
 
 #### HTTPS and security headers
 

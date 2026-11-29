@@ -57,6 +57,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .ve-top-center span{font-size:13px;color:var(--ve-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ve-state{font-weight:600;color:var(--ve-ok)}
 .ve-state.ve-unsaved{color:var(--ve-warn)}
+.ve-live{font-weight:400}
+.ve-top-center .ve-live-online{color:var(--ve-ok)}
+.ve-top-center .ve-live-stopped{font-weight:600;color:var(--ve-danger)}
 .ve-devices{display:flex;border:1px solid var(--ve-line);border-radius:9px;padding:2px}
 .ve-devices .ve-tool{border:0;min-height:30px}
 .ve-devices .ve-on{background:var(--ve-soft)}

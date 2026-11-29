@@ -37,6 +37,9 @@ evidence and cleanup.
   Journey `journeys/edit-page.mjs`.
 - [Form submissions](./form-submission.md): visitor form, redirect, `werft-submissions`, "Einsendungen",
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
+- [Whether a save is online](./save-status.md): after a save "Wird veröffentlicht …", "Online seit
+  …", "Nicht veröffentlicht" when the build fails; no requests while merely open. Journey
+  `journeys/save-status.mjs`.
 - [Check a site](./cli-check.md): `werft check` passes, reports a broken link with its source, leaves
   the output alone. Journey `journeys/cli-check.mjs`.
 - [Reload a site during development](./dev-reload.md): source edits refresh the site and editor,
