@@ -1216,20 +1216,29 @@ variable the workflow does nothing.
 ```sh
 npm run update-sites              # the newest tag; or: npm run update-sites -- v1.2.3
 npm run update-sites -- --dry-run # commits in temporary clones, pushes nothing
+npm run update-sites -- --repo owner/name --accept-changes # accept changes for one site
 ```
 
-Every repository in the frontierdsgn organization whose root `package.json` depends on
-`github:frontierdsgn/werft` gets a pull request to its default branch: one commit with
+By default the script considers every repository in the frontierdsgn organization whose root
+`package.json` depends on `github:frontierdsgn/werft`. Use `--repo owner/name` to select one.
+An update opens a pull request to the site's default branch with one commit touching
 `package.json` and `package-lock.json` on the branch `build/werft-vX.Y.Z`, titled
-`build(deps): bump werft from … to …`. Before committing, it runs the site's own gate
+`build(deps): bump werft from … to …`. Before committing, the script runs the site's own gate
 (`npm run gate`, if the site's `package.json` has that script) on the new werft, and builds each
 site with its old and its new werft. A site whose gate or build fails is reported as failed with
 the last lines of the output, and nothing is pushed. If the public pages differ (anything outside
 `admin/` and `_werft/build.json`), the site is held back and the changed files are listed; check
-them with `npm run dev` in the site, then run `npm run update-sites -- --accept-changes`.
+them with `npm run dev` in the site, then rerun with `--repo owner/name --accept-changes`
+to accept the changes for that site.
 
-It then waits up to 30 minutes for the site's `gate` check on the pull request's head commit. Once
-that check concluded `success`, it squash-merges the pull request
+A breaking step (a different minor version while on 0.y.z, or a different major version) is held
+back even if the public build would be identical. The script prints the breaking changes from the
+releases being crossed, with a link to the release notes if it cannot find them. Use `--repo owner/name
+--accept-changes` to prepare a pull request, add any required content or config changes to it, and
+merge it manually once its gate passes. Other non-patch steps also require manual merge.
+
+For a patch update, the script waits up to 30 minutes for the site's `gate` check on the pull
+request's head commit. Once that check concluded `success`, it squash-merges the pull request
 (`gh pr merge --squash --delete-branch --match-head-commit <sha>`) and prints the merge commit and
 the `gate` run on the default branch (or the `gh run list` command that finds it once GitHub has
 started it); a site set up as in [Cloudflare Pages](#cloudflare-pages-default) deploys the commit
