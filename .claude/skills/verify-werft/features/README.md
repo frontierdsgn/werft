@@ -35,6 +35,7 @@ evidence and cleanup.
 
 - [Edit and save a page](./edit-page.md): admin form, live preview, save → commit → rebuilt page.
   Journey `journeys/edit-page.mjs`.
+- [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.
 - [Form submissions](./form-submission.md): visitor form, redirect, `werft-submissions`, "Einsendungen",
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
 - [Check a site](./cli-check.md): `werft check` passes, reports a broken link with its source, leaves

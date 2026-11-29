@@ -3,6 +3,8 @@
 // Accept-Language; mail to a user goes out in the user's locale. A key a locale lacks gives the
 // German message. Visitors of the site get the site's own texts (submissions.js).
 
+import { mediaLimitMB } from '../lib/media.js';
+
 const inMinutes = (minutes) => (minutes === 1 ? 'einer Minute' : `${minutes} Minuten`);
 const de = {
   'signIn.wrong': 'E-Mail oder Passwort stimmt nicht.',
@@ -36,6 +38,9 @@ const de = {
   'reset.subject': ({ site }) => `Neues Passwort für ${site ?? 'die Website'}`,
   'reset.text': ({ name, site, link }) => `Hallo ${name ?? ''},\n\njemand, hoffentlich Sie, möchte ein neues Passwort für ${site ?? 'die Website'} festlegen. Mit diesem Link geht das, eine Stunde lang und nur einmal:\n\n${link}\n\nWenn Sie das nicht waren, können Sie diese E-Mail löschen. Ihr Passwort bleibt dann, wie es ist.\n`,
   'save.tooMany': 'Bitte höchstens {count} Dateien auf einmal speichern oder hochladen.',
+  'save.mediaTooLarge': ({ path, bytes }) => `„${path}“ ist zu groß. Pro Datei sind höchstens ${mediaLimitMB(bytes, 'de')} MB erlaubt.`,
+  'save.bodyTooLarge': 'Die Änderungen sind zu groß für einen Speichervorgang. Bitte speichern Sie weniger Dateien auf einmal.',
+  'save.mediaType': 'Der Inhalt von „{path}“ passt nicht zur Dateiendung.',
   'denied.private': 'Dieser Bereich ist geschützt.',
   'denied.adminsOnly': 'Nur Administratoren dürfen das ändern.',
   'denied.authorMedia': 'Autoren dürfen Medien nur hochladen.',
@@ -106,6 +111,9 @@ const en = {
   'reset.subject': ({ site }) => `New password for ${site ?? 'the website'}`,
   'reset.text': ({ name, site, link }) => `Hello ${name ?? ''},\n\nsomeone, hopefully you, wants to set a new password for ${site ?? 'the website'}. This link lets you do that, for one hour and only once:\n\n${link}\n\nIf this was not you, you can delete this email. Your password then stays as it is.\n`,
   'save.tooMany': 'Please save or upload at most {count} files at once.',
+  'save.mediaTooLarge': ({ path, bytes }) => `“${path}” is too large. The limit per file is ${mediaLimitMB(bytes, 'en')} MB.`,
+  'save.bodyTooLarge': 'This is too much to save at once. Please save fewer files at a time.',
+  'save.mediaType': 'The contents of “{path}” do not match its file extension.',
   'denied.private': 'This area is protected.',
   'denied.adminsOnly': 'Only administrators may change this.',
   'denied.authorMedia': 'Authors may only upload media.',

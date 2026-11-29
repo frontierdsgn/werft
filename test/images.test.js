@@ -168,6 +168,33 @@ test('"Ersetzen" changes only what the editor may change and says whether the ol
   assert.equal(replaceEverywhere([['content/pages/a.json', { url: 'https://x.example/assets/img/foto.jpg' }]], 'assets/img/foto.jpg', 'assets/img/neu.png').left, true);
 });
 
+test('replacing a document refreshes incomplete metadata and keeps the edited link title', () => {
+  const from = 'assets/files/guide.pdf';
+  const to = 'assets/files/updated-guide.pdf';
+  const file = { size: 640, type: 'application/pdf' };
+  const path = 'content/pages/index.json';
+  const { changed } = replaceEverywhere([[path, {
+    automatic: { src: from, title: '', type: 'application/pdf' },
+    custom: { src: from, title: 'Read the guide' },
+  }]], from, to, { file });
+  const page = changed[0][1];
+  assert.deepEqual(page, {
+    automatic: { src: to, title: '', ...file },
+    custom: { src: to, title: 'Read the guide', ...file },
+  });
+  const content = { pages: [], posts: [], patterns: [], forms: [], settings: {}, menus: {}, redirects: [] };
+  const ctx = createContext({ site: {}, theme: {}, content });
+  assert.equal(ctx.file(page.automatic).title, 'updated-guide.pdf');
+  assert.equal(ctx.file(page.custom).title, 'Read the guide');
+  const image = { src: 'assets/img/old.jpg', alt: 'Cover' };
+  const imageFile = { size: 640, type: 'image/jpeg' };
+  const next = replaceMedia({ image, attachment: { src: image.src, type: imageFile.type } }, image.src, 'assets/img/new.jpg', { file: imageFile });
+  assert.deepEqual(next, {
+    image: { ...image, src: 'assets/img/new.jpg' },
+    attachment: { ...imageFile, src: 'assets/img/new.jpg' },
+  });
+});
+
 test('ctx.image of a picture field gives its focal point, only when it is a point', () => {
   const ctx = createContext({ site: {}, theme: { blocks: {} }, content: { pages: [], posts: [], patterns: [], forms: [], settings: {}, menus: {}, redirects: [] }, media });
   assert.equal(ctx.image({ src: 'assets/img/b.png', focus: '10% 90%' }).focus, '10% 90%');

@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title data-t="app.title">Redaktion</title>
 <link rel="stylesheet" href="./admin.css">
-<script type="importmap">{ "imports": { "werft": "./werft/index.js", "werft/schema": "./werft/schema.js", "werft/content": "./werft/content.js", "werft/images": "./werft/images.js", "marked": "./vendor/marked.esm.js" } }</script>
+<script type="importmap">{ "imports": { "werft": "./werft/index.js", "werft/schema": "./werft/schema.js", "werft/content": "./werft/content.js", "werft/images": "./werft/images.js", "werft/media": "./werft/media.js", "marked": "./vendor/marked.esm.js" } }</script>
 <script type="module" src="./editor.js"></script>
 </head>
 <body>
@@ -44,7 +44,8 @@
 </dialog>
 <dialog id="ve-media" class="ve-dialog ve-wide-dialog" aria-labelledby="ve-media-title">
   <header><h2 id="ve-media-title" data-t="image.pick">Bild wählen</h2><button type="button" class="ve-tool ve-cancel" data-t="cancel">Abbrechen</button></header>
-  <label class="ve-upload ve-primary"><span data-t="image.uploadNew">Neues Bild hochladen …</span><input type="file" accept="image/jpeg,image/png,image/gif,image/webp"></label>
+  <label class="ve-upload ve-primary"><span data-t="image.uploadNew">Neues Bild hochladen …</span><input type="file"></label>
+  <div role="alert"></div>
   <div class="ve-media-grid"></div>
 </dialog>
 <dialog id="ve-confirm" class="ve-dialog"><form method="dialog"><h2></h2><p></p><div class="ve-actions"></div></form></dialog>

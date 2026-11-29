@@ -1,6 +1,7 @@
 // The form view: one entry at a time as a large, plain form with a short explanation of what it is
 // and what each part does, its earlier versions, and the image library and user list. Changes go
 // into the editor's unsaved changes like those made on the page; "Speichern" stores both.
+import { isImage, mediaAccept } from 'werft/media';
 import { buildForm } from './visual-form.js';
 import { versionDiff, diffHTML } from './diff.js';
 import { setupTwoFactor, recoveryCodes } from './two-factor.js';
@@ -225,60 +226,90 @@ function version(app, source, path, commit, newest) {
   return row;
 }
 
-// What the image library is narrowed to, kept while the editor is open.
+// What the media library is narrowed to, kept while the editor is open.
 const library = { query: '', filter: 'all' };
 
-// All images of the site, with where they are used and whether an alternative text is missing
-// there; new ones are uploaded here, and one can be replaced everywhere at once.
 export function mediaView(app, root) {
-  const draw = () => mediaView(app, root);
-  const input = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp', multiple: true });
+  const draw = () => { if (app.selection === 'media') mediaView(app, root); };
+  const input = el('input', { type: 'file', accept: mediaAccept().join(','), multiple: true });
   input.addEventListener('change', async () => {
     const notes = [];
-    for (const file of input.files) notes.push((await app.upload(file)).note);
-    app.toast([t('images.added', { count: input.files.length }), ...notes.filter(Boolean)].join(' '), false, notes.some(Boolean));
+    const errors = [];
+    input.disabled = true;
+    for (const file of input.files) {
+      try { notes.push((await app.upload(file)).note); }
+      catch (error) { errors.push(`${file.name} – ${error.message}`); }
+    }
+    const messages = [
+      notes.length && t('images.added', { count: notes.length }),
+      ...notes,
+      errors.length && t('images.uploadFailed', { message: errors.join(', ') }),
+    ];
+    app.toast(messages.filter(Boolean).join(' '), !!errors.length, !!errors.length || notes.some(Boolean));
     draw();
   });
   const upload = el('label', { className: 've-primary ve-upload' }, t('images.upload'), input);
   const fileName = (path) => path.split('/').pop();
-  const images = app.images().sort((a, b) => fileName(a).localeCompare(fileName(b), locale()))
-    .map((path) => ({ path, name: fileName(path), used: app.usesOf(path), ...app.altsOf(path) }));
+  const files = app.mediaFiles().sort((a, b) => fileName(a).localeCompare(fileName(b), locale()))
+    .map((path) => ({
+      path, name: fileName(path), used: app.usesOf(path), isImage: isImage(path),
+      ...(isImage(path) ? app.altsOf(path) : { alts: [], missing: [] }),
+    }));
   const filters = {
     all: [t('images.all'), () => true],
-    unused: [t('images.unused'), (image) => !image.used.length],
-    noalt: [t('images.noAlt'), (image) => image.missing.length > 0],
+    unused: [t('images.unused'), (entry) => !entry.used.length],
+    noalt: [t('images.noAlt'), (entry) => entry.missing.length > 0],
   };
-  const matches = (image) => {
-    const text = [image.name, ...image.alts, ...image.used].join(' ').toLocaleLowerCase(locale());
-    return filters[library.filter][1](image) && library.query.toLocaleLowerCase(locale()).split(/\s+/).every((word) => text.includes(word));
+  const matches = (entry) => {
+    const text = [entry.name, ...entry.alts, ...entry.used].join(' ').toLocaleLowerCase(locale());
+    return filters[library.filter][1](entry) && library.query.toLocaleLowerCase(locale()).split(/\s+/).every((word) => text.includes(word));
   };
-  const replace = (image) => {
-    const file = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp' });
+  const replace = (entry) => {
+    const accept = entry.isImage ? mediaAccept('image/*') : [entry.path.slice(entry.path.lastIndexOf('.')).toLowerCase()];
+    const file = el('input', { type: 'file', accept: accept.join(',') });
     file.addEventListener('change', async () => {
       if (!file.files[0]) return;
       let added;
-      try { added = await app.upload(file.files[0]); } catch (error) { app.toast(t('images.uploadFailed', { message: error.message }), true); return; }
-      const left = app.replaceImage(image.path, added.path);
+      file.disabled = true;
+      try {
+        const replacement = file.files[0];
+        if (!accept.some((suffix) => replacement.name.toLowerCase().endsWith(suffix))) throw new Error(t('upload.type'));
+        added = await app.upload(replacement);
+      } catch (error) {
+        app.toast(t('images.uploadFailed', { message: error.message }), true);
+        return;
+      } finally {
+        file.value = '';
+        file.disabled = false;
+      }
+      const left = app.replaceFile(entry.path, added.path);
       const name = fileName(added.path);
-      const where = left.length ? t('images.replacedLeft', { name, old: image.name, entries: left.join(', ') })
-        : image.used.length ? t('images.replacedAll', { name, old: image.name, entries: image.used.join(', ') }) : t('images.replaced', { name, old: image.name });
+      const where = left.length ? t('images.replacedLeft', { name, old: entry.name, entries: left.join(', ') })
+        : entry.used.length ? t('images.replacedAll', { name, old: entry.name, entries: entry.used.join(', ') }) : t('images.replaced', { name, old: entry.name });
       app.toast([where, t('images.saveToPublish'), added.note].filter(Boolean).join(' '), false, true);
       draw();
     });
-    const label = el('label', { className: 've-tool ve-upload', title: t('images.replaceTitle', { name: image.name }) }, t('images.replace'), file);
+    const label = el('label', { className: 've-tool ve-upload', title: t('images.replaceTitle', { name: entry.name }) }, t('images.replace'), file);
     return label;
   };
-  const item = (image) => {
-    const node = el('li', {}, el('img', { src: app.mediaURL(image.path), alt: '', loading: 'lazy' }),
-      el('strong', {}, image.name),
-      el('small', {}, image.used.length ? t('images.usedOn', { entries: image.used.join(', ') }) : t('images.notUsed')),
-      image.missing.length ? el('small', { className: 've-alt-missing' }, t('images.noAltOn', { entries: image.missing.join(', ') })) : null);
-    if (app.isUnsaved(image.path)) node.append(el('span', { className: 've-badge' }, t('images.unsaved')));
+  const item = (entry) => {
+    const { size } = app.mediaInfo(entry.path);
+    const type = entry.name.split('.').pop().toUpperCase();
+    const [unit, scale] = size >= 1e6 ? ['MB', 1e6] : size >= 1000 ? ['kB', 1000] : ['B', 1];
+    const amount = Number.isFinite(size) ? (size / scale).toLocaleString(intlLocale(), { maximumFractionDigits: 1 }) : null;
+    const info = amount === null ? type : `${type} · ${amount} ${unit}`;
+    const node = el('li', {},
+      entry.isImage ? el('img', { src: app.mediaURL(entry.path), alt: '', loading: 'lazy' }) : null,
+      el('strong', {}, entry.name),
+      entry.isImage ? null : el('small', {}, info),
+      el('small', {}, entry.used.length ? t('images.usedOn', { entries: entry.used.join(', ') }) : t('images.notUsed')),
+      entry.missing.length ? el('small', { className: 've-alt-missing' }, t('images.noAltOn', { entries: entry.missing.join(', ') })) : null);
+    if (app.isUnsaved(entry.path)) node.append(el('span', { className: 've-badge' }, t('images.unsaved')));
     const tools = el('div', { className: 've-actions-row' });
-    if (app.mayDeleteImages) tools.append(replace(image));
-    if (app.mayDeleteImages && !image.used.length) {
-      tools.append(app.button(t('delete'), t('deleteThing', { name: image.name }), async () => {
-        if (await app.confirmDialog(t('images.deleteTitle'), t('images.deleteText', { name: image.name }), t('delete'))) app.removeImage(image.path);
+    if (app.mayDeleteMedia) tools.append(replace(entry));
+    if (app.mayDeleteMedia && !entry.used.length) {
+      tools.append(app.button(t('delete'), t('deleteThing', { name: entry.name }), async () => {
+        if (await app.confirmDialog(t('images.deleteTitle'), t('images.deleteText', { name: entry.name }), t('delete'))) await app.removeFile(entry.path);
       }, 've-tool ve-danger'));
     }
     if (tools.childElementCount) node.append(tools);
@@ -286,21 +317,21 @@ export function mediaView(app, root) {
   };
   const list = el('div');
   const showList = () => {
-    const shown = images.filter(matches);
+    const shown = files.filter(matches);
     list.replaceChildren(shown.length ? el('ul', { className: 've-library' }, ...shown.map(item))
-      : card(null, images.length ? t('images.noMatch') : t('images.none')));
+      : card(null, files.length ? t('images.noMatch') : t('images.none')));
   };
   const search = el('input', { type: 'search', value: library.query, placeholder: t('images.searchPlaceholder') });
   search.setAttribute('aria-label', t('images.search'));
   search.addEventListener('input', () => { library.query = search.value; showList(); });
-  const filter = el('select', {}, ...Object.entries(filters).map(([value, [label, test]]) => el('option', { value, selected: value === library.filter }, `${label} (${images.filter(test).length})`)));
+  const filter = el('select', {}, ...Object.entries(filters).map(([value, [label, test]]) => el('option', { value, selected: value === library.filter }, `${label} (${files.filter(test).length})`)));
   filter.setAttribute('aria-label', t('images.filter'));
   filter.addEventListener('change', () => { library.filter = filter.value; showList(); });
   showList();
   root.replaceChildren(el('div', { className: 've-form-page ve-wide-page' },
     head(app, t('site'), t('images'), t('images.lead')),
     el('p', { className: 've-actions-row' }, upload),
-    images.length ? el('p', { className: 've-actions-row ve-library-tools' }, search, filter) : null,
+    files.length ? el('p', { className: 've-actions-row ve-library-tools' }, search, filter) : null,
     list));
   return { reveal() {} };
 }

@@ -7,6 +7,7 @@
 import { schema as adminSchema } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
+import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
 import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf } from 'werft/content';
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
@@ -28,6 +29,7 @@ const me = await requireUser(site.name);
 const { branch } = await api('/status');
 const contentDir = site.contentDir ?? site.content ?? 'content';
 const mediaDir = site.mediaDirs?.[0] ?? 'assets/img';
+const maxMedia = mediaMaxBytes(site);
 const siteURL = new URL(base, location.origin).href;
 const can = (kind) => (me.editable ?? []).includes(kind);
 const schema = adminSchema({ site, theme, editable: me.editable, statuses: me.statuses });
@@ -83,8 +85,14 @@ for (const f of (await api(`${REPO}/file-contents?ref=${encodeURIComponent(branc
   files.set(f.path, { sha: f.sha, saved: canon(JSON.parse(text)), data: JSON.parse(text) });
 }
 const media = await fetch(`${base}_werft/media.json`).then((r) => (r.ok ? r.json() : {}), () => ({}));
+for (const { path, size } of tree) {
+  const type = mediaType(path);
+  if (type && site.mediaDirs?.some((dir) => path.startsWith(`${dir}/`))) media[path] ??= { type, size };
+}
 const uploads = new Map(); // site-relative path → { base64, url }
 const removed = new Set(); // media files to delete with the next save
+const pendingMediaBytes = () => [...uploads].reduce((total, [path, upload]) => total + (upload.saved ? 0 : media[path].size), 0);
+const uploadLimitMessage = () => t('upload.totalTooLarge', { mb: mediaLimitMB(MAX_MEDIA_BYTES, intlLocale()) });
 
 const FOLDERS = { page: 'pages', pattern: 'patterns', form: 'forms',
   ...Object.fromEntries(postTypes.map((t) => [postKind(t.name), t.name])), ...Object.fromEntries(taxonomies.map((t) => [`term.${t.name}`, t.name])) };
@@ -394,10 +402,12 @@ function draw() {
   // Files uploaded but not saved yet come from the browser's copy.
   const pending = [...uploads].filter(([, u]) => !u.saved).map(([path, u]) => [new URL(path, siteURL).href, u.url, path]);
   if (pending.length) {
-    for (const node of parsed.querySelectorAll('[src], [srcset]')) {
-      const src = node.getAttribute('src');
-      const upload = src && pending.find(([href]) => href === new URL(src, baseEl.href).href);
-      if (upload) node.setAttribute('src', upload[1]);
+    for (const node of parsed.querySelectorAll('[src], [srcset], [poster], a[href]')) {
+      for (const attr of ['src', 'poster', ...(node.localName === 'a' ? ['href'] : [])]) {
+        const src = node.getAttribute(attr);
+        const upload = src && pending.find(([href]) => href === new URL(unmark(src), baseEl.href).href);
+        if (upload) node.setAttribute(attr, upload[1]);
+      }
       if (pending.some(([, , path]) => node.getAttribute('srcset')?.includes(path))) node.removeAttribute('srcset');
     }
   }
@@ -720,7 +730,7 @@ const titleOf = (folder, slug) => {
   return (files.get(fileOf(source))?.data ?? files.get(fileOf(source, defaultLang))?.data)?.title ?? slug;
 };
 const formContext = (onChange) => ({
-  onChange, pickImage, mediaURL,
+  onChange, pickImage, pickFile, mediaURL,
   suggest: (field) => (field.name === 'url' ? slugsIn('pages').map((slug) => ({ value: `${slug}.html`, label: titleOf('pages', slug) })) : []),
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: a section from the picker with examples. Other such
@@ -816,47 +826,74 @@ function openImage(node) {
   panel.querySelector('header').after(extra);
 }
 
-// The site's images and an upload; resolves with the chosen file's address, or null.
 function pickImage(current) {
+  return pickMedia(current, { accept: mediaAccept('image/*'), image: true });
+}
+
+async function pickFile(current, accept) {
+  const path = await pickMedia(current?.src, { accept: mediaAccept(accept) });
+  if (!path) return null;
+  const src = path.startsWith(base) ? path.slice(base.length) : path;
+  return { src: path, title: '', size: media[src]?.size, type: mediaType(src) };
+}
+
+function pickMedia(current, { accept, image = false }) {
   return new Promise((resolve) => {
     const dialog = $('#ve-media');
     const grid = dialog.querySelector('.ve-media-grid');
+    const label = dialog.querySelector('.ve-upload span');
+    const heading = image ? t('image.pick') : t('file.pick');
+    $('#ve-media-title').textContent = heading;
+    label.textContent = image ? t('image.uploadNew') : t('file.uploadNew');
+    const errorMessage = dialog.querySelector('[role="alert"]');
+    errorMessage.textContent = '';
+    const matches = (path) => accept.some((suffix) => path.toLowerCase().endsWith(suffix));
+    let chosen = null;
     const choose = (path) => {
+      chosen = current && !current.startsWith('/') ? path : `${base}${path}`;
       dialog.close();
-      // Stored like the CMS stores a picked file, unless the content names its files relative to the site.
-      resolve(current && !String(current).startsWith('/') ? path : `${base}${path}`);
     };
-    grid.replaceChildren(...images().map((path) => {
-      const b = button('', path.split('/').pop(), () => choose(path), 've-media-item');
-      b.append(el('img', { src: mediaURL(path), alt: '', loading: 'lazy' }), el('span', {}, path.split('/').pop()));
-      if (String(current ?? '').replace(/^\/+/, '').endsWith(path)) b.classList.add('ve-current');
+    const paths = mediaFiles().filter(matches);
+    grid.replaceChildren(...paths.map((path) => {
+      const name = path.split('/').pop();
+      const b = button('', name, () => choose(path), 've-media-item');
+      if (isImage(path)) b.append(el('img', { src: mediaURL(path), alt: '', loading: 'lazy' }));
+      b.append(el('span', {}, name));
+      if (current === path || current === `${base}${path}`) b.classList.add('ve-current');
       return b;
     }));
+    if (!paths.length && !image) grid.append(el('p', {}, t('file.none')));
     const input = dialog.querySelector('input[type=file]');
+    input.accept = accept.join(',');
+    input.closest('label').hidden = !can('media') || !accept.length;
     input.value = '';
-    // Preparing a large photo takes a moment; meanwhile the dialog says so and cannot be left.
-    const label = input.closest('label').firstChild;
     const controls = [...dialog.querySelectorAll('button, input')];
     let busy = false;
     dialog.oncancel = (event) => { if (busy) event.preventDefault(); };
     input.onchange = async () => {
       const file = input.files[0];
       if (!file) return;
+      errorMessage.textContent = '';
       const text = label.textContent;
       busy = true;
-      label.textContent = t('image.preparing');
+      label.textContent = image ? t('image.preparing') : t('file.preparing');
       controls.forEach((c) => { c.disabled = true; });
       try {
+        if (!matches(file.name)) throw new Error(t('upload.type'));
         const { path, note } = await upload(file);
         if (note) toast(note, false, true);
         choose(path);
+      } catch (error) {
+        errorMessage.textContent = t('images.uploadFailed', { message: error.message });
       } finally {
+        input.value = '';
         busy = false;
         label.textContent = text;
         controls.forEach((c) => { c.disabled = false; });
       }
     };
-    dialog.querySelector('.ve-cancel').onclick = () => { dialog.close(); resolve(null); };
+    dialog.querySelector('.ve-cancel').onclick = () => dialog.close();
+    dialog.onclose = () => resolve(chosen);
     dialog.showModal();
   });
 }
@@ -1065,6 +1102,7 @@ let saving = null;
 async function save() {
   // One save at a time; a click during a save saves what changed meanwhile once it is done.
   if (saving) { await saving; return save(); }
+  if (pendingMediaBytes() > MAX_MEDIA_BYTES) { toast(uploadLimitMessage(), true); return; }
   const changes = [];
   // What each file is saved as: edits made while the request runs stay unsaved.
   const sent = new Map();
@@ -1175,8 +1213,10 @@ async function offerDraft(draft) {
     for (const u of draft.uploads ?? []) {
       if (u.path in media) continue; // a file of that name was saved since
       const bytes = Uint8Array.from(atob(u.base64), (c) => c.charCodeAt(0));
-      uploads.set(u.path, { base64: u.base64, url: URL.createObjectURL(new Blob([bytes])), saved: false });
-      media[u.path] = u.size ?? {};
+      const type = mediaType(u.path);
+      if (!type) continue;
+      uploads.set(u.path, { base64: u.base64, url: URL.createObjectURL(new Blob([bytes], { type })), saved: false });
+      media[u.path] = { ...u.size, type, size: bytes.byteLength };
     }
     for (const path of draft.removed ?? []) if (path in media) removed.add(path);
   });
@@ -1437,7 +1477,7 @@ function searchable() {
   if (can('content')) add('page', 'pages');
   if (can('post')) for (const type of postTypes) add(postKind(type.name), type.name);
   if (can('content')) { add('pattern', 'patterns'); if (collection('forms')) add('form', 'forms'); for (const tax of taxonomies) add(`term.${tax.name}`, tax.name); }
-  if (can('media')) for (const path of images()) out.push({ source: 'media', title: path.split('/').pop(), kindName: t('image'), texts: [] });
+  if (can('media')) for (const path of mediaFiles()) out.push({ source: 'media', title: path.split('/').pop(), kindName: isImage(path) ? t('image') : t('file'), texts: [] });
   return out;
 }
 const searchBox = $('#ve-search');
@@ -1705,14 +1745,19 @@ function restoreDeleted(entry) {
   toast(entry.kind === 'page' || typeOfKind(entry.kind) ? t('restore.draft', { title: entry.title }) : t('restore.done', { title: entry.title }));
 }
 
-// ---- Images ----
+// ---- Media ----
 // Adds a file as an upload that is saved with the next save, scaled down first when it is larger
 // than the site allows (images.js); returns its path on the site and, if it was scaled, a sentence
 // that says so.
 async function upload(file) {
+  const type = mediaType(file.name);
+  if (!type) throw new Error(t('upload.type'));
+  const tooLarge = () => new Error(t('upload.tooLarge', { mb: mediaLimitMB(maxMedia, intlLocale()) }));
+  if (!isImage(file.name) && file.size > maxMedia) throw tooLarge();
   let bytes = new Uint8Array(await file.arrayBuffer());
+  if (!matchesMediaType(bytes, type)) throw new Error(t('upload.mediaType'));
   let note = '';
-  if (downscaleTarget(bytes, maxSize(site))) {
+  if (isImage(file.name) && downscaleTarget(bytes, maxSize(site))) {
     toast(t('upload.scaling', { name: file.name }));
     const smaller = await downscale(bytes, maxSize(site)).catch(() => null);
     if (smaller) {
@@ -1721,16 +1766,19 @@ async function upload(file) {
       bytes = smaller.bytes;
     } else note = t('upload.notScaled', { name: file.name });
   }
-  const stem = file.name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
-  let path = `${mediaDir}/${stem}`;
-  for (let n = 2; path in media || uploads.has(path); n++) path = `${mediaDir}/${stem.replace(/(\.[^.]+)?$/, `-${n}$1`)}`;
-  uploads.set(path, { base64: encodeBase64(bytes), url: URL.createObjectURL(note ? new Blob([bytes], { type: file.type }) : file), saved: false });
-  // The theme sees the new file as one of the site's images, with its size.
-  media[path] = imageSize(bytes) ?? {};
+  if (bytes.byteLength > maxMedia) throw tooLarge();
+  if (pendingMediaBytes() + bytes.byteLength > MAX_MEDIA_BYTES) throw new Error(uploadLimitMessage());
+  const dot = file.name.lastIndexOf('.');
+  const ext = file.name.slice(dot).toLowerCase();
+  const stem = file.name.slice(0, dot).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'file';
+  let path = `${mediaDir}/${stem}${ext}`;
+  for (let n = 2; path in media; n++) path = `${mediaDir}/${stem}-${n}${ext}`;
+  uploads.set(path, { base64: encodeBase64(bytes), url: URL.createObjectURL(new Blob([bytes], { type })), saved: false });
+  media[path] = { size: bytes.byteLength, type, ...(isImage(path) && imageSize(bytes)) };
   drawBar();
   return { path, note };
 }
-const images = () => [...new Set([...uploads.keys(), ...Object.keys(media).filter((p) => p.startsWith(`${mediaDir}/`))])].filter((p) => !removed.has(p));
+const mediaFiles = () => Object.keys(media).filter((path) => mediaType(path) && !removed.has(path));
 // The name of a content file's entry for a list, with its language; undefined for other files.
 function entryTitle(path, data) {
   let rest = path.slice(contentDir.length + 1).replace(/\.json$/, '');
@@ -1741,7 +1789,7 @@ function entryTitle(path, data) {
   const title = KIND[folder] ? data.title ?? slug : setting && describe(setting).title;
   return title ? (language ? `${title} (${languageName(language)})` : title) : undefined;
 }
-// The entries that name an image, by their title.
+// The entries that name a media file, by their title.
 const entriesWith = (path) => [...files].filter(([p, f]) => f.data && !unchangedCopy(p, f) && JSON.stringify(f.data).includes(path));
 const usesOf = (path) => entriesWith(path).map(([p, f]) => entryTitle(p, f.data)).filter(Boolean);
 // The image's alternative texts where it is shown as a picture, and the entries that show it
@@ -1763,23 +1811,27 @@ function kindOf(path) {
   if (postTypes.some((type) => rest.startsWith(`${type.name}/`))) return 'post';
   return ['pages', 'patterns', 'forms', ...taxonomies.map((tax) => tax.name)].some((d) => rest.startsWith(`${d}/`)) ? 'content' : 'code';
 }
-// Every use of an image in the entries the editor may change shows another one instead. The old file
+// Every use of a media file in the entries the editor may change names another one. The old file
 // is deleted with the next save once nothing names it any more (an unsaved upload stays in the
 // library, unused); else returns the entries that still show it.
-function replaceImage(from, to) {
+function replaceFile(from, to) {
   let left = false;
   change(() => {
     views.clear();
     // Untranslated copies are made again from their original when needed.
     for (const [p, f] of [...files]) if (unchangedCopy(p, f)) files.delete(p);
-    const result = replaceEverywhere([...files].map(([p, f]) => [p, f.data]), from, to, { root: base, may: (p) => can(kindOf(p)) });
+    const result = replaceEverywhere([...files].map(([p, f]) => [p, f.data]), from, to, {
+      root: base, may: (p) => can(kindOf(p)), file: media[to],
+    });
     for (const [p, data] of result.changed) files.get(p).data = data;
     left = result.left;
     if (!left && (!uploads.get(from) || uploads.get(from).saved)) removed.add(from);
   });
   return left ? usesOf(from) : [];
 }
-function removeImage(path) {
+async function removeFile(path) {
+  if (saving) await saving;
+  if (removed.has(path) || !Object.hasOwn(media, path) || entriesWith(path).length) return;
   const u = uploads.get(path);
   if (u && !u.saved) { uploads.delete(path); delete media[path]; refresh(); drawBar(); } else change(() => removed.add(path));
 }
@@ -1806,7 +1858,8 @@ const app = {
     files.get(path).data = data;
     views.clear();
   },
-  images, mediaURL, upload, usesOf, altsOf, removeImage, replaceImage, mayDeleteImages: ['administrator', 'editor'].includes(me.role),
+  mediaFiles, mediaURL, mediaInfo: (path) => media[path], upload, usesOf, altsOf, removeFile, replaceFile,
+  mayDeleteMedia: ['administrator', 'editor'].includes(me.role),
   isUnsaved: (path) => uploads.has(path) && !uploads.get(path).saved,
   // The texts in the user's language (Mein Konto), drawn again.
   useLocale: () => { useLocale(me); refresh(); },

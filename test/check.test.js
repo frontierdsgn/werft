@@ -242,6 +242,25 @@ test('werft check accepts empty fields and a new section as the editor saves the
   assert.match(result.stdout, /0 errors, 0 warnings in 1 pages/);
 });
 
+test('werft check accepts a saved file field and reports malformed metadata', (t) => {
+  const document = '%PDF-1.4';
+  const page = 'content/pages/index.json';
+  const data = { title: 'Home', sections: [{
+    type: 'download', file: { src: '/assets/img/guide.pdf', title: '', size: document.length, type: 'application/pdf', poster: '/assets/img/a.jpg' },
+  }] };
+  const root = site(t, {
+    content: { [page]: JSON.stringify(data), 'assets/img/guide.pdf': document },
+    theme: 'blocks: { download: { fields: [{ name: "file", widget: "file" }], render: (s, ctx) => ctx.html`<a href="${ctx.file(s.file).src}">${ctx.file(s.file).title}</a>` } },',
+  });
+  const result = werft('check', root, '--strict');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  data.sections[0].file.size = 'large';
+  fs.writeFileSync(path.join(root, page), JSON.stringify(data));
+  const invalid = werft('check', root);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stdout, /\(sections\[0\]\.file\.size\)/);
+});
+
 test('werft check skips a removed block during its temporary build with schema warnings or off', (t) => {
   const content = { 'content/pages/index.json': JSON.stringify({ title: 'Home', sections: [{ type: 'gone' }] }) };
   const warning = site(t, { content, config: ", check: { rules: { schema: 'warning' } }" });

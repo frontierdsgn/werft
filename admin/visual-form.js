@@ -34,7 +34,7 @@ export function emptyValue(field) {
   return undefined;
 }
 
-// ctx: { onChange(), pickImage(current) → Promise<path|null>, mediaURL(path), choices(collection) → [{ label, value }],
+// ctx: { onChange(), pickImage(current), pickFile(current, accept), mediaURL(path), choices(collection) → [{ label, value }],
 //   suggest(field) → [{ label, value }] offered for a text field,
 //   pickItem(field) → Promise<item|null>: a new entry of a list with several kinds,
 //   openItems: Set of the list entries shown open (their paths as JSON), kept across redraws,
@@ -147,14 +147,48 @@ function control(field, holder, ctx, path) {
     }
     case 'image': {
       const preview = el('img', { className: 've-thumb', alt: '' });
-      const show = () => { preview.src = holder[name] ? ctx.mediaURL(holder[name]) : ''; preview.hidden = !holder[name]; };
+      const button = el('button', { type: 'button', className: 've-button' });
+      const clear = field.clearable && el('button', { type: 'button', className: 've-tool' }, t('file.clearPoster'));
+      const show = () => {
+        const src = holder[name];
+        preview.src = src ? ctx.mediaURL(src) : '';
+        preview.hidden = !src;
+        button.textContent = src ? t('image.change') : t('image.pick');
+        if (clear) clear.hidden = !src;
+      };
       show();
-      const button = el('button', { type: 'button', className: 've-button' }, holder[name] ? t('image.change') : t('image.pick'));
       button.addEventListener('click', async () => {
         const picked = await ctx.pickImage(holder[name]);
-        if (picked) { set(picked); show(); button.textContent = t('image.change'); changedIn(holder); }
+        if (picked) { set(picked); show(); changedIn(holder); }
       });
-      return labelled(field, el('div', { className: 've-image-field' }, preview, button));
+      if (clear) clear.onclick = () => { set(undefined); show(); changedIn(holder); button.focus(); };
+      return labelled(field, el('div', { className: 've-image-field' }, preview, button, clear));
+    }
+    case 'file': {
+      const group = el('div', { role: 'group' });
+      const draw = () => {
+        const file = holder[name];
+        const choose = el('button', { type: 'button', className: 've-button' }, file?.src ? t('file.change') : t('file.pick'));
+        choose.onclick = async () => {
+          const picked = await ctx.pickFile(file, field.accept);
+          if (!picked) return;
+          if (picked.src === file?.src) return;
+          set({ ...picked, title: file?.title ?? '', ...(file?.poster && { poster: file.poster }) });
+          draw();
+          group.querySelector('button').focus();
+        };
+        group.replaceChildren(el('div', { className: 've-actions-row' }, choose));
+        if (!file?.src) return;
+        const clear = el('button', { type: 'button', className: 've-tool' }, t('file.clear'));
+        clear.onclick = () => { set(undefined); draw(); group.querySelector('button').focus(); };
+        group.firstChild.prepend(el('span', {}, file.src.split('/').pop()));
+        group.firstChild.append(clear);
+        const fields = [{ name: 'title', label: t('file.title'), widget: 'string', required: false }];
+        if (field.poster) fields.push({ name: 'poster', label: t('file.poster'), widget: 'image', required: false, clearable: true });
+        group.append(buildForm(fields, file, ctx, path));
+      };
+      draw();
+      return labelled(field, group);
     }
     case 'focus': {
       // The point of the image that stays visible when the theme crops it: a click on the image
