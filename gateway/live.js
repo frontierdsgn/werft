@@ -14,16 +14,17 @@
 // progress({ commit, date, included, since?, latest? }): what the host knows about the build of
 // `commit`, as { state: 'passed' | 'publishing' | 'stopped', reason? }, or null when it knows nothing.
 // confirm: the live build counts only once its run passed (PHP web space, uploaded after it).
-// due: a scheduled entry is due since the live build, so the live build does not include it yet.
-export async function liveStatus({ save, head, live, reread, contains, progress = async () => null, confirm = false, due = false }) {
+// due: a scheduled entry is due since the live build, so the live build does not include it yet;
+// since: ISO timestamp of the newest due event (defaults to live.built_at).
+export async function liveStatus({ save, head, live, reread, contains, progress = async () => null, confirm = false, due = false, since = null }) {
   const target = save ?? head.sha;
   const marked = /^[0-9a-f]{40,64}$/.test(live?.commit ?? '');
   const scheduled = due && marked && live.commit === head.sha;
   const included = !scheduled && marked && (target === live.commit || live.commit === head.sha || await contains(target, live.commit).catch(() => false));
   // The live commit when it contains the save; else the head, whose build brings the save.
   let known = await progress(included
-    ? { commit: live.commit, included, ...(confirm && { latest: true }) }
-    : { commit: head.sha, date: head.date, included, ...(due && { latest: true, ...(scheduled && { since: live.built_at ?? null }) }) });
+    ? { commit: live.commit, included }
+    : { commit: head.sha, date: head.date, included, ...(scheduled && { latest: true, since: since ?? live.built_at ?? null }) });
   // A later save failed: the save's own run may still put it live (it was the newest commit when
   // its deploy began).
   if (!included && known?.state === 'stopped' && save && save !== head.sha) {
@@ -31,7 +32,7 @@ export async function liveStatus({ save, head, live, reread, contains, progress 
     else {
       // Its run may have put it live since the live build was read.
       const again = await reread?.();
-      if (again?.commit && again.commit !== live?.commit) return liveStatus({ save, head, live: again, contains, progress, confirm, due });
+      if (again?.commit && again.commit !== live?.commit) return liveStatus({ save, head, live: again, contains, progress, confirm, due, since });
     }
   }
   const state = !marked ? (['publishing', 'stopped'].includes(known?.state) ? known.state : 'unknown')

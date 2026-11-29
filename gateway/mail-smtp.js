@@ -116,7 +116,7 @@ export function smtpMail({ from, host, port = 587, secure = Number(port) === 465
     // Errors name the step, never the line sent: AUTH carries the password.
     const expect = async (step, ...codes) => {
       const reply = await reader.next();
-      if (!codes.includes(reply.code)) throw new Error(`${step}: ${reply.code} ${reply.lines.join(' ').slice(0, 200)}`);
+      if (!codes.includes(reply.code)) throw Object.assign(new Error(`${step}: ${reply.code} ${reply.lines.join(' ').slice(0, 200)}`), { status: reply.code });
       return reply;
     };
     const command = (line, step, ...codes) => { socket.write(`${line}\r\n`); return expect(step, ...codes); };
@@ -149,7 +149,7 @@ export function smtpMail({ from, host, port = 587, secure = Number(port) === 465
       socket.write('QUIT\r\n');
       return { id };
     } catch (error) {
-      throw new Error(`E-mail (smtp ${host}:${port}): ${error.message}`);
+      throw Object.assign(new Error(`E-mail (smtp ${host}:${port}): ${error.message}`), error.status ? { status: error.status } : {});
     } finally {
       clearTimeout(deadline);
       socket.end();

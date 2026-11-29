@@ -1,7 +1,7 @@
 // E-mail alerts when a save or a scheduled entry did not go live: once per stopped commit (and
 // once per stopped scheduled rebuild), to administrators and optional WERFT_ALERT_TO, triggered on
-// /api/werft/live and /api/werft/tick, recorded on werft-sessions so concurrent ticks and separate
-// isolates never send twice.
+// /api/werft/live and /api/werft/tick, recorded in .werft/alerts.json on werft-sessions so
+// concurrent ticks and separate isolates never send twice without touching session state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -10,7 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pagesFunction } from '../adapters/cloudflare.js';
 import { serve } from '../adapters/node.js';
+import { createGateway } from '../gateway/core.js';
+import { githubStorage } from '../gateway/storage/github.js';
 import { hashPassword, serializeUsers } from '../gateway/auth.js';
+import { memoryMail } from '../gateway/mail.js';
 import { fakeGitHub } from './fake-github.js';
 import { fakeMailApi, KEYS } from './fake-mail.js';
 
@@ -20,8 +23,8 @@ const json = { 'content-type': 'application/json' };
 const page = (title) => Buffer.from(JSON.stringify({ title, status: 'published' })).toString('base64');
 const MAIL_ENV = { WERFT_MAIL: 'resend', WERFT_MAIL_FROM: 'werft@example.org', WERFT_MAIL_KEY: KEYS.resend };
 
-async function pages({ env = {}, users, files = {} } = {}) {
-  const hub = fakeGitHub({ api: 'https://api.github.com', workflows: { 'gate.yml': true } });
+async function pages({ env = {}, users, files = {}, now } = {}) {
+  const hub = fakeGitHub({ api: 'https://api.github.com', workflows: { 'gate.yml': true }, ...(now && { now }) });
   const mailApi = fakeMailApi();
   users ??= [
     { email: 'admin@example.org', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
@@ -73,14 +76,20 @@ test('sends one e-mail per stopped commit to administrators and WERFT_ALERT_TO, 
   assert.match(first.text, /Redaktion: https:\/\/x\.pages\.dev\/admin\//);
   assert.match(first.text, /gate · Run npm run gate/);
   assert.ok(first.text.includes(run.html_url));
-  assert.ok(JSON.parse(hub.fileAt('werft-sessions', '.werft/sessions.json')).alerts[saved], 'recorded on werft-sessions');
-  assert.equal(hub.fileAt('main', '.werft/sessions.json'), undefined, 'main stays untouched');
+  assert.ok(JSON.parse(hub.fileAt('werft-sessions', '.werft/alerts.json')).alerts[saved], 'recorded in .werft/alerts.json on werft-sessions');
+  assert.equal(hub.fileAt('main', '.werft/alerts.json'), undefined, 'main stays untouched');
 
-  // Repeated /live, /tick, a sign-out and a brand-new Workers isolate send nothing more for this commit.
+  // Repeated /live in the same isolate hits the cached claim before reading werft-sessions or recipients.
+  const beforeRepeat = hub.requests.length;
   assert.equal((await live(saved)).state, 'stopped');
+  const repeatRequests = hub.requests.slice(beforeRepeat);
+  assert.ok(!repeatRequests.some((r) => r.includes('werft-sessions')), `repeated /live did not re-read werft-sessions: ${repeatRequests.join(', ')}`);
+
+  // Repeated /tick, a sign-out and a brand-new Workers isolate send nothing more for this commit.
   await tick();
   await call('/session', { method: 'DELETE' });
-  assert.ok(JSON.parse(hub.fileAt('werft-sessions', '.werft/sessions.json')).alerts[saved], 'sign-out keeps the recorded alert');
+  assert.ok(JSON.parse(hub.fileAt('werft-sessions', '.werft/alerts.json')).alerts[saved], 'sign-out keeps .werft/alerts.json intact');
+  assert.equal('alerts' in JSON.parse(hub.fileAt('werft-sessions', '.werft/sessions.json')), false, '.werft/sessions.json stays session-only');
   const fresh = instance();
   await fresh.tick();
   await fresh.signIn();
@@ -95,43 +104,125 @@ test('sends one e-mail per stopped commit to administrators and WERFT_ALERT_TO, 
   assert.match(mailApi.requests[1].body.text, /Die Website konnte nicht übertragen werden\./);
 });
 
-test('a scheduled entry that stays due produces exactly one e-mail when its rebuild stops', async () => {
-  const { hub, mailApi, deployed, tick, instance } = await pages({
+test('an alert claim interleaved with sign-out never overwrites sessionsCache with a stale snapshot', async () => {
+  // Pause the alert path's storage.read of the pre-sign-out werft-sessions commit so sign-out
+  // commits a newer snapshot into sessionsCache in the same gateway before the alert read returns.
+  const hub = fakeGitHub({ workflows: { 'gate.yml': true } });
+  hub.seed({ '.werft/users.json': serializeUsers([{ email: 'admin@example.org', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) }]), 'content/pages/index.json': '{"title":"Start","status":"published"}' });
+  const baseStorage = githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', api: hub.api, fetch: hub.fetch });
+  let oldSessionsSha = null;
+  let pausedOnce = false;
+  let releaseAlert;
+  const alertReadStarted = new Promise((resolve) => { releaseAlert = resolve; });
+  let continueAlert;
+  const alertGate = new Promise((resolve) => { continueAlert = resolve; });
+  const storage = {
+    ...baseStorage,
+    read: async (sha, file) => {
+      const result = await baseStorage.read(sha, file);
+      if (oldSessionsSha && sha === oldSessionsSha && !pausedOnce && (file === '.werft/alerts.json' || file === '.werft/sessions.json')) {
+        pausedOnce = true;
+        releaseAlert();
+        await alertGate;
+      }
+      return result;
+    },
+  };
+  const mail = memoryMail({ from: 'werft@example.org' });
+  const gw = createGateway({
+    storage, secret: 's'.repeat(32), site: { name: 'T', contentDir: 'content' }, mail, tickKey: 'k'.repeat(32),
+    live: async () => ({ commit: '0'.repeat(40), built_at: '2026-11-29T10:00:00.000Z' }),
+    progress: async () => ({ state: 'stopped', reason: { kind: 'build' } }),
+  });
+  const call = async (p, { method = 'GET', token, body } = {}) => {
+    const r = await gw(new Request(`https://x.test/api/werft${p}`, { method, headers: { ...(token && { authorization: `token ${token}` }), ...(body && json) }, body: body && JSON.stringify(body) }));
+    return { status: r.status, data: await r.json() };
+  };
+  const signIn = async () => (await call('/session', { method: 'POST', body: { email: 'admin@example.org', password: 'admin-password' } })).data.access_token;
+  // Seed werft-sessions with an earlier sign-out so the branch exists, then sign in again.
+  const seedToken = await signIn();
+  assert.equal((await call('/session', { method: 'DELETE', token: seedToken })).status, 200);
+  const activeToken = await signIn();
+
+  // Start tick (triggers alert read of oldSessionsSha), pause after it reads oldSessionsSha, sign out
+  // activeToken in the same gateway, then let the alert read resume.
+  oldSessionsSha = hub.head('werft-sessions');
+  const tickPromise = call(`/tick?key=${'k'.repeat(32)}`);
+  await alertReadStarted;
+  assert.equal((await call('/session', { method: 'DELETE', token: activeToken })).status, 200);
+  continueAlert();
+  await tickPromise;
+  assert.equal(pausedOnce, true, 'the alert read actually interleaved with sign-out');
+  assert.equal(mail.sent.length, 1);
+  assert.equal((await call('/me', { token: activeToken })).status, 401, 'signed-out token is still refused immediately');
+});
+
+test('a scheduled entry that stays due produces one e-mail; a second due entry waits for its own run and then alerts', async () => {
+  let clock = Date.parse('2026-11-29T11:05:00.000Z');
+  const realNow = Date.now;
+  Date.now = () => clock;
+  try {
+    const { hub, mailApi, deployed, tick, instance } = await pages({
+      now: () => clock,
+      files: {
+        'content/events/sommerfest.json': JSON.stringify({ title: 'Sommerfest', status: 'published', publish_date: '2026-11-29T11:00:00.000Z' }),
+        'content/events/herbstfest.json': JSON.stringify({ title: 'Herbstfest', status: 'published', publish_date: '2026-11-29T12:00:00.000Z' }),
+      },
+    });
+    // The original push run passed and produced the live build at 10:00.
+    hub.run({ workflow: 'gate.yml', sha: deployed.commit, status: 'completed', conclusion: 'success', createdAt: '2026-11-29T09:59:00.000Z' });
+    // Tick 1 dispatches the workflow; while it has not failed yet, no alert goes out.
+    const started = await tick();
+    assert.deepEqual([started.rebuilt, started.due], [true, ['sommerfest']]);
+    assert.equal(mailApi.requests.length, 0);
+    const scheduledRun = hub.run({ workflow: 'gate.yml', sha: deployed.commit, event: 'workflow_dispatch', status: 'in_progress', createdAt: '2026-11-29T11:05:01.000Z' });
+    await tick();
+    assert.equal(mailApi.requests.length, 0, 'still under way');
+
+    // The scheduled gate fails: the entry stays due, and the next tick sends one e-mail.
+    Object.assign(scheduledRun, { status: 'completed', conclusion: 'failure', jobs: [{ name: 'gate', conclusion: 'failure', steps: [{ name: 'Run npm run gate', conclusion: 'failure' }] }] });
+    await tick();
+    assert.equal(mailApi.requests.length, 1);
+    assert.equal(mailApi.requests[0].body.subject, 'Test: Ihre Änderung ist noch nicht online');
+    assert.match(mailApi.requests[0].body.text, /Eine geplante Änderung an Test ist noch nicht online \(sommerfest\)\./);
+    assert.match(mailApi.requests[0].body.text, /Die Prüfung der Website hat einen Fehler gefunden\./);
+
+    // Repeated ticks (including from a fresh isolate) send no second e-mail.
+    await tick();
+    await instance().tick();
+    assert.equal(mailApi.requests.length, 1);
+
+    // A second entry falls due at 12:00 on the same commit while live.built_at is still 10:00.
+    clock = Date.parse('2026-11-29T12:05:00.000Z');
+    const secondDispatch = await tick();
+    assert.deepEqual([secondDispatch.rebuilt, secondDispatch.due], [true, ['herbstfest', 'sommerfest']]);
+    assert.equal(mailApi.requests.length, 1, 'dispatching tick does not misclassify the 11:05 failure as the 12:05 run');
+    // Even a fresh isolate ticking before GitHub lists the new run does not alert on the older 11:05 failure.
+    await instance().tick();
+    assert.equal(mailApi.requests.length, 1, 'earlier 11:05 failure is filtered out by the 12:00 due time');
+
+    // Once the new 12:05 run itself fails, the second due entry produces its own alert despite unchanged live.built_at.
+    hub.run({ workflow: 'gate.yml', sha: deployed.commit, event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', createdAt: '2026-11-29T12:05:02.000Z', jobs: [{ name: 'gate', conclusion: 'failure', steps: [] }] });
+    await instance().tick();
+    assert.equal(mailApi.requests.length, 2, 'second due entry on the same commit gets its own alert');
+    assert.match(mailApi.requests[1].body.text, /Eine geplante Änderung an Test ist noch nicht online \(herbstfest, sommerfest\)\./);
+    await instance().tick();
+    assert.equal(mailApi.requests.length, 2, 'and only once');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('a stopped editor save while a scheduled entry is also due is reported as a save, not a scheduled change', async () => {
+  const { hub, mailApi, save, tick } = await pages({
     files: { 'content/events/sommerfest.json': JSON.stringify({ title: 'Sommerfest', status: 'published', publish_date: '2026-11-29T11:00:00.000Z' }) },
   });
-  // The original push run passed and produced the live build at 10:00.
-  hub.run({ workflow: 'gate.yml', sha: deployed.commit, status: 'completed', conclusion: 'success', createdAt: '2026-11-29T09:59:00.000Z' });
-  // Tick 1 dispatches the workflow; while it has not failed yet, no alert goes out.
-  const started = await tick();
-  assert.deepEqual([started.rebuilt, started.due], [true, ['sommerfest']]);
-  assert.equal(mailApi.requests.length, 0);
-  const scheduledRun = hub.run({ workflow: 'gate.yml', sha: deployed.commit, event: 'workflow_dispatch', status: 'in_progress', createdAt: '2026-11-29T11:01:00.000Z' });
-  await tick();
-  assert.equal(mailApi.requests.length, 0, 'still under way');
-
-  // The scheduled gate fails: the entry stays due, and the next tick sends one e-mail.
-  Object.assign(scheduledRun, { status: 'completed', conclusion: 'failure', jobs: [{ name: 'gate', conclusion: 'failure', steps: [{ name: 'Run npm run gate', conclusion: 'failure' }] }] });
+  const saved = await save('Editor-Änderung');
+  hub.run({ workflow: 'gate.yml', sha: saved, status: 'completed', conclusion: 'failure', jobs: [{ name: 'gate', conclusion: 'failure', steps: [] }] });
   await tick();
   assert.equal(mailApi.requests.length, 1);
-  assert.equal(mailApi.requests[0].body.subject, 'Test: Ihre Änderung ist noch nicht online');
-  assert.match(mailApi.requests[0].body.text, /Eine geplante Änderung an Test ist noch nicht online \(sommerfest\)\./);
-  assert.match(mailApi.requests[0].body.text, /Die Prüfung der Website hat einen Fehler gefunden\./);
-
-  // Repeated ticks (including from a fresh isolate) send no second e-mail.
-  await tick();
-  await instance().tick();
-  assert.equal(mailApi.requests.length, 1);
-
-  // Once a re-run succeeds and updates build.json, a later due entry that fails alerts again.
-  hub.run({ workflow: 'gate.yml', sha: deployed.commit, event: 'workflow_dispatch', status: 'completed', conclusion: 'success', createdAt: '2026-11-29T11:10:00.000Z' });
-  deployed.built_at = '2026-11-29T11:12:00.000Z';
-  await tick();
-  assert.equal(mailApi.requests.length, 1);
-  // Add a second scheduled entry that is due after 11:12 on the same commit via another live build time.
-  deployed.built_at = '2026-11-29T10:30:00.000Z';
-  hub.run({ workflow: 'gate.yml', sha: deployed.commit, event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', createdAt: '2026-11-29T11:15:00.000Z' });
-  await instance().tick();
-  assert.equal(mailApi.requests.length, 2, 'a fresh build cycle alerts again if a later scheduled rebuild stops');
+  assert.match(mailApi.requests[0].body.text, /^Die letzte Änderung an Test ist noch nicht online\./);
+  assert.doesNotMatch(mailApi.requests[0].body.text, /Eine geplante Änderung/);
 });
 
 test('two concurrent ticks (or live checks) across isolates send only one e-mail', async () => {
@@ -153,19 +244,36 @@ test('two concurrent ticks (or live checks) across isolates send only one e-mail
   assert.equal(mailApi.requests.length, 2);
 });
 
-test('PHP web space build host: alerts once when werft publish fails after Pages deployed', async () => {
-  const { hub, mailApi, deployed, save, live, tick } = await pages({ env: { WERFT_PUBLISH_URL: 'https://web.example/werft-publish.php' } });
-  const saved = await save('PHP');
-  deployed.commit = saved;
-  hub.run({ workflow: 'gate.yml', sha: saved, status: 'completed', conclusion: 'failure', jobs: [{ name: 'gate', conclusion: 'success', steps: [] }, { name: 'deploy', conclusion: 'failure', steps: [{ name: 'Run npx werft publish', conclusion: 'failure' }] }] });
-  assert.equal((await live(saved)).state, 'stopped');
+test('PHP web space build host: alerts on failed werft publish, and a failed scheduled gate keeps the published save online', async () => {
+  const { hub, mailApi, deployed, save, live, tick } = await pages({
+    env: { WERFT_PUBLISH_URL: 'https://web.example/werft-publish.php' },
+    files: { 'content/events/sommerfest.json': JSON.stringify({ title: 'Sommerfest', status: 'published', publish_date: '2026-11-29T11:00:00.000Z' }) },
+  });
+  // Commit already published on PHP web space (push run passed at 09:59).
+  const published = deployed.commit;
+  hub.run({ workflow: 'gate.yml', sha: published, status: 'completed', conclusion: 'success', createdAt: '2026-11-29T09:59:00.000Z' });
+  // Scheduled gate fails at 11:05: /live must still report the published save as online and not claim the scheduled alert.
+  hub.run({ workflow: 'gate.yml', sha: published, event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', createdAt: '2026-11-29T11:05:00.000Z', jobs: [{ name: 'gate', conclusion: 'failure', steps: [] }] });
+  assert.equal((await live(published)).state, 'online', 'the already published save stays online');
+  assert.equal(mailApi.requests.length, 0, '/live does not alert or steal the scheduled key');
+  // Tick reports the scheduled failure with its own scheduled key.
   await tick();
   assert.equal(mailApi.requests.length, 1);
-  assert.match(mailApi.requests[0].body.text, /Die Website konnte nicht übertragen werden\./);
-  assert.match(mailApi.requests[0].body.text, /Run npx werft publish/);
+  assert.match(mailApi.requests[0].body.text, /Eine geplante Änderung an Test ist noch nicht online \(sommerfest\)\./);
+
+  // A new save where Wrangler deploys to Pages and werft publish fails alerts once via /live and not again on /tick.
+  const saved = await save('PHP');
+  deployed.commit = saved;
+  deployed.built_at = '2026-11-29T11:10:00.000Z';
+  hub.run({ workflow: 'gate.yml', sha: saved, status: 'completed', conclusion: 'failure', createdAt: '2026-11-29T11:10:00.000Z', jobs: [{ name: 'gate', conclusion: 'success', steps: [] }, { name: 'deploy', conclusion: 'failure', steps: [{ name: 'Run npx werft publish', conclusion: 'failure' }] }] });
+  assert.equal((await live(saved)).state, 'stopped');
+  await tick();
+  assert.equal(mailApi.requests.length, 2);
+  assert.match(mailApi.requests[1].body.text, /Die Website konnte nicht übertragen werden\./);
+  assert.match(mailApi.requests[1].body.text, /Run npx werft publish/);
 });
 
-test('sends nothing without e-mail configured, logs a failed send, and uses the admin\'s language', async () => {
+test('sends nothing without e-mail configured, logs failed sends without provider text or mailbox, and uses the admin\'s language', async () => {
   const withoutMail = await pages({ env: { WERFT_MAIL: '', WERFT_MAIL_FROM: '', WERFT_MAIL_KEY: '' } });
   const s1 = await withoutMail.save('Ohne Mail');
   withoutMail.hub.run({ workflow: 'gate.yml', sha: s1, status: 'completed', conclusion: 'failure' });
@@ -175,7 +283,7 @@ test('sends nothing without e-mail configured, logs a failed send, and uses the 
   assert.equal(withoutMail.hub.head('werft-sessions'), undefined, 'without mail, werft-sessions is not touched');
 
   const failing = await pages();
-  failing.mailApi.failure = { status: 502, body: { message: 'mail down' } };
+  failing.mailApi.failure = { status: 502, body: { message: 'mailbox admin@example.org rejected by relay' } };
   const s2 = await failing.save('Mail kaputt');
   failing.hub.run({ workflow: 'gate.yml', sha: s2, status: 'completed', conclusion: 'failure' });
   const errors = [];
@@ -183,8 +291,21 @@ test('sends nothing without e-mail configured, logs a failed send, and uses the 
   console.error = (...args) => errors.push(args.join(' '));
   try {
     assert.equal((await failing.live(s2)).state, 'stopped', 'a failed e-mail never breaks /live');
+    // Also verify an SMTP-like error message containing a personal mailbox is scrubbed to driver, operation and status.
+    const smtpHub = fakeGitHub();
+    smtpHub.seed({ '.werft/users.json': serializeUsers([{ email: 'secret-owner@example.org', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) }]) });
+    const smtpMail = Object.assign(memoryMail({ from: 'werft@example.org' }), { kind: 'smtp', failure: Object.assign(new Error('E-mail (smtp mail.example:587): RCPT TO (recipient 1 of 1): 550 5.1.1 <secret-owner@example.org>: User unknown'), { status: 550 }) });
+    const gw = createGateway({
+      storage: githubStorage({ owner: smtpHub.owner, repo: smtpHub.repo, token: 't', api: smtpHub.api, fetch: smtpHub.fetch }),
+      secret: 's'.repeat(32), site: { name: 'T', contentDir: 'content' }, mail: smtpMail, tickKey: 'k'.repeat(32),
+      live: async () => ({ commit: '0'.repeat(40), built_at: '2026-11-29T10:00:00.000Z' }),
+      progress: async () => ({ state: 'stopped', reason: { kind: 'build' } }),
+    });
+    await gw(new Request(`https://x.test/api/werft/tick?key=${'k'.repeat(32)}`));
   } finally { console.error = origError; }
-  assert.match(errors.join('\n'), /alert e-mail:.*502/);
+  assert.ok(errors.includes('werft gateway: alert send (resend): 502'), errors.join('\n'));
+  assert.ok(errors.includes('werft gateway: alert send (smtp): 550'), errors.join('\n'));
+  assert.doesNotMatch(errors.join('\n'), /admin@example\.org|secret-owner@example\.org|User unknown|rejected by relay/);
 
   const english = await pages({
     users: [{ email: 'admin@example.org', name: 'Ada', role: 'administrator', locale: 'en', password: await hashPassword('admin-password', 1000) }],
@@ -229,7 +350,7 @@ test('werft serve: sends one e-mail for a stopped save and one for a scheduled e
     assert.match(alerts()[0], /E-Mail an admin@example\.org, maintainer@example\.org: NodeSite: Ihre Änderung ist noch nicht online/);
     assert.match(alerts()[0], /Die Website konnte nicht erstellt werden\./);
     assert.match(alerts()[0], /Redaktion: https:\/\/site\.example\/admin\//);
-    assert.ok(!fs.existsSync(path.join(root, '.werft/sessions.json')), 'working tree stays clean');
+    assert.ok(!fs.existsSync(path.join(root, '.werft/alerts.json')), 'working tree stays clean');
 
     // Fix the save so the site builds cleanly again, with a future scheduled page that will break when due.
     const dueTime = new Date(Date.now() + 2000).toISOString();

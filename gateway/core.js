@@ -48,6 +48,7 @@ const REFRESH_TTL = 30 * 24 * 3600;
 const DEVICE_TTL = 365 * 24 * 3600;
 export const SESSIONS_BRANCH = 'werft-sessions';
 const SESSIONS_FILE = '.werft/sessions.json';
+const ALERTS_FILE = '.werft/alerts.json';
 const SESSIONS_CHECK = 60 * 1000;
 const MAX_ALERTS = 50;
 const COOKIE = 'werft_refresh';
@@ -96,8 +97,8 @@ export function createGateway(options) {
 
   // Users are read from the branch head; cached per head commit.
   let usersCache = { sha: null, users: [] };
-  async function loadUsers() {
-    const { sha } = await storage.head(branch);
+  async function loadUsers(sha) {
+    sha ??= (await storage.head(branch)).sha;
     if (usersCache.sha !== sha) {
       const bytes = await storage.read(sha, USERS_FILE);
       usersCache = { sha, users: parseUsers(bytes && decoder.decode(bytes)) };
@@ -106,15 +107,14 @@ export function createGateway(options) {
   }
 
   // ---- Sessions ----
-  let sessionsCache = { sha: undefined, at: -Infinity, ended: {}, users: {}, previews: {}, alerts: {} };
-  const keepAlerts = (alerts) => Object.fromEntries(Object.entries(alerts ?? {}).sort((a, b) => b[1] - a[1]).slice(0, MAX_ALERTS));
+  let sessionsCache = { sha: undefined, at: -Infinity, ended: {}, users: {}, previews: {} };
   async function loadSessions(fresh = false) {
     if (!fresh && now() - sessionsCache.at < SESSIONS_CHECK) return sessionsCache;
     const sha = await storage.head(SESSIONS_BRANCH).then((h) => h.sha, (e) => { if (e.status === 404) return null; throw e; });
     if (sha === sessionsCache.sha) return Object.assign(sessionsCache, { at: now() });
     const bytes = sha && await storage.read(sha, SESSIONS_FILE);
     const data = bytes ? JSON.parse(decoder.decode(bytes)) : {};
-    sessionsCache = { sha, at: now(), ended: data.ended ?? {}, users: data.users ?? {}, previews: data.previews ?? {}, alerts: data.alerts ?? {} };
+    sessionsCache = { sha, at: now(), ended: data.ended ?? {}, users: data.users ?? {}, previews: data.previews ?? {} };
     return sessionsCache;
   }
 
@@ -122,13 +122,12 @@ export function createGateway(options) {
   // tokens that have expired anyway are dropped.
   async function endSessions(user, change, message) {
     for (let attempt = 1; ; attempt++) {
-      const { sha, ended, users, previews, alerts } = await loadSessions(true);
+      const { sha, ended, users, previews } = await loadSessions(true);
       const t = now();
       const next = {
         ended: Object.fromEntries(Object.entries(ended).filter(([, exp]) => exp * 1000 > t)),
         users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - REFRESH_TTL * 1000)),
         previews: Object.fromEntries(Object.entries(previews).filter(([, link]) => link.exp * 1000 > t)),
-        alerts: keepAlerts(alerts),
       };
       change(next);
       try {
@@ -141,28 +140,36 @@ export function createGateway(options) {
     }
   }
 
+  // ---- Alerts ----
+  // Kept in .werft/alerts.json on werft-sessions, separate from sessionsCache and .werft/sessions.json
+  // so alert reads and writes never touch authentication state.
+  let alertsCache = { sha: undefined, alerts: {} };
+  const keepAlerts = (alerts) => Object.fromEntries(Object.entries(alerts ?? {}).sort((a, b) => b[1] - a[1]).slice(0, MAX_ALERTS));
+  async function loadAlerts() {
+    const sha = await storage.head(SESSIONS_BRANCH).then((h) => h.sha, (e) => { if (e.status === 404) return null; throw e; });
+    if (sha === alertsCache.sha) return alertsCache;
+    const bytes = sha && await storage.read(sha, ALERTS_FILE);
+    const data = bytes ? JSON.parse(decoder.decode(bytes)) : {};
+    alertsCache = { sha, alerts: data.alerts ?? {} };
+    return alertsCache;
+  }
+
   // Records a stopped commit on werft-sessions before sending its alert, so two concurrent ticks
   // or isolates cannot both send. Returns true only for the caller whose commit won.
-  async function claimAlert(key) {
-    if (sessionsCache.alerts[key]) return false;
+  async function claimAlert(key, current) {
+    if (alertsCache.alerts[key]) return false;
     for (let attempt = 1; ; attempt++) {
-      const { sha, ended, users, previews, alerts } = await loadSessions(true);
+      const { sha, alerts } = attempt === 1 && current ? current : await loadAlerts();
       if (alerts[key]) return false;
-      const t = now();
-      const next = {
-        ended: Object.fromEntries(Object.entries(ended).filter(([, exp]) => exp * 1000 > t)),
-        users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - REFRESH_TTL * 1000)),
-        previews: Object.fromEntries(Object.entries(previews).filter(([, link]) => link.exp * 1000 > t)),
-        alerts: keepAlerts({ ...alerts, [key]: t }),
-      };
+      const next = { alerts: keepAlerts({ ...alerts, [key]: now() }) };
       try {
         const result = await storage.commit({
           branch: SESSIONS_BRANCH, parent: sha,
           message: `Hinweis vermerkt: ${key.slice(0, 12)}`,
           author: { name: 'werft', email: 'werft@werft.invalid' },
-          changes: [{ path: SESSIONS_FILE, data: encoder.encode(`${JSON.stringify(next, null, 2)}\n`) }],
+          changes: [{ path: ALERTS_FILE, data: encoder.encode(`${JSON.stringify(next, null, 2)}\n`) }],
         });
-        sessionsCache = { sha: result.sha, at: now(), ...next };
+        alertsCache = { sha: result.sha, alerts: next.alerts };
         return true;
       } catch (e) {
         if (e.status !== 409 || attempt === 5) throw e;
@@ -772,10 +779,10 @@ export function createGateway(options) {
   const RETRY_TICK = 15 * 60 * 1000;
 
   const ALERT_REASONS = { check: 'alert.check', deploy: 'alert.deploy', build: 'alert.build' };
-  const alertKey = (commit, build) => (commit && build?.commit === commit ? `${commit}@${build.built_at ?? ''}` : commit);
+  const scheduledAlertKey = (commit, build, dueEvents) => `scheduled:${commit}:${build?.built_at ?? ''}:${dueEvents.map((e) => `${e.slug}:${e.kind}:${e.at}`).sort().join(',')}`;
 
-  async function alertRecipients() {
-    const { users } = await loadUsers();
+  async function alertRecipients(sha) {
+    const { users } = await loadUsers(sha);
     const admins = users.filter((u) => u.role === 'administrator' && isAddress(u.email));
     const seen = new Set();
     const to = [...admins.map((u) => u.email), ...extraAlerts].filter((a) => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase())).slice(0, 20);
@@ -786,11 +793,15 @@ export function createGateway(options) {
   // Sends one e-mail per stopped commit (or stopped scheduled rebuild) to the site's administrators
   // and any WERFT_ALERT_TO addresses, after claiming the key on werft-sessions.
   async function reportStopped({ key, reason, due, origin, head }) {
-    if (!mail || !key) return;
+    if (!mail || !key || alertsCache.alerts[key]) return;
+    let step = 'claim';
     try {
-      const { to, locale } = await alertRecipients();
+      const current = await loadAlerts();
+      if (current.alerts[key]) return;
+      const { to, locale } = await alertRecipients(head.sha);
       if (!to.length) return;
-      if (!(await claimAlert(key))) return;
+      if (!(await claimAlert(key, current))) return;
+      step = 'send';
       const t = messages(locale);
       const link = await adminLink(origin, head.sha).catch(() => null);
       const details = [reason?.job, reason?.step].filter(Boolean).join(' · ') || null;
@@ -800,11 +811,13 @@ export function createGateway(options) {
         text: t('alert.text', { site: site.name, reason: t(ALERT_REASONS[reason?.kind] ?? 'alert.other'), due, link, details, url: reason?.url ?? null }),
       });
     } catch (e) {
-      console.error('werft gateway: alert e-mail:', e.message);
+      // Log driver, operation and status only: raw provider replies can echo a rejected mailbox.
+      const status = e?.status ?? e?.github ?? e?.code ?? 'error';
+      console.error(`werft gateway: alert ${step} (${step === 'send' ? mail.kind : storage.kind}): ${status}`);
     }
   }
 
-  async function checkLive({ save = null, head, build, url, due = false }) {
+  async function checkLive({ save = null, head, build, url, due = false, since = null }) {
     let stopped = null;
     const progress = options.progress && (async (p) => {
       try {
@@ -817,7 +830,7 @@ export function createGateway(options) {
       }
     });
     const contains = async (a, b) => !!storage.contains && storage.contains(a, b);
-    const status = await liveStatus({ save, head, live: build, reread: () => options.live?.(url), contains, progress, confirm: !!options.confirmLive, due });
+    const status = await liveStatus({ save, head, live: build, reread: () => options.live?.(url), contains, progress, confirm: !!options.confirmLive, due, since });
     return { status, commit: stopped ?? head.sha };
   }
 
@@ -860,11 +873,15 @@ export function createGateway(options) {
     if (mail && options.progress) {
       const afterBuild = rebuilt && options.live ? await options.live(url) : build;
       const afterBuiltAt = afterBuild?.built_at ? Date.parse(afterBuild.built_at) : builtAt;
-      const stillDue = [...new Set(events.filter((e) => e.at <= now() && (Number.isNaN(afterBuiltAt) || e.at > afterBuiltAt)).map((e) => e.slug))];
-      if (stillDue.length > 0 || afterBuild?.commit !== head.sha || options.confirmLive) {
-        const { status, commit } = await checkLive({ head, build: afterBuild, url, due: stillDue.length > 0 });
+      const stillDueEvents = events.filter((e) => e.at <= now() && (Number.isNaN(afterBuiltAt) || e.at > afterBuiltAt));
+      const scheduled = stillDueEvents.length > 0 && afterBuild?.commit === head.sha;
+      if (scheduled || afterBuild?.commit !== head.sha || options.confirmLive) {
+        const since = scheduled ? new Date(Math.max(...stillDueEvents.map((e) => e.at))).toISOString() : null;
+        const { status, commit } = await checkLive({ head, build: afterBuild, url, due: scheduled, since });
         if (status.state === 'stopped') {
-          await reportStopped({ key: alertKey(commit, status.live), reason: status.reason, due: stillDue, origin, head });
+          const alertDue = scheduled ? [...new Set(stillDueEvents.map((e) => e.slug))] : undefined;
+          const alertId = scheduled ? scheduledAlertKey(commit, status.live, stillDueEvents) : commit;
+          await reportStopped({ key: alertId, reason: status.reason, due: alertDue, origin, head });
         }
       }
     }
@@ -876,7 +893,7 @@ export function createGateway(options) {
     const save = url.searchParams.get('commit');
     const [head, build] = await Promise.all([storage.head(branch), options.live?.(url) ?? null]);
     const { status, commit } = await checkLive({ save: /^[0-9a-f]{40,64}$/.test(save ?? '') ? save : null, head, build, url });
-    if (status.state === 'stopped') await reportStopped({ key: alertKey(commit, status.live), reason: status.reason, origin, head });
+    if (status.state === 'stopped') await reportStopped({ key: commit, reason: status.reason, origin, head });
     return json(status);
   }
 
