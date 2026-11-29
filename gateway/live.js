@@ -9,11 +9,12 @@
 //   unknown     the live build does not name its commit (built without git, or by an older werft),
 //               and nothing is known to be under way or stopped
 //
-// live: { commit, built_at } of the live build, or null. head: { sha, date } of the branch.
-// contains(a, b): whether commit a is b or an ancestor of it. progress({ commit, date, included }):
-// what the host knows about the build of `commit`, as { state: 'passed' | 'publishing' | 'stopped',
-// reason? }, or null when it knows nothing.
-export async function liveStatus({ save, head, live, contains, progress = async () => null }) {
+// live: { commit, built_at } of the live build, or null; reread() reads it again. head: { sha, date }
+// of the branch. contains(a, b): whether commit a is b or an ancestor of it.
+// progress({ commit, date, included }): what the host knows about the build of `commit`, as
+// { state: 'passed' | 'publishing' | 'stopped', reason? }, or null when it knows nothing.
+// confirm: the live build counts only once its run passed (PHP web space, uploaded after it).
+export async function liveStatus({ save, head, live, reread, contains, progress = async () => null, confirm = false }) {
   const target = save ?? head.sha;
   const marked = /^[0-9a-f]{40,64}$/.test(live?.commit ?? '');
   const included = marked && (target === live.commit || live.commit === head.sha || await contains(target, live.commit).catch(() => false));
@@ -21,9 +22,16 @@ export async function liveStatus({ save, head, live, contains, progress = async 
   let known = await progress(included ? { commit: live.commit, included } : { commit: head.sha, date: head.date, included });
   // A later save failed: the save's own run may still put it live (it was the newest commit when
   // its deploy began).
-  if (!included && known?.state === 'stopped' && save && save !== head.sha && (await progress({ commit: save, included }))?.state === 'publishing') known = { state: 'publishing' };
+  if (!included && known?.state === 'stopped' && save && save !== head.sha) {
+    if ((await progress({ commit: save, included }))?.state === 'publishing') known = { state: 'publishing' };
+    else {
+      // Its run may have put it live since the live build was read.
+      const again = await reread?.();
+      if (again?.commit && again.commit !== live?.commit) return liveStatus({ save, head, live: again, contains, progress, confirm });
+    }
+  }
   const state = !marked ? (['publishing', 'stopped'].includes(known?.state) ? known.state : 'unknown')
-    : included ? (['publishing', 'stopped'].includes(known?.state) ? known.state : 'online')
+    : included ? (['publishing', 'stopped'].includes(known?.state) ? known.state : known?.state === 'passed' || !confirm ? 'online' : 'waiting')
       : known?.state === 'passed' ? 'publishing' : known?.state ?? 'waiting';
   return {
     state, live: marked ? { commit: live.commit, built_at: live.built_at ?? null } : null, head: head.sha,

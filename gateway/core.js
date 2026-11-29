@@ -70,7 +70,8 @@ export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: 
 //   throttleStore? (failed sign-ins shared between processes, see throttle.js),
 //   render? ({ site, theme }: the site's configuration and theme, for preview links),
 //   lastBuild?(url) (when the live build was made), live?(url) (its _werft/build.json),
-//   progress?({ commit, date, included }) (what the host knows of a build under way; see live.js) }
+//   progress?({ commit, date, included }) (what the host knows of a build under way; see live.js),
+//   confirmLive? (the live build counts only once its run passed: a later upload, see live.js) }
 // The returned handler takes the request and { address?, origin?, waitUntil? }: the client's address
 // and the admin's origin as the host knows them (never from the request's Host header), and the
 // host's way to finish work after the response (Cloudflare's waitUntil).
@@ -749,7 +750,7 @@ export function createGateway(options) {
       try { return await options.progress(p); } catch (e) { console.error('werft gateway: live:', e.message); return null; }
     });
     const contains = async (a, b) => !!storage.contains && storage.contains(a, b);
-    return json(await liveStatus({ save: /^[0-9a-f]{40,64}$/.test(save ?? '') ? save : null, head, live: build, contains, progress }));
+    return json(await liveStatus({ save: /^[0-9a-f]{40,64}$/.test(save ?? '') ? save : null, head, live: build, reread: () => options.live?.(url), contains, progress, confirm: !!options.confirmLive }));
   }
 
   const forms = submissions({

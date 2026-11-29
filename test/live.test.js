@@ -25,11 +25,10 @@ async function pages(env = {}) {
   hub.seed({ '.werft/users.json': serializeUsers([{ email: 'admin@test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) }]), 'content/pages/index.json': '{"title":"Start"}' });
   // The build the Pages deployment serves; a deploy replaces it.
   const deployed = { built_at: '2026-11-29T10:00:00.000Z', commit: hub.head('main') };
-  const ASSETS = { fetch: async (url) => (new URL(url).pathname === '/_werft/build.json' ? Response.json(deployed) : new Response('', { status: 404 })) };
-  // PHP web space behind this build host (WERFT_PUBLISH_URL), with the build `werft publish` sent.
-  const published = { built_at: deployed.built_at, commit: deployed.commit };
-  const web = (url) => (new URL(url).pathname === '/_werft/build.json' && published.commit !== 'down' ? Response.json(published) : new Response('', { status: 404 }));
-  const onRequest = pagesFunction({ site, theme, fetch: async (url, init) => (new URL(url).hostname === 'web.example' ? web(url) : hub.fetch(url, init)) });
+  // reads counts the reads; onRead(n) may change the deployment before the n-th.
+  const assets = { reads: 0, onRead: () => {} };
+  const ASSETS = { fetch: async (url) => { assets.onRead(++assets.reads); return new URL(url).pathname === '/_werft/build.json' ? Response.json(deployed) : new Response('', { status: 404 }); } };
+  const onRequest = pagesFunction({ site, theme, fetch: (url, init) => hub.fetch(url, init) });
   const call = async (p, init = {}) => {
     const response = await onRequest({ request: new Request(`https://x.pages.dev/api/werft${p}`, { ...init, headers: { ...init.headers, ...(token && { authorization: `token ${token}` }) } }), env: { WERFT_SECRET: 's'.repeat(32), GITHUB_TOKEN: 't', WERFT_REPO: `${hub.owner}/${hub.repo}`, ASSETS, ...env } });
     return { status: response.status, data: await response.json() };
@@ -38,7 +37,7 @@ async function pages(env = {}) {
   token = (await call('/session', { method: 'POST', headers: json, body: JSON.stringify({ email: 'admin@test', password: 'admin-password' }) })).data.access_token;
   const save = async (title) => (await call('/api/v1/repos/werft/site/contents', { method: 'POST', headers: json, body: JSON.stringify({ branch: 'main', message: title, files: [{ operation: 'update', path: 'content/pages/index.json', content: page(title) }] }) })).data.commit.sha;
   const live = async (commit) => (await call(`/live${commit ? `?commit=${commit}` : ''}`)).data;
-  return { hub, deployed, published, call, save, live };
+  return { hub, deployed, assets, call, save, live };
 }
 
 test('on a site deployed by its workflow: on its way, stopped by the gate with the failing step, then online', async () => {
@@ -77,30 +76,42 @@ test('a run that never started is not called on its way', async () => {
   try { assert.equal((await live(saved)).state, 'waiting'); } finally { Date.now = realNow; }
 });
 
-test('as the build host of PHP web space: online only once the web space names the save', async () => {
+test('as the build host of PHP web space: online only once the run with werft publish passed', async () => {
   const php = { WERFT_DEPLOY_WORKFLOW: 'gate.yml', WERFT_PUBLISH_URL: 'https://web.example/werft-publish.php' };
-  const { hub, deployed, published, save, live } = await pages(php);
+  const { hub, deployed, save, live } = await pages(php);
   const saved = await save('Neu');
   // Wrangler has put the build on Pages; `werft publish` runs after it in the same job.
   deployed.commit = saved;
+  assert.equal((await live(saved)).state, 'waiting', 'no run yet: Pages alone does not say online');
   const run = hub.run({ workflow: 'gate.yml', sha: saved, status: 'in_progress' });
   assert.equal((await live(saved)).state, 'publishing');
   Object.assign(run, { status: 'completed', conclusion: 'failure', jobs: [{ name: 'gate', conclusion: 'success', steps: [] }, { name: 'deploy', conclusion: 'failure', steps: [{ name: 'Run npx wrangler pages deploy', conclusion: 'success' }, { name: 'Run npx werft publish', conclusion: 'failure' }] }] });
   const stopped = await live(saved);
   assert.deepEqual([stopped.state, stopped.reason.kind, stopped.reason.step], ['stopped', 'deploy', 'Run npx werft publish']);
-  // Run again, it publishes: the web space names the save.
   Object.assign(hub.run({ workflow: 'gate.yml', sha: saved }), { status: 'completed', conclusion: 'success' });
-  assert.equal((await live(saved)).state, 'publishing', 'the run passed, the web space does not name the save yet');
-  published.commit = saved;
-  assert.equal((await live(saved)).state, 'online');
+  assert.equal((await live(saved)).state, 'online', 'run again, it passed');
 
-  // Without the workflow, or with the web space out of reach, Pages alone never says online.
-  const plain = await pages({ WERFT_PUBLISH_URL: php.WERFT_PUBLISH_URL });
-  const other = await plain.save('Neu');
-  plain.deployed.commit = other;
-  assert.equal((await plain.live(other)).state, 'waiting');
-  plain.published.commit = 'down';
-  assert.equal((await plain.live(other)).state, 'unknown');
+  // Without the workflow, or when its runs cannot be read, never online from Pages alone.
+  for (const env of [{ WERFT_PUBLISH_URL: php.WERFT_PUBLISH_URL }, { ...php, WERFT_DEPLOY_WORKFLOW: 'missing.yml' }]) {
+    const other = await pages(env);
+    const commit = await other.save('Neu');
+    other.deployed.commit = commit;
+    const error = console.error;
+    console.error = () => {};
+    try { assert.equal((await other.live(commit)).state, 'waiting', JSON.stringify(env)); } finally { console.error = error; }
+  }
+});
+
+test('a save that went live while its status was read is not called stopped', async () => {
+  const { hub, deployed, assets, save, live } = await pages({ WERFT_DEPLOY_WORKFLOW: 'gate.yml' });
+  const first = await save('B');
+  hub.run({ workflow: 'gate.yml', sha: first, status: 'completed', conclusion: 'success' });
+  const later = await save('C');
+  hub.run({ workflow: 'gate.yml', sha: later, status: 'completed', conclusion: 'failure' });
+  // B's deploy finishes between the first read of the live build and the check of B's run.
+  const before = assets.reads;
+  assets.onRead = (n) => { if (n === before + 2) deployed.commit = first; };
+  assert.equal((await live(first)).state, 'online');
 });
 
 test('a save whose deploy is under way is not stopped by a later save that fails its gate', async () => {

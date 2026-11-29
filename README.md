@@ -154,16 +154,16 @@ commit it was made from into `_werft/build.json` (`commit`: the checkout's `HEAD
 - **`werft serve` and `werft dev`**: the live build is the server's own; `publishing` while it
   rebuilds, `stopped` when the last build failed (the server's log says why). `werft serve` runs
   no `werft check`.
-- **PHP web space**: `werft publish` sends `_werft/build.json` last, so the web space names a
-  commit only once all its files are there. With Cloudflare Pages as the build host, set
-  `WERFT_PUBLISH_URL` in the Pages project too (a variable, the same address as in the
-  `production` environment): the live build is then the web space's, read from
-  `<WERFT_PUBLISH_URL's folder>/_werft/build.json`, so a save is `online` only once the web space
-  has it; a failed `werft publish` in the `deploy` job is `stopped` ("could not be transferred");
-  a web space out of reach is `unknown`. Without the variable the editor shows the Pages
-  deployment's state, which comes before the upload. Built and published from the owner's
-  computer, the editor shows that computer's `werft dev` build; whether `werft publish` ran after
-  it, it cannot see.
+- **PHP web space**: the build host's state counts; the gateway does not contact the web space.
+  With Cloudflare Pages as the build host, set `WERFT_PUBLISH_URL` in the Pages project too (a
+  variable, the same address as in the `production` environment): `werft publish` uploads after
+  the Pages deploy in the same `deploy` job, so a save is `online` only once that run passed, a
+  failed `werft publish` is `stopped` ("could not be transferred"), and without
+  `WERFT_DEPLOY_WORKFLOW`, or when its runs cannot be read, the save is `waiting`, never `online`
+  from the Pages deployment alone. The published `_werft/build.json` names the commit that is on
+  the web space. Without the variable the editor shows the Pages deployment's state, which comes
+  before the upload. Built and published from the owner's computer, the editor shows that
+  computer's `werft dev` build; whether `werft publish` ran after it, it cannot see.
 
 `GET /api/werft/live?commit=<sha>` (any signed-in user; without `commit`, the branch head) answers
 `{ state, live: { commit, built_at }, head, since, reason: { kind, job, step, url } }`, `since`
@@ -432,7 +432,7 @@ each save is a commit to `main` that goes live once its `gate` passed.
    | `WERFT_DIR` | the site's directory in the repository (e.g. `classic`), empty for the root |
    | `WERFT_BRANCH` | production branch, default `main` |
    | `WERFT_DEPLOY_WORKFLOW` | optional: the deploy workflow's file, `gate.yml`; scheduled entries start it, so they pass `gate` (needs "Actions: Read and write"), see [Scheduling](#scheduling), and the editor reads its runs to tell whether a save is on its way or stopped, see [Whether a save is online](#whether-a-save-is-online) |
-   | `WERFT_PUBLISH_URL` | optional, with [PHP web space](#php-web-space-ionos-and-similar) behind this build host: the address of `werft-publish.php`, so the editor tells when a save is on the web space, see [Whether a save is online](#whether-a-save-is-online) |
+   | `WERFT_PUBLISH_URL` | optional, with [PHP web space](#php-web-space-ionos-and-similar) behind this build host: the address of `werft-publish.php` (not contacted), so the editor says online only once the run that publishes there passed, see [Whether a save is online](#whether-a-save-is-online) |
    | `WERFT_DEPLOY_HOOK` | optional, instead: a deploy hook URL (Settings → Builds → Deploy hooks), for scheduled publishing; it bypasses `gate` |
    | `WERFT_TICK_KEY` | optional, secret: lets a cron service publish scheduled entries (see [Scheduling](#scheduling)) |
    | `WERFT_GITHUB_API` | optional: GitHub Enterprise Server API URL |
@@ -596,8 +596,8 @@ environment, and this step after the Wrangler step, with the same `if`:
     WERFT_PUBLISH_SECRET: ${{ secrets.WERFT_PUBLISH_SECRET }}
 ```
 
-Set `WERFT_PUBLISH_URL` as a variable of the Pages project as well, so the editor tells when a
-save is on the web space (see [Whether a save is online](#whether-a-save-is-online)).
+Set `WERFT_PUBLISH_URL` as a variable of the Pages project as well, so the editor says a save is
+online only once that job passed (see [Whether a save is online](#whether-a-save-is-online)).
 
 Without any build host, the owner can build and publish from their own computer with the same two
 commands.
