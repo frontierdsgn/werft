@@ -43,8 +43,13 @@ test('the content is rewritten: link fields, menus, Markdown and HTML', () => {
   assert.equal(data.sections[2].body, '<a href="leistungen.html">Angebot</a> <a href=\'kontakt.html\'>Kontakt</a>');
   assert.equal(page.sections[0].link.url, 'angebot.html', 'the original is left as it was');
 
-  const menus = { main: { items: [{ label: 'Angebot', url: 'angebot.html' }, { label: 'Kontakt', url: 'kontakt.html' }] } };
-  assert.deepEqual(retargetLinks(menus, retarget).data.main.items.map((i) => i.url), ['leistungen.html', 'kontakt.html']);
+  const menus = { main: { items: [
+    { label: 'Angebot', url: 'angebot.html', items: [{ label: 'Preise', url: 'angebot.html#preise' }] },
+    { label: 'Kontakt', url: 'kontakt.html' },
+  ] } };
+  const { items } = retargetLinks(menus, retarget).data.main;
+  assert.deepEqual(items.map((i) => i.url), ['leistungen.html', 'kontakt.html']);
+  assert.deepEqual(items[0].items, [{ label: 'Preise', url: 'leistungen.html#preise' }]);
   assert.equal(retargetLinks({ title: 'Kontakt', count: 3, on: true, none: null }, retarget).changed, false);
 });
 

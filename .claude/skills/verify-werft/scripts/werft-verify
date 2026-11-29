@@ -34,6 +34,7 @@ EOF
   cat > "$site/theme/index.js" <<'EOF'
 import { fields } from 'werft';
 const { string, markdown, relation } = fields;
+const menuList = (items, ctx) => ctx.html`<ul>${items.map((item) => ctx.html`<li><a href="${ctx.url(item.url)}">${item.label}</a>${item.items?.length ? menuList(item.items, ctx) : ''}</li>`)}</ul>`;
 export default {
   staticDir: 'theme/static',
   formFields: [string('title', 'Titel'), string('button', 'Text der Schaltfläche')],
@@ -55,7 +56,7 @@ export default {
       },
     },
   },
-  renderPage: (page, ctx) => ctx.html`<!doctype html><html lang="de"><head>${ctx.head()}<link rel="stylesheet" href="${ctx.url('style.css')}"></head><body><nav>${ctx.menu('main')?.items.map((i) => ctx.html`<a href="${ctx.url(i.url)}">${i.label}</a>`)}</nav><main><h1>${page.title}</h1>${ctx.blocks(page.sections)}</main></body></html>`,
+  renderPage: (page, ctx) => ctx.html`<!doctype html><html lang="de"><head>${ctx.head()}<link rel="stylesheet" href="${ctx.url('style.css')}"></head><body><nav>${menuList(ctx.menu('main').items, ctx)}</nav><main><h1>${page.title}</h1>${ctx.blocks(page.sections)}</main></body></html>`,
   menus: { main: 'Hauptmenü' },
 };
 EOF

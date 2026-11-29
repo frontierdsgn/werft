@@ -72,7 +72,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 | Draft, pending review, publish, schedule | Status per entry; a future publish date schedules it and an optional end date ("Ausblenden am", also on patterns and single sections) hides it again (see [Scheduling](#scheduling)). Contributors are offered only "Entwurf" and "Zur Prüfung"; when the gateway refuses a change for the editor's role, the admin says so instead of "try again later". |
 | Visual editing, preview | Two views of the same [editor](#editor), switched at the top of the sidebar: "Formular" shows the fields beside a live preview rendered by the site's own theme (a click on a section in the preview opens it in the form); "Auf der Seite" edits on the page itself. A post without a page of its own (no `renderPost` in the theme) is previewed marked on the page that lists it, else alone in the theme's listing section, else as a card of its fields. |
 | Media library, alt text | "Bilder und Dateien" lists [images and documents](#files) with where each is used. Search by file name, alternative text and page, or filter by unused files or images without alternative text ("Ohne Alternativtext auf: …"). |
-| Menus, site settings, SEO | Menu locations the theme declares; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
+| Menus, site settings, SEO | [Menu locations](#menus) the theme declares, with editable sub-items; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
 | Revisions | Every save is a git commit. "Frühere Versionen" under each entry compares a version with the current one by content and brings it back as an unsaved change. "Gelöschte Inhalte" (under "Weitere Inhalte", administrators and editors) lists pages, posts, patterns and forms deleted in the last 30 (on request 100) commits that changed the content, and brings one back as it was last saved, a page or post as a draft, as an unsaved change. |
 | Reusable blocks | Patterns: sections shared by several pages. |
 | Forms, redirects | Form definitions edited in the admin (the theme renders them); visitors' submissions kept in the repository and shown under "Einsendungen" (see [Form submissions](#form-submissions)); redirects written as `_redirects` and `.htaccess` (`/alt/*` to `/neu/:splat` works in both). |
@@ -239,7 +239,7 @@ a `werft.config.js`, a theme and a `content/` folder. The steps below show every
    - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`. Render sections
      through `ctx.blocks()` (and check block types with `ctx.uses()`), which omit expired sections
      and patterns.
-   - Optional: `menus` (location → label), `settingsFields`, `formFields`, `postType`
+   - Optional: [`menus`](#menus), `settingsFields`, `formFields`, `postType`
      (`{ name, label, singular, fields, date }`), `staticDir` (CSS, JS, fonts copied as they are; a link
      is copied as what it leads to, a broken one is skipped and named).
      `date` names the post field that orders posts (default `publish_date`); declare it with
@@ -758,6 +758,30 @@ renderTerm: (term, ctx) => ctx.html`<h1>${term.title}</h1>${term.posts.map((post
   page once per page, the further ones at `<address>2/`, `<address>3/` (with `urls: 'html'`
   `<file>/2.html`); each names itself as canonical address, only the first is in the sitemap and
   the search index, and the editor's preview shows the first. Posts are not paginated.
+
+### Menus
+
+A theme declares its menu locations with `menus: { main: 'Main menu' }`. In the editor under
+"Menüs", open an entry to add, move or remove its "Unterpunkte". Each location allows one level
+of sub-items by default. To offer two levels below the main entries, declare
+`menus: { main: { label: 'Main menu', depth: 2 } }`. Use `depth: 0` for a flat location.
+
+In `content/settings/menus.json`, each entry has `label` and `url` and can have its own `items` array
+in display order. `ctx.menu('main')` gives the theme the menu with its tree intact. The theme
+renders the levels it uses. Entries without children can omit `items`, so existing flat menus
+work as before. Page links in sub-items follow address changes just like the top-level links.
+
+```js
+function menuList(items, ctx) {
+  return ctx.html`<ul>${items.map((item) => ctx.html`<li>
+    <a href="${item.url}">${item.label}</a>
+    ${item.items?.length ? menuList(item.items, ctx) : ''}
+  </li>`)}</ul>`;
+}
+// In renderPage:
+const menu = ctx.menu('main');
+const navigation = ctx.html`<nav aria-label="${menu.label}">${menuList(menu.items, ctx)}</nav>`;
+```
 
 ### Addresses
 

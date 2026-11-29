@@ -65,6 +65,31 @@ test('links written as kontakt.html lead to the page\'s address from every page'
   assert.match(old['index.html'], /<nav><a href="index.html">Start<\/a><a href="tagen\/preise.html">Preise<\/a><\/nav><a href="kontakt.html">K<\/a><a href="termine\/fest.html">F<\/a>/);
 });
 
+test('a theme renders the ordered menu tree with page links at each level', async () => {
+  const items = [
+    { label: 'Start', url: 'index.html' },
+    { label: 'Tagen', url: 'tagen.html', items: [
+      { label: 'Preise', url: 'preise.html#tabelle', items: [{ label: 'Räume', url: 'raeume.html' }] },
+      { label: 'Kontakt', url: 'kontakt.html' },
+    ] },
+  ];
+  const menuList = (entries) => html`<ul>${entries.map((item) => html`<li><a href="${item.url}">${item.label}</a>${item.items ? menuList(item.items) : ''}</li>`)}</ul>`;
+  const nestedTheme = {
+    ...theme,
+    menus: { main: { label: 'Haupt', depth: 2 } },
+    renderPage: (page, ctx) => {
+      assert.deepEqual(ctx.menu('main'), { label: 'Haupt', items });
+      return html`<nav>${menuList(ctx.menu('main').items)}</nav>`;
+    },
+  };
+  const store = memoryStore({ ...content, 'content/settings/menus.json': json({ main: { label: 'Haupt', items } }) });
+  const { files } = await build({ site: {}, theme: nestedTheme, store });
+  assert.equal(files.find((f) => f.path === 'kontakt/index.html').text,
+    '<nav><ul><li><a href="../">Start</a></li><li><a href="../tagen/">Tagen</a><ul>'
+    + '<li><a href="../tagen/preise/#tabelle">Preise</a><ul><li><a href="../tagen/preise/raeume/">Räume</a></li></ul></li>'
+    + '<li><a href="./">Kontakt</a></li></ul></li></ul></nav>');
+});
+
 test('every published page and post redirects from its old .html address, on Cloudflare, Apache and Node', async () => {
   const { out, redirects } = await built();
   assert.deepEqual(redirects, [
