@@ -54,9 +54,17 @@ function exec(root, { runs = [], checks = [[]], open = [], changelog, changeBuil
     if (cmd === 'npm' && args[0] === 'run') return run(cmd, args, opts);
     if (cmd === 'npm' && args[0] === 'ci') return '';
     if (cmd === 'npm' && args[0] === 'install') {
-      // Only `werft@<spec>` keeps the dependency's name; the package is @frontierdsgn/werft.
-      const spec = args.at(-1).replace(/^werft@/, '');
+      // Like npm: only `werft@<spec>` keeps the dependency's name (the package is
+      // @frontierdsgn/werft), a range installs the newest matching version (here one patch above
+      // its base) and an exact version is saved with the save prefix, `^` unless given.
+      let spec = args.at(-1).replace(/^werft@/, '');
       if (spec === args.at(-1)) throw new Error(`npm install without the name werft: ${args.join(' ')}`);
+      const npm = /^(npm:@frontierdsgn\/werft@)([~^]?)(\d+)\.(\d+)\.(\d+)$/.exec(spec);
+      if (npm) {
+        const [, name, range, x, y, z] = npm;
+        const prefix = range || (args.includes('--save-exact') ? '' : args.find((a) => a.startsWith('--save-prefix='))?.split('=')[1] ?? '^');
+        spec = `${name}${prefix}${x}.${y}.${Number(z) + (range ? 1 : 0)}`;
+      }
       const file = path.join(opts.cwd, 'package.json');
       const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
       pkg.dependencies.werft = spec;
@@ -246,13 +254,22 @@ test('update-sites moves a site on the npm package to the new version, keeping i
   const log = t.mock.method(console, 'log', () => {});
   const fn = exec(site.root, { checks: [[{ id: 1, status: 'completed', conclusion: 'success' }]] });
   assert.equal(updateSites(['v0.1.1'], { exec: fn, wait: noWait }), 0);
-  assert.ok(fn.calls.includes('npm install werft@npm:@frontierdsgn/werft@^0.1.1'));
+  assert.ok(fn.calls.includes('npm install --save-prefix=^ werft@npm:@frontierdsgn/werft@0.1.1'));
   assert.ok(fn.calls.some((c) => c.startsWith(`gh pr create -R ${REPO} --head ${BRANCH} --title build(deps): bump werft from v0.1.0 to v0.1.1`)));
   assert.equal(JSON.parse(run('git', ['-C', site.remote, 'show', 'main:package.json'])).dependencies.werft, 'npm:@frontierdsgn/werft@^0.1.1');
   assert.match(output(log), /v0\.1\.0 → v0\.1\.1, no gate script; public pages unchanged/);
 
   assert.equal(updateSites(['v0.1.1'], { exec: exec(site.root), wait: noWait }), 0);
   assert.match(output(log), /frontierdsgn\/site: already on v0\.1\.1\./);
+});
+
+test('update-sites installs exactly the tag\'s version for a ~ range and keeps the ~', (t) => {
+  const site = fixtureSite(t, { build: 'werft build' }, 'v0.1.0', 'npm:@frontierdsgn/werft@~0.1.0');
+  t.mock.method(console, 'log', () => {});
+  const fn = exec(site.root, { checks: [[{ id: 1, status: 'completed', conclusion: 'success' }]] });
+  assert.equal(updateSite(REPO, 'v0.1.1', { exec: fn, wait: noWait }), 'updated');
+  assert.ok(fn.calls.includes('npm install --save-prefix=~ werft@npm:@frontierdsgn/werft@0.1.1'));
+  assert.equal(JSON.parse(run('git', ['-C', site.remote, 'show', 'main:package.json'])).dependencies.werft, 'npm:@frontierdsgn/werft@~0.1.1');
 });
 
 test('update-sites keeps an exact npm version exact and holds a breaking npm step like a tag', (t) => {

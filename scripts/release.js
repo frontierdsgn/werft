@@ -47,13 +47,23 @@ function inTemp(prefix, fn) {
 
 const latestTag = (exec) => exec('git', ['ls-remote', '--tags', '--refs', '--sort=-v:refname', `https://github.com/${WERFT}.git`, 'v*']).split('\n')[0].split('refs/tags/')[1];
 
-// The site's `werft` dependency: the tag it is on, and the spec of the same form for another tag.
-// An npm version keeps its range operator (`^0.7.0` becomes `^0.7.1`).
+// The site's `werft` dependency: the tag it is on, the spec of the same form for another tag, and
+// the npm install arguments for it. An npm version keeps its range operator (`^0.7.0` becomes
+// `^0.7.1`); npm installs exactly the tag's version, since a range could install a newer one.
+// Named, so npm keeps the dependency `werft` (the package itself is @frontierdsgn/werft).
 function werftDependency(spec) {
-  if (spec.startsWith(GIT_SPEC)) return { from: spec.slice(GIT_SPEC.length), to: (tag) => `${GIT_SPEC}${tag}` };
+  if (spec.startsWith(GIT_SPEC)) {
+    return { from: spec.slice(GIT_SPEC.length), to: (tag) => `${GIT_SPEC}${tag}`, install: (tag) => [`werft@${GIT_SPEC}${tag}`] };
+  }
   const npm = spec.startsWith(NPM_SPEC) && /^([~^]?)(\d+\.\d+\.\d+)$/.exec(spec.slice(NPM_SPEC.length));
-  if (npm) return { from: `v${npm[2]}`, to: (tag) => `${NPM_SPEC}${npm[1]}${tag.replace(/^v/, '')}`, exact: !npm[1] };
-  return null;
+  if (!npm) return null;
+  const [, op, from] = npm;
+  const versionOf = (tag) => tag.replace(/^v/, '');
+  return {
+    from: `v${from}`,
+    to: (tag) => `${NPM_SPEC}${op}${versionOf(tag)}`,
+    install: (tag) => [op ? `--save-prefix=${op}` : '--save-exact', `werft@${NPM_SPEC}${versionOf(tag)}`],
+  };
 }
 
 function sites(exec, onlyRepo) {
@@ -156,8 +166,7 @@ export function updateSite(repo, tag, { dryRun = false, acceptChanges = false, s
       }
       exec('npm', ['ci'], { cwd: dir });
       exec('npx', ['werft', 'build', '--out', path.join(tmp, 'old')], { cwd: dir });
-      // Named, so npm keeps the dependency `werft` (the package itself is @frontierdsgn/werft).
-      exec('npm', ['install', ...(dependency.exact ? ['--save-exact'] : []), `werft@${spec}`], { cwd: dir });
+      exec('npm', ['install', ...dependency.install(tag)], { cwd: dir });
       // The site's own gate on the new werft; when it fails, exec throws with its last lines.
       const gate = Boolean(pkg.scripts?.gate);
       if (gate) exec('npm', ['run', 'gate'], { cwd: dir });

@@ -1502,10 +1502,12 @@ Setup, once, by the owner:
 2. npm offers trusted publishing only for an existing package: publish the first release named
    `@frontierdsgn/werft` by hand, from a clean checkout of its tag, signed in with `npm login`:
    `git switch --detach vX.Y.Z && npm publish`. This one version has no provenance.
-3. On npmjs.com, package `@frontierdsgn/werft` → Settings → Trusted publishing → GitHub Actions:
-   organization or user `frontierdsgn`, repository `werft`, workflow filename `release.yml`,
-   environment `npm`. Under "Publishing access", choose "Require two-factor authentication and
-   disallow tokens", and revoke any token made for step 2.
+3. Shortly before merging the next release pull request: on npmjs.com, package
+   `@frontierdsgn/werft` → Settings → Trusted publishing → GitHub Actions: organization or user
+   `frontierdsgn`, repository `werft`, workflow filename `release.yml`, environment `npm`. npm
+   lets a new trusted publisher expire unless a publish through it succeeds within 2 days; if it
+   expired, register it again. Under "Publishing access", choose "Require two-factor
+   authentication and disallow tokens", and revoke any token made for step 2.
 4. On GitHub, Settings → Environments → New environment `npm`, with deployment branches limited
    to `main` and `release/v*`.
 5. Settings → Secrets and variables → Actions → Variables: `NPM_PUBLISH` = `true`.
@@ -1519,7 +1521,13 @@ from `main` as usual. Otherwise:
 1. Create a release branch from the newest tag, for example from `v0.6.0`:
    `git push origin v0.6.0:refs/heads/release/v0.6`. Only from the newest tag: npm marks every
    version it publishes as `latest`. Protect `release/v*` like `main` (pull request, required
-   `gate`).
+   `gate`). A tag from before npm publishing (`v0.6.0` and older) has a release.yml that runs on
+   `main` only and the package name `werft`: first land on the branch a pull request titled
+   `chore: publish release/v0.6 to npm` that takes `.github/workflows/release.yml` from `main` and
+   main's package metadata (`name`, `repository` and `publishConfig` in `package.json`, the name in
+   `package-lock.json`, `package-name` in `release-please-config.json`) and the resolve hook at the
+   top of `test/visual-map.test.js`, without which the renamed package fails the gate. A `chore`
+   commit leaves the next version a patch.
 2. Land the fix on it with a pull request titled `fix: …` (a `feat` or a breaking change would
    raise the minor). The gate runs on pull requests to every branch.
 3. release.yml opens a release pull request against the release branch; merging it tags the patch
