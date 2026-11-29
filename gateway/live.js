@@ -11,15 +11,19 @@
 //
 // live: { commit, built_at } of the live build, or null; reread() reads it again. head: { sha, date }
 // of the branch. contains(a, b): whether commit a is b or an ancestor of it.
-// progress({ commit, date, included }): what the host knows about the build of `commit`, as
-// { state: 'passed' | 'publishing' | 'stopped', reason? }, or null when it knows nothing.
+// progress({ commit, date, included, since?, latest? }): what the host knows about the build of
+// `commit`, as { state: 'passed' | 'publishing' | 'stopped', reason? }, or null when it knows nothing.
 // confirm: the live build counts only once its run passed (PHP web space, uploaded after it).
-export async function liveStatus({ save, head, live, reread, contains, progress = async () => null, confirm = false }) {
+// due: a scheduled entry is due since the live build, so the live build does not include it yet.
+export async function liveStatus({ save, head, live, reread, contains, progress = async () => null, confirm = false, due = false }) {
   const target = save ?? head.sha;
   const marked = /^[0-9a-f]{40,64}$/.test(live?.commit ?? '');
-  const included = marked && (target === live.commit || live.commit === head.sha || await contains(target, live.commit).catch(() => false));
+  const scheduled = due && marked && live.commit === head.sha;
+  const included = !scheduled && marked && (target === live.commit || live.commit === head.sha || await contains(target, live.commit).catch(() => false));
   // The live commit when it contains the save; else the head, whose build brings the save.
-  let known = await progress(included ? { commit: live.commit, included } : { commit: head.sha, date: head.date, included });
+  let known = await progress(included
+    ? { commit: live.commit, included, ...(confirm && { latest: true }) }
+    : { commit: head.sha, date: head.date, included, ...(due && { latest: true, ...(scheduled && { since: live.built_at ?? null }) }) });
   // A later save failed: the save's own run may still put it live (it was the newest commit when
   // its deploy began).
   if (!included && known?.state === 'stopped' && save && save !== head.sha) {
@@ -27,7 +31,7 @@ export async function liveStatus({ save, head, live, reread, contains, progress 
     else {
       // Its run may have put it live since the live build was read.
       const again = await reread?.();
-      if (again?.commit && again.commit !== live?.commit) return liveStatus({ save, head, live: again, contains, progress, confirm });
+      if (again?.commit && again.commit !== live?.commit) return liveStatus({ save, head, live: again, contains, progress, confirm, due });
     }
   }
   const state = !marked ? (['publishing', 'stopped'].includes(known?.state) ? known.state : 'unknown')
@@ -46,16 +50,28 @@ const FAILED = ['failure', 'timed_out', 'startup_failure'];
 // progress() for a site deployed by its GitHub Actions workflow (WERFT_DEPLOY_WORKFLOW), from the
 // workflow's runs for the commit on the production branch: one passed, else one still going (or,
 // given the commit's date, not created yet), else one failed, with its first failed job and step.
+// With `latest` (a scheduled entry due since `since`, or a live commit whose later upload failed),
+// the newest run since `since` decides instead of an earlier passed run.
 export function workflowProgress({ storage, workflow, branch, now = () => Date.now() }) {
-  return async ({ commit, date }) => {
-    const runs = await storage.runs(workflow, commit, branch);
+  const stopped = async (run) => {
+    const where = await storage.failure(run.id).catch(() => null);
+    return { state: 'stopped', reason: { kind: !where?.job ? null : where.job === 'deploy' ? 'deploy' : 'check', job: where?.job ?? null, step: where?.step ?? null, url: run.url ?? null } };
+  };
+  return async ({ commit, date, since, latest = false }) => {
+    const all = await storage.runs(workflow, commit, branch);
+    const sinceMs = since ? Date.parse(since) : NaN;
+    const runs = Number.isNaN(sinceMs) ? all : all.filter((r) => !r.createdAt || Date.parse(r.createdAt) >= sinceMs);
+    if (latest) {
+      const recent = runs.find((r) => r.status !== 'completed' || r.conclusion === 'success' || FAILED.includes(r.conclusion));
+      if (!recent) return !all.length && date && now() - Date.parse(date) < STARTING ? { state: 'publishing' } : null;
+      if (recent.conclusion === 'success') return { state: 'passed' };
+      if (recent.status !== 'completed') return { state: 'publishing' };
+      return stopped(recent);
+    }
     if (runs.some((r) => r.conclusion === 'success')) return { state: 'passed' };
     if (runs.some((r) => r.status !== 'completed')) return { state: 'publishing' };
     const failed = runs.find((r) => FAILED.includes(r.conclusion));
-    if (failed) {
-      const where = await storage.failure(failed.id).catch(() => null);
-      return { state: 'stopped', reason: { kind: !where?.job ? null : where.job === 'deploy' ? 'deploy' : 'check', job: where?.job ?? null, step: where?.step ?? null, url: failed.url ?? null } };
-    }
+    if (failed) return stopped(failed);
     return !runs.length && date && now() - Date.parse(date) < STARTING ? { state: 'publishing' } : null;
   };
 }

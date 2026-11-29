@@ -77,6 +77,21 @@ const de = {
   'submissions.notFound': 'Einsendung {ref} nicht gefunden.',
   'submissions.subject': 'Neue Einsendung: {title}',
   'submissions.text': ({ title, fields, visitor, store }) => `Über das Formular „${title}“ kam eine neue Einsendung:\n\n${fields}${store ? '\n\nAlle Einsendungen stehen im Editor unter „Einsendungen“.' : ''}${visitor ? `\nEine Antwort auf diese E-Mail geht an ${visitor}.` : ''}\n`,
+  'alert.subject': ({ site }) => (site ? `${site}: Ihre Änderung ist noch nicht online` : 'Ihre Änderung ist noch nicht online'),
+  'alert.check': 'Die Prüfung der Website hat einen Fehler gefunden.',
+  'alert.deploy': 'Die Website konnte nicht übertragen werden.',
+  'alert.build': 'Die Website konnte nicht erstellt werden.',
+  'alert.other': 'Die Veröffentlichung wurde angehalten.',
+  'alert.text': ({ site, reason, due, link, details, url }) => {
+    const where = site ? ` an ${site}` : '';
+    const intro = due?.length
+      ? `Eine geplante Änderung${where} ist noch nicht online (${due.join(', ')}).`
+      : `Die letzte Änderung${where} ist noch nicht online.`;
+    const lines = [intro, '', `${reason} Die Änderung bleibt gespeichert.`];
+    if (link) lines.push('', `Redaktion: ${link}`);
+    if (url || details) lines.push('', `Protokoll: ${[url, details && `(${details})`].filter(Boolean).join(' ')}`);
+    return `${lines.join('\n')}\n`;
+  },
   internal: 'Interner Fehler im Gateway.',
 };
 
@@ -152,6 +167,21 @@ const en = {
   'submissions.notFound': 'Submission {ref} not found.',
   'submissions.subject': 'New submission: {title}',
   'submissions.text': ({ title, fields, visitor, store }) => `A new submission came in through the form “${title}”:\n\n${fields}${store ? '\n\nAll submissions are in the admin under “Submissions”.' : ''}${visitor ? `\nA reply to this email goes to ${visitor}.` : ''}\n`,
+  'alert.subject': ({ site }) => (site ? `${site}: Your change is not online yet` : 'Your change is not online yet'),
+  'alert.check': 'The check of the website found an error.',
+  'alert.deploy': 'The website could not be transferred.',
+  'alert.build': 'The website could not be built.',
+  'alert.other': 'Publishing was stopped.',
+  'alert.text': ({ site, reason, due, link, details, url }) => {
+    const where = site ? ` on ${site}` : '';
+    const intro = due?.length
+      ? `A scheduled change${where} is not online yet (${due.join(', ')}).`
+      : `The latest change${where} is not online yet.`;
+    const lines = [intro, '', `${reason} Your change stays saved.`];
+    if (link) lines.push('', `Admin: ${link}`);
+    if (url || details) lines.push('', `Log: ${[url, details && `(${details})`].filter(Boolean).join(' ')}`);
+    return `${lines.join('\n')}\n`;
+  },
   internal: 'Internal error in the gateway.',
 };
 

@@ -195,6 +195,14 @@ commit it was made from into `_werft/build.json` (`commit`: the checkout's `HEAD
 only when online, `reason` only when stopped (`kind`: `check`, `deploy`, `build` or null; `job`,
 `step` and the run's `url` from GitHub Actions).
 
+With [e-mail](#e-mail) set up, the gateway also sends "Ihre Änderung ist noch nicht online" once per
+stopped commit (and once when a scheduled entry stays due because its rebuild stopped) to the site's
+administrators and any comma-separated addresses in `WERFT_ALERT_TO`, with the reason above and a
+link to the editor (in the first recipient user's admin language, else the site's first language,
+else German). It checks on `/api/werft/live` and `/api/werft/tick`, records what was reported in
+`.werft/sessions.json` on `werft-sessions` before sending so concurrent ticks or isolates never send
+twice, and logs a failed send without failing the request. Without an e-mail driver nothing is sent.
+
 ### The admin's language
 
 The admin speaks German (the default) or English, whatever language the site's content is in (see
@@ -535,6 +543,7 @@ each save is a commit to `main` that goes live once its `gate` passed.
    | `TURNSTILE_SECRET_KEY` | optional, secret: forms then need [Cloudflare Turnstile](#spam) |
    | `WERFT_MAIL`, `WERFT_MAIL_FROM` | optional: the [e-mail](#e-mail) driver and the sender address |
    | `WERFT_MAIL_KEY`, `WERFT_MAIL_ACCOUNT` | for e-mail through a provider, see [E-mail](#e-mail); the key is a secret |
+   | `WERFT_ALERT_TO` | optional: additional e-mail addresses (comma-separated) notified when a save or scheduled entry did not go live, see [Whether a save is online](#whether-a-save-is-online) |
 
    Optional binding: a KV namespace bound as `WERFT_KV` makes the [sign-in limits](#sign-in)
    count across Cloudflare's isolates.
@@ -1470,7 +1479,7 @@ external requests or cookies.
 |---|---|---|
 | Sign-in and account details | The gateway checks passwords and two-factor codes. The site's git branch stores names, e-mail addresses, roles, language, password hashes and, when enabled, encrypted two-factor secrets and hashed recovery codes in `.werft/users.json`. Editor saves record the editor's name and e-mail as commit author. | Accounts stay until removed. Past versions and authors remain in git history. |
 | Active sessions | The browser's open editor holds the access token. The browser holds the refresh token in the `werft_refresh` cookie, scoped to `/api/werft/`. The tokens contain the account's e-mail address. | Access token valid for 12 hours, refresh token for 30 days. Renewal issues new tokens. |
-| Sign-outs and preview links | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address. | The next write drops expired entries. All-device sign-outs count for 30 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
+| Sign-outs, preview links and alerts | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, e-mail addresses and times for sign-outs on all devices, preview link records with the creator's address, and commit IDs of reported publish failures. | The next write drops expired session and preview entries and keeps at most the 50 newest alert keys. All-device sign-outs count for 30 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
 | Editor browser data | Local storage holds the remembered e-mail addresses and device tokens, editor preferences and unsaved edits. | Device tokens are valid for 365 days. The browser can keep their records and preferences until its site data is cleared. Saving, discarding or signing out removes the corresponding unsaved edits. |
 | Accepted form submissions with storage enabled | The gateway commits the form name, time and submitted fields to `.werft/submissions/` on `werft-submissions`. The saved file excludes the request's IP address and referrer. A file name can include a short keyed hash of the visitor's e-mail for confirmations. | Until deleted by an editor or administrator. Deleting rewrites the branch without its old history. Clones, CSV downloads, e-mails and old git objects can still hold copies. |
 | Confirmations for email-only forms | Only the UTC day and a keyed hash of that day and the lowercase address, as an empty file on `werft-submissions`. | Until the first successful submission or cleanup tick after the UTC day ends. Unreachable Git objects and clones can still hold the marker. |
@@ -1518,7 +1527,9 @@ evicted or the process ends.
 Every mail driver receives the sender address and optional name, recipient addresses, subject,
 plain text and any reply-to address. A team notification includes what the visitor wrote and
 uses their address as reply-to when available. A visitor confirmation sends the site's confirmation
-text to the visitor's address. A password-reset e-mail includes a link valid for one hour.
+text to the visitor's address. A password-reset e-mail includes a link valid for one hour. A
+not-live alert goes to administrators and `WERFT_ALERT_TO` with the failure reason and a link to
+the editor.
 Messages delivered to mailboxes follow the receiving provider's and recipient's retention settings.
 
 ### Site search

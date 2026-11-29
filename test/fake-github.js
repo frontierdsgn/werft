@@ -213,8 +213,8 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
   const reinstall = () => { installation += 1; };
   const grant = (permissions) => { granted = permissions; };
   // jobs: [{ name, conclusion, steps: [{ name, conclusion }] }]; event and branch as GitHub names them.
-  const run = ({ workflow, sha, status = 'queued', conclusion = null, jobs = [], event = 'push', branch = 'main' }) => {
-    const added = { id: runs.length + 1, workflow, head_sha: sha, head_branch: branch, event, status, conclusion, html_url: `https://github.test/${owner}/${repo}/actions/runs/${runs.length + 1}`, jobs };
+  const run = ({ workflow, sha, status = 'queued', conclusion = null, jobs = [], event = 'push', branch = 'main', createdAt } = {}) => {
+    const added = { id: runs.length + 1, workflow, head_sha: sha, head_branch: branch, event, status, conclusion, created_at: createdAt ?? new Date(now()).toISOString(), html_url: `https://github.test/${owner}/${repo}/actions/runs/${runs.length + 1}`, jobs };
     runs.push(added);
     return added;
   };
