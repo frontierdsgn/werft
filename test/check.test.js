@@ -416,3 +416,17 @@ test('werft check can disable a missing heading and promote a vague link in its 
   });
   assert.match(werft('check', missing).stdout, /^warning heading-order: give the page one main heading/);
 });
+
+test('werft check accepts names from icons inside links and buttons', (t) => {
+  const root = site(t, {
+    theme: `renderPage: (page, ctx) => ctx.html\`<html lang="de">
+      <h1>Start</h1>
+      <button><svg role="img" aria-label="Schließen"></svg></button>
+      <span id="start-icon" hidden>Zum Anfang</span>
+      <a href="#top"><svg role="img" aria-labelledby="start-icon"></svg></a>
+      <button><svg role="img"><title>Öffnen</title></svg></button>
+      </html>\`,`,
+  });
+  const result = werft('check', root, '--strict');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
