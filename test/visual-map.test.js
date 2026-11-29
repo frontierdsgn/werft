@@ -58,3 +58,14 @@ test('a page without sections opens', () => {
   const result = pageRenderer({ site: {}, theme })(data, 'index');
   assert.match(unmark(result.html), /<main><\/main>/);
 });
+
+test('the editor renders placeholders for removed sections on a page and in a shared pattern', () => {
+  const data = content();
+  data.pages[0].sections.unshift({ type: 'removed', text: 'Keep this text' }, { type: 'pattern', pattern: 'shared' });
+  data.patterns.push({ slug: 'shared', sections: [{ type: 'constructor' }] });
+  const result = pageRenderer({ site: {}, theme })(data, 'index');
+  assert.match(result.html, /<!--werft-section:0--><p class="ve-unknown-section">Dieser Abschnitt wird nicht mehr angezeigt<\/p><!--\/werft-section-->/);
+  assert.match(result.html, /<!--werft-section:1--><p class="ve-unknown-section">Dieser Abschnitt wird nicht mehr angezeigt<\/p><!--\/werft-section-->/);
+  assert.match(result.html, /<!--werft-section:2--><section id="willkommen">/);
+  assert.deepEqual(data.pages[0].sections[0], { type: 'removed', text: 'Keep this text' });
+});

@@ -303,9 +303,16 @@ npx werft publish [dir]        # send the build to werft-publish.php
 checks every page and stylesheet of the build, without network access. Each problem is printed once
 with its places (`file:line:column` in the build) and, where its address is written in the content
 or the theme, that file and line (`written in content/settings/menus.json:12`).
+Before rendering, it checks content in every configured language, including drafts, and reports
+schema findings with the JSON file and field (e.g. `sections[0].type`). Schema errors stop the check
+before rendering. With `schema` set to `warning` or `off`, the temporary build skips unknown sections.
+A regular `werft build` fails if it encounters an unknown section type.
+In the editor, a section of a removed type appears as “Dieser Abschnitt wird
+nicht mehr angezeigt” and can be duplicated or removed.
 
 | Rule | Default | Finds |
 |---|---|---|
+| `schema` | error | an unknown section type, field or content collection, a value that does not match the field, or invalid JSON. Empty fields are allowed. |
 | `broken-link` | error | a link (`<a>`, `<area>`, `<iframe>`, `<link rel="alternate">` …) to a page or file that is not in the build, or a redirect to one; a link to a redirect's source passes |
 | `broken-anchor` | error | `page.html#name` or `#name` without an element with that `id` (or `<a name>`) on the page |
 | `untranslated-link` | error | on a page of a language other than the default, a link to that language's version of a page it does not have, which the build does not rewrite (e.g. `/en/impressum.html`; see [Languages](#languages)) |

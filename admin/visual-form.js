@@ -260,6 +260,7 @@ function listControl(field, holder, ctx, path) {
   const key = (i) => JSON.stringify([...path, i]);
   const label = (item, i) => {
     const type = typeOf(item);
+    if (typed && !type) return { kind: fieldText(item?.[field.typeKey ?? 'type']) ?? t('section'), text: t('section.unknown') };
     const text = summaryOf(type ?? field, item, ctx).slice(0, 80);
     return { kind: fieldText(type?.label) ?? (typed ? t('section') : null), text: text || (typed ? '' : t('item.numbered', { number: i + 1 })) };
   };
@@ -273,6 +274,8 @@ function listControl(field, holder, ctx, path) {
     const list = holder[field.name] ?? [];
     body.replaceChildren(...list.map((item, i) => {
       const { kind, text } = label(item, i);
+      const type = typeOf(item);
+      const unknown = typed && !type;
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));
       const tool = (glyph, words, fn, { disabled = false, danger = false } = {}) => {
         const b = el('button', { type: 'button', className: `ve-icon${danger ? ' ve-danger' : ''}`, title: words, disabled }, el('span', { 'aria-hidden': 'true' }, glyph), el('span', { className: 've-btn-text' }, words));
@@ -287,6 +290,10 @@ function listControl(field, holder, ctx, path) {
         return b;
       };
       const tools = el('span', { className: 've-list-tools' },
+        unknown ? tool('⧉', t('duplicate'), () => {
+          for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
+          list.splice(i + 1, 0, structuredClone(item));
+        }) : null,
         tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 }),
         tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 }),
         tool('✕', t('remove'), async () => {
@@ -299,7 +306,7 @@ function listControl(field, holder, ctx, path) {
       details.dataset.path = key(i);
       details.addEventListener('toggle', () => openItems[details.open ? 'add' : 'delete'](key(i)));
       const retitle = () => { const next = label(list[i], i); title.lastChild.textContent = next.text; };
-      const type = typeOf(item);
+      if (unknown) return details;
       if (single) {
         const wrapper = { value: item };
         details.append(buildForm([{ ...single, name: 'value', label: single.label ?? field.label }], wrapper, { ...ctx, onChange: () => { list[i] = wrapper.value; retitle(); ctx.onChange(); } }, [...path, i]));
