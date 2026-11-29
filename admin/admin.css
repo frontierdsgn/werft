@@ -44,8 +44,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 #ve-pages .ve-icon{min-width:30px;min-height:30px;padding:4px 6px;font-size:14px}
 #ve-pages .ve-tool.ve-wide{margin:2px 0 4px;justify-content:flex-start;padding-left:10px;border-color:var(--ve-line);color:var(--ve-accent)}
 #ve-side>footer{padding:8px 14px;border-top:1px solid var(--ve-line)}
-#ve-signout{border:0;background:none;padding:6px 2px;color:var(--ve-muted);cursor:pointer;font-size:14px}
-#ve-signout:hover{color:var(--ve-ink);text-decoration:underline}
+#ve-help-open{margin-inline-end:12px}
+#ve-help-open,#ve-signout{border:0;background:none;padding:6px 2px;color:var(--ve-muted);cursor:pointer;font-size:14px}
+#ve-help-open:hover,#ve-signout:hover{color:var(--ve-ink);text-decoration:underline}
 
 /* ---- Top bar ---- */
 #ve-main{display:grid;grid-template-rows:56px 1fr;min-width:0;min-height:0}
@@ -269,6 +270,10 @@ body:has(#ve-panel:not([hidden])) #ve-stage{margin-right:380px}
 
 /* ---- Dialogs ---- */
 .ve-dialog{border:0;border-radius:12px;padding:20px 24px;box-shadow:0 12px 40px rgba(0,0,0,.3);max-width:min(480px,calc(100vw - 32px));color:var(--ve-ink);font-size:15px}
+#ve-help{width:480px;max-width:calc(100vw - 32px);box-sizing:border-box;overflow-wrap:anywhere}
+#ve-help-contact ul{list-style:none;padding:0}
+#ve-help-guide summary{cursor:pointer;padding:8px 0;font-weight:600}
+#ve-help-guide p{padding-bottom:8px;white-space:pre-line}
 .ve-dialog::backdrop{background:rgba(31,28,25,.5)}
 .ve-dialog h2{font-size:18px;margin:0 0 8px}
 .ve-dialog p{margin:0}

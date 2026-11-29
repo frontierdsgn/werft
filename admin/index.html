@@ -20,7 +20,11 @@
   <div id="ve-languages" class="ve-languages" hidden><span id="ve-languages-label" data-t="side.language">Sprache</span><div class="ve-views" role="group" aria-labelledby="ve-languages-label"></div></div>
   <div class="ve-search"><input id="ve-search" type="search" placeholder="Suchen …" aria-label="Inhalte durchsuchen" data-t-placeholder="search.placeholder" data-t-label="search.label" autocomplete="off" spellcheck="false"></div>
   <nav id="ve-pages"></nav>
-  <footer><button type="button" id="ve-signout" data-t="signOut">Abmelden</button></footer>
+  <footer>
+    <p id="ve-help-offer" class="ve-hint" data-t="help.offer" hidden>Neu hier? In der Hilfe finden Sie kurze Anleitungen.</p>
+    <button type="button" id="ve-help-open" data-t="help">Hilfe</button>
+    <button type="button" id="ve-signout" data-t="signOut">Abmelden</button>
+  </footer>
 </aside>
 <div id="ve-main">
   <div id="ve-top" role="toolbar" aria-label="Editor" data-t-label="top.label"></div>
@@ -36,6 +40,18 @@
 </div>
 <aside id="ve-panel" hidden aria-label="Einstellungen" data-t-label="panel.label"></aside>
 <div id="ve-toast" role="status" hidden></div>
+
+<dialog id="ve-help" class="ve-dialog" aria-labelledby="ve-help-title">
+  <header><h2 id="ve-help-title" data-t="help">Hilfe</h2><button type="button" id="ve-help-close" class="ve-tool" data-t="close">Schließen</button></header>
+  <section id="ve-help-contact" hidden>
+    <h3 data-t="help.contact">Ansprechperson für Ihre Website</h3>
+    <ul></ul>
+  </section>
+  <section aria-labelledby="ve-help-guide-title">
+    <h3 id="ve-help-guide-title" data-t="help.guide">Kurze Anleitungen</h3>
+    <div id="ve-help-guide"></div>
+  </section>
+</dialog>
 
 <dialog id="ve-sections" class="ve-dialog ve-wide-dialog" aria-labelledby="ve-sections-title">
   <header><h2 id="ve-sections-title" data-t="sections.add">Abschnitt hinzufügen</h2><button type="button" class="ve-tool ve-cancel" data-t="close">Schließen</button></header>

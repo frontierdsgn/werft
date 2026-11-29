@@ -119,6 +119,31 @@ only where the page without markers is unchanged, so a value the theme compares 
 never marked. Themes need nothing extra. Theme scripts do not run in the editor (e.g. a mobile menu
 shows open).
 
+### Help in the editor
+
+“Hilfe” (“Help”) in the sidebar opens short guides in the admin's language, German or English.
+The sidebar points to Help once per account and site in the current browser after signing in.
+
+To show who can help with the site, add `support` to `werft.config.js`:
+
+```js
+support: {
+  name: 'Website team',
+  email: 'help@example.org',
+  phone: '+49 30 123456',
+  url: 'https://example.org/contact',
+  hours: 'Monday to Friday, 9 am to 5 pm',
+},
+```
+
+All five fields are optional strings. Email, phone and an HTTP(S) website address appear as links.
+With no contact details, Help shows the guides alone. The editor's configuration is served to
+browsers, so use contact details that can be public.
+
+A theme may add `help: [{ title: 'Edit the opening hours', text: 'Open the Opening hours section and choose a day.' }]`
+to its export. Entries follow the built-in guides. The title and text are plain strings and appear
+as written, like the site's contact details.
+
 ### Whether a save is online
 
 After "Speichern" the top bar says, beside "Alles gespeichert", whether that save is on the website,
@@ -239,7 +264,7 @@ a `werft.config.js`, a theme and a `content/` folder. The steps below show every
    - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`. Render sections
      through `ctx.blocks()` (and check block types with `ctx.uses()`), which omit expired sections
      and patterns.
-   - Optional: [`menus`](#menus), `settingsFields`, `formFields`, `postType`
+   - Optional: [`help`](#help-in-the-editor), [`menus`](#menus), `settingsFields`, `formFields`, `postType`
      (`{ name, label, singular, fields, date }`), `staticDir` (CSS, JS, fonts copied as they are; a link
      is copied as what it leads to, a broken one is skipped and named).
      `date` names the post field that orders posts (default `publish_date`); declare it with
