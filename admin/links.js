@@ -6,9 +6,9 @@
 // A phone number as a tel: link without spaces or separators ("+49 (0)30 123 45-6" →
 // "tel:+4930123456"), 00 in front as +; null for anything that is not a phone number.
 export function phoneLink(text) {
-  const typed = String(text ?? '').trim().replace(/^tel:/i, '');
+  const typed = String(text ?? '').trim().replace(/^tel:\s*/i, '').replace(/^00\s*/, '+');
   if (!/^\+?[\d\s()./-]+$/.test(typed)) return null;
-  const number = typed.replace(/^(\+\d+)\s*\(0\)/, '$1').replace(/[^\d+]/g, '').replace(/^00/, '+');
+  const number = typed.replace(/^(\+\d+)\s*\(0\)/, '$1').replace(/[^\d+]/g, '');
   return /^\+?\d{3,20}$/.test(number) ? `tel:${number}` : null;
 }
 
@@ -29,6 +29,26 @@ export function webLink(text) {
   else if (!/^[a-z][a-z0-9+.-]*:/i.test(address) && HOST.test(address)) address = `https://${address}`;
   if (!/^https?:\/\//i.test(address) || /\s/.test(address)) return null;
   try { return new URL(address).hostname ? address : null; } catch { return null; }
+}
+
+// The field beside a link's address that keeps "In neuem Fenster öffnen" (true, or left out).
+export const NEW_WINDOW = 'new_window';
+
+// What the dialog stores for an address typed as `kind` ('phone', 'email', 'web'); null when it is
+// not one. Every typed address is checked, also one that was there before.
+export const linkValue = (kind, text) => ({ phone: phoneLink, email: emailLink, web: webLink })[kind]?.(text) ?? null;
+
+// The pages and posts a link can lead to in one language, as the content names them: a page as
+// "kontakt.html", a post as its post type's url ("termine/fest.html"), only for post types the
+// theme gives pages (renderPost). pages: [{ slug, title }]; posts: { [type]: [{ slug, title, … }] }.
+export function entryTargets(theme, { pages = [], posts = {} }, { page = 'Seite' } = {}) {
+  const pageTargets = pages.filter((p) => p.slug !== '404').map((p) => ({ kind: 'page', value: `${p.slug}.html`, label: p.title ?? p.slug, note: page }));
+  const types = theme.renderPost ? [theme.postTypes ?? [], theme.postType ?? []].flat().filter((type) => type.url) : [];
+  const postTargets = types.flatMap((type) => (posts[type.name] ?? []).map((post) => {
+    const value = type.url(post);
+    return value ? { kind: 'page', value, label: post.title ?? post.slug, note: type.singular ?? type.label } : null;
+  }).filter(Boolean));
+  return [...pageTargets, ...postTargets].sort((a, b) => a.label.localeCompare(b.label));
 }
 
 // Which kind of link `href` is, to show it in the dialog: the kind of the target it names

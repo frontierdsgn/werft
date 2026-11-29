@@ -6,6 +6,15 @@ import { t } from './i18n.js';
 
 const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'section', 'article']);
 
+// A link in Markdown: [text](address), the address in <…> where it has spaces or brackets, so it
+// stays as it is. A link that opens in a new window is written as HTML, which Markdown keeps.
+function linkMarkdown(a, inner) {
+  const href = a.getAttribute('href') ?? '';
+  if (a.getAttribute('target') === '_blank') return `<a href="${escape(href)}" target="_blank" rel="noopener">${inner}</a>`;
+  const safe = href.replace(/[<>]/g, encodeURIComponent);
+  return `[${inner}](${/[\s()\\]/.test(safe) ? `<${safe}>` : safe})`;
+}
+
 function inline(node) {
   let out = '';
   for (const child of node.childNodes) {
@@ -17,7 +26,7 @@ function inline(node) {
     else if (!inner.trim()) out += inner;
     else if (name === 'strong' || name === 'b') out += `**${inner}**`;
     else if (name === 'em' || name === 'i') out += `*${inner}*`;
-    else if (name === 'a') out += `[${inner}](${child.getAttribute('href') ?? ''})`;
+    else if (name === 'a') out += linkMarkdown(child, inner);
     else if (BLOCKS.has(name)) out += `\n${inner}\n`;
     else out += inner;
   }
@@ -62,9 +71,33 @@ export function editableAsRich(value) {
   return markdown(toMarkdown(new DOMParser().parseFromString(html, 'text/html').body)) === html;
 }
 
-// Opens the link dialog (pickLink(current) → { href, text } | null) for the selected text in `doc`
-// and links it, changes or removes its link, or inserts a new link where nothing is selected.
-// Returns false when nothing changed.
+// The address, window and rel of each link in the HTML the Markdown `value` renders, in order.
+export function storedLinks(value) {
+  const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  return [...markdown(value).matchAll(/<a\b([^>]*)>/g)].map(([, attributes]) => Object.fromEntries(
+    [...attributes.matchAll(/([a-z-]+)="([^"]*)"/g)].filter(([, name]) => ['href', 'target', 'rel'].includes(name)).map(([, name, v]) => [name, decode(v)])));
+}
+
+// The page shows links as they lead from it (../kontakt/, a file not yet saved); while its text is
+// edited, they hold what the content stores (kontakt.html), so they are kept as they were.
+export function restoreLinks(element, value) {
+  const stored = storedLinks(value);
+  const shown = [...element.querySelectorAll('a')];
+  if (stored.length !== shown.length) return;
+  shown.forEach((a, i) => {
+    for (const name of ['href', 'target', 'rel']) {
+      if (stored[i][name] === undefined) a.removeAttribute(name); else a.setAttribute(name, stored[i][name]);
+    }
+  });
+}
+
+const setWindow = (a, newWindow) => {
+  if (newWindow) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); } else { a.removeAttribute('target'); a.removeAttribute('rel'); }
+};
+
+// Opens the link dialog (pickLink(current, { newWindow }) → { href, text, newWindow } | null) for
+// the selected text in `doc` and links it, changes or removes its link, or inserts a new link where
+// nothing is selected. Returns false when nothing changed.
 async function link(doc, pickLink) {
   const selection = doc.getSelection();
   const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
@@ -73,16 +106,19 @@ async function link(doc, pickLink) {
   const editable = element?.closest('[contenteditable="true"]');
   if (!editable) return false;
   const anchor = element.closest('a[href]');
-  const picked = await pickLink(anchor?.getAttribute('href') ?? '');
+  const picked = await pickLink(anchor?.getAttribute('href') ?? '', { newWindow: anchor?.getAttribute('target') === '_blank' });
   if (!editable.isConnected) return false;
   editable.focus();
   if (picked && anchor?.isConnected) range.selectNodeContents(anchor);
   selection.removeAllRanges();
   selection.addRange(range);
   if (!picked) return false;
-  if (!picked.href) doc.execCommand('unlink');
-  else if (range.collapsed) doc.execCommand('insertHTML', false, `<a href="${escape(picked.href)}">${escape(picked.text || picked.href)}</a>`);
+  if (!picked.href) { doc.execCommand('unlink'); return true; }
+  if (range.collapsed) doc.execCommand('insertHTML', false, `<a href="${escape(picked.href)}"${picked.newWindow ? ' target="_blank" rel="noopener"' : ''}>${escape(picked.text || picked.href)}</a>`);
   else doc.execCommand('createLink', false, picked.href);
+  for (const a of editable.querySelectorAll('a[href]')) {
+    if (a.getAttribute('href') === picked.href && selection.containsNode(a, true)) setWindow(a, picked.newWindow);
+  }
   return true;
 }
 

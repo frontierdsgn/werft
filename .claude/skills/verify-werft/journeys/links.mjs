@@ -1,7 +1,9 @@
 // Feature links: an administrator links words of a rich text to a page, a phone number, an e-mail
-// address, another website and a document, and points a menu item at a page, with the keyboard
-// alone in the link dialog, then links a word on the page Danke ("Auf der Seite"). A javascript: address is refused, an unchanged old link keeps its
-// value; after saving, the content stores what the build resolves and the public page links there.
+// address, another website (in a new window) and a document, with the keyboard alone in the link
+// dialog; a javascript: address is refused, also one already in a menu item, which then leads to a
+// website in a new window; Escape keeps a menu item's old address before the page is chosen. On the
+// page, an edit keeps the stored addresses and a link reopens as its page; a word on Danke is
+// linked there. After saving, the content stores what the build resolves and the pages link there.
 //   node journeys/links.mjs <run-dir>
 import { journey, expect } from './lib.mjs';
 
@@ -84,12 +86,16 @@ try {
     await dialog(page).getByRole('alert').filter({ hasText: 'Das ist keine Adresse einer Website' }).waitFor();
     expect(await dialog(page).isVisible(), 'the dialog closed on a javascript: address');
   });
-  await j.step('www.beispiel.de is stored with https://', async (page) => {
+  await j.step('www.beispiel.de is stored with https://, in a new window', async (page) => {
     await page.keyboard.press('Control+A');
     await page.keyboard.type('www.beispiel.de');
+    await page.keyboard.press('Tab');
+    expect((await active(page)).label === 'In neuem Fenster öffnen', `Tab leads to ${JSON.stringify(await active(page))}`);
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    expect((await richHTML(page)).includes('<a href="https://www.beispiel.de">Website</a>'), await richHTML(page));
+    expect((await richHTML(page)).includes('<a href="https://www.beispiel.de" target="_blank" rel="noopener">Website</a>'), await richHTML(page));
   });
   await j.step('link a word to an e-mail address', async (page) => {
     await selectAndOpen(page, 'Schreiben');
@@ -107,7 +113,27 @@ try {
     await dialog(page).waitFor({ state: 'hidden' });
     expect((await richHTML(page)).includes(`<a href="assets/img/${pdfName}">Preisliste</a>`), await richHTML(page));
   });
-  await j.step('the menu item Kontakt: its old address opens unchanged, then the page is chosen', async (page) => {
+  await j.step('the menu item Start: a javascript: address typed there is refused, then a website in a new window', async (page) => {
+    await page.getByRole('navigation').getByRole('button', { name: /^Menüs/ }).click();
+    await page.locator('summary').filter({ hasText: 'Start' }).first().click();
+    const address = page.getByRole('combobox', { name: 'Adresse', exact: true }).first();
+    await address.fill('javascript:alert(1)');
+    await page.getByRole('button', { name: 'Link auswählen …' }).first().focus();
+    await page.keyboard.press('Enter');
+    await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
+    expect((await active(page)).value === 'javascript:alert(1)', 'the address there is shown');
+    await page.keyboard.press('Enter');
+    await dialog(page).getByRole('alert').filter({ hasText: 'Das ist keine Adresse einer Website' }).waitFor();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('https://www.beispiel.de/start');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    await dialog(page).waitFor({ state: 'hidden' });
+    expect(await address.inputValue() === 'https://www.beispiel.de/start', `menu item address is ${await address.inputValue()}`);
+  });
+  await j.step('the menu item Kontakt: its old address stays on Escape, then the page is chosen', async (page) => {
     await page.getByRole('navigation').getByRole('button', { name: /^Menüs/ }).click();
     await page.locator('summary').filter({ hasText: 'Kontakt' }).first().click();
     const address = page.getByRole('combobox', { name: 'Adresse', exact: true }).last();
@@ -118,9 +144,9 @@ try {
     await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
     const now = await active(page);
     expect(now.value === 'kontakt/', `the old address is shown as it is, focus on ${JSON.stringify(now)}`);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
     await dialog(page).waitFor({ state: 'hidden' });
-    expect(await address.inputValue() === 'kontakt/', 'an unchanged old link keeps its value');
+    expect(await address.inputValue() === 'kontakt/', 'closing the dialog keeps the old address');
     await choose.focus();
     await page.keyboard.press('Enter');
     await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
@@ -130,6 +156,22 @@ try {
     await dialog(page).waitFor({ state: 'hidden' });
     expect(await address.inputValue() === 'kontakt.html', `menu item address is ${await address.inputValue()}`);
     expect((await active(page)).text === 'Link auswählen …', 'the focus goes back to the button');
+  });
+  await j.step('on the page Start: an edit keeps the stored addresses, and a link reopens as its page', async (page) => {
+    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await page.getByRole('button', { name: 'Auf der Seite' }).click();
+    const frame = page.frameLocator('#ve-frame');
+    await frame.getByText('Das ist die', { exact: false }).click();
+    await page.keyboard.press('Home');
+    await page.keyboard.type('A');
+    await page.keyboard.press('Backspace');
+    await frame.getByRole('main').getByRole('link', { name: 'Kontakt' }).click();
+    await page.locator('#ve-overlay').getByRole('button', { name: 'Link' }).click();
+    await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
+    expect(await dialog(page).getByRole('radio', { name: 'Seite oder Beitrag' }).isChecked(), 'the link reopens as a page');
+    expect(await dialog(page).getByRole('button', { name: /^Kontakt/ }).getAttribute('aria-current') === 'true', 'Kontakt is marked as the link\'s page');
+    await page.keyboard.press('Escape');
+    await dialog(page).waitFor({ state: 'hidden' });
   });
   await j.step('on the page Danke: select a word of the text and link it to the page Kontakt', async (page) => {
     await page.getByRole('navigation').getByRole('button', { name: /^Danke/ }).click();
@@ -149,7 +191,7 @@ try {
     await page.getByRole('button', { name: 'Speichern (Strg+S)' }).click();
     await page.getByText('Alles gespeichert').waitFor({ timeout: 15000 });
   });
-  const body = `Das ist die **Startseite**. [Kontakt](kontakt.html) [Anrufen](tel:+49301234567) [Website](https://www.beispiel.de) [Schreiben](mailto:info@beispiel.de) [Preisliste](assets/img/${pdfName})`;
+  const body = `Das ist die **Startseite**. [Kontakt](kontakt.html) [Anrufen](tel:+49301234567) <a href="https://www.beispiel.de" target="_blank" rel="noopener">Website</a> [Schreiben](mailto:info@beispiel.de) [Preisliste](assets/img/${pdfName})`;
   await j.step('the commit stores what the build resolves', async () => {
     const start = JSON.parse(j.git('show', 'HEAD:content/pages/index.json'));
     const menus = JSON.parse(j.git('show', 'HEAD:content/settings/menus.json'));
@@ -160,6 +202,7 @@ try {
     j.record('git-log.txt', j.git('log', '-1', '--stat'));
     expect(start.sections[0].body === body, `the body is ${JSON.stringify(start.sections[0].body)}`);
     expect(menus.main.items[1].url === 'kontakt.html', `the menu item is ${JSON.stringify(menus.main.items[1])}`);
+    expect(JSON.stringify(menus.main.items[0]) === '{"label":"Start","url":"https://www.beispiel.de/start","new_window":true}', `the menu item is ${JSON.stringify(menus.main.items[0])}`);
     expect(/^Ihre Nachricht ist angekommen\.\s\[Kontakt\]\(kontakt\.html\)$/.test(danke.sections[0].body), `the text on Danke is ${JSON.stringify(danke.sections[0].body)}`);
   });
   await j.step('the public page links to the page, the PDF, the phone, the e-mail address and the website', async (page) => {
@@ -169,6 +212,7 @@ try {
     j.record('public-index.html', html);
     const hrefs = [...html.matchAll(/<main>.*<\/main>/gs)].join('').match(/href="[^"]*"/g)?.map((h) => h.slice(6, -1)) ?? [];
     expect(JSON.stringify(hrefs) === JSON.stringify(want), `links in the page: ${JSON.stringify(hrefs)}`);
+    expect(html.includes('<a href="https://www.beispiel.de" target="_blank" rel="noopener">Website</a>'), 'the website opens in a new window');
     await page.goto(`${j.run.url}/danke/`);
     expect(await page.getByRole('navigation').getByRole('link', { name: 'Kontakt' }).getAttribute('href') === '../kontakt/', 'the menu item leads to the page from a page in a folder');
     expect(await page.getByRole('main').getByRole('link', { name: 'Kontakt' }).getAttribute('href') === '../kontakt/', 'the link set on the page leads to Kontakt');

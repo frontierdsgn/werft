@@ -14,7 +14,7 @@ import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
 import { pageRenderer, editableOn, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
-import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
+import { toMarkdown, formatBar, editableAsRich, restoreLinks } from './visual-rich.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
 import { retargetLink, retargetLinks, mentions, movedRedirects, retargetParents } from './rename.js';
 import { draftKey, collectDraft, changedSince, applyDraft } from './drafts.js';
@@ -23,6 +23,7 @@ import { entryOf, deletedEntries, restoredEntry } from './deleted.js';
 import { textsOf, search } from './search.js';
 import { helpContent } from './help.js';
 import { chooseLink } from './link-dialog.js';
+import { entryTargets, NEW_WINDOW } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 
 const REPO = '/api/v1/repos/werft/site';
@@ -499,6 +500,7 @@ doc.addEventListener('focusin', (event) => {
   if (active?.el === node) { paint(); return; }
   const text = textFor(node);
   active = { el: node, source: text.source, path: text.path, mode: modeOf(text, entryFor(node)), started: false };
+  if (active.mode === 'rich') restoreLinks(node, text.value);
   paint();
 });
 doc.addEventListener('input', (event) => {
@@ -735,9 +737,9 @@ function ownerOf(source, path) {
 }
 
 // What a form needs from the editor (see buildForm).
-const titleOf = (folder, slug) => {
+const titleOf = (folder, slug, l = lang) => {
   const source = `${Object.keys(FOLDERS).find((k) => FOLDERS[k] === folder)}:${slug}`;
-  return (files.get(fileOf(source))?.data ?? files.get(fileOf(source, defaultLang))?.data)?.title ?? slug;
+  return (files.get(fileOf(source, l))?.data ?? files.get(fileOf(source, defaultLang))?.data)?.title ?? slug;
 };
 const isPatternExpired = (slug) => {
   const data = files.get(fileOf(`pattern:${slug}`))?.data ?? files.get(fileOf(`pattern:${slug}`, defaultLang))?.data;
@@ -813,8 +815,15 @@ function openTextDialog(text, node) {
     ...(rich ? [formatBar(document, () => editor.dispatchEvent(new Event('input')), pickLink)] : []),
     editor,
     ...(def?.link ? [el('p', {}, button(t('link.choose'), null, async () => {
-      const picked = await pickLink(editor.value);
-      if (picked) { editor.value = picked.href; save(picked.href); }
+      const at = text.path.slice(0, -1);
+      const holder = getAt(dataOf(text.source), at);
+      const windowChoice = !!schemaAt(text.source, at)?.fields?.some((f) => f.name === NEW_WINDOW);
+      const picked = await pickLink(editor.value, { windowChoice, newWindow: !!holder?.[NEW_WINDOW] });
+      if (picked) {
+        if (windowChoice) { if (picked.newWindow) holder[NEW_WINDOW] = true; else delete holder[NEW_WINDOW]; }
+        editor.value = picked.href;
+        save(picked.href);
+      }
       editor.focus();
     }, 've-button'))] : []),
     ...(owner ? [el('p', {}, button(t('moreDetails', { name: owner.label }), null, () => openPanel(owner.title, owner.source, owner.path), 've-link'))] : []));
@@ -927,28 +936,28 @@ function sectionTo(index, fn) {
 }
 
 // ---- Links ----
-// What a link can lead to in the language being edited: its pages and posts (as the content names
-// them), the documents among the media, and the places with a name (id) on the page shown.
+// What a link can lead to from the entry being edited, in its language: the pages and posts there
+// (as the content names them), the documents among the media, and the places with a name (id) on
+// the page shown.
 function linkTargets() {
-  const pages = slugsIn('pages').filter((slug) => slug !== '404').map((slug) => ({ kind: 'page', value: pageFile(slug), label: titleOf('pages', slug), note: t('link.pageNote') }));
-  const posts = postTypes.filter((type) => type.url).flatMap((type) => slugsIn(type.name).map((slug) => {
-    const data = files.get(fileOf(`${postKind(type.name)}:${slug}`))?.data;
-    const value = data && type.url({ ...data, slug });
-    return value ? { kind: 'page', value, label: data.title ?? slug, note: fieldText(type.singular ?? type.label) } : null;
-  }).filter(Boolean));
+  const l = languageOf(selection) ?? lang;
+  const pages = slugsIn('pages', l).map((slug) => ({ slug, title: titleOf('pages', slug, l) }));
+  const posts = Object.fromEntries(postTypes.map((type) => [type.name, slugsIn(type.name, l)
+    .map((slug) => ({ ...files.get(fileOf(`${postKind(type.name)}:${slug}`, l))?.data, slug }))]));
   const documents = mediaFiles().filter((path) => !isImage(path)).sort().map((path) => ({ kind: 'document', value: path, label: path.split('/').pop(), note: t('link.documentNote') }));
   const anchors = [...doc.querySelectorAll('body [id]')].filter((node) => !node.id.startsWith('ve-')).map((node) => {
     const text = (node.querySelector('h1, h2, h3, h4, h5, h6, legend, label') ?? node).textContent.replace(/\s+/g, ' ').trim();
     return { kind: 'anchor', value: `#${node.id}`, label: text.slice(0, 60) || `#${node.id}`, note: t('link.anchorNote') };
   });
-  const byTitle = (a, b) => a.label.localeCompare(b.label, locale());
-  return [...[...pages, ...posts].sort(byTitle), ...documents, ...new Map(anchors.map((a) => [a.value, a])).values()];
+  return [...entryTargets(theme, { pages, posts }, { page: t('link.pageNote') }).map((target) => ({ ...target, note: fieldText(target.note) })),
+    ...documents, ...new Map(anchors.map((a) => [a.value, a])).values()];
 }
-// The link dialog; while it is open, the text being edited on the page stays as it is.
+// The link dialog (options: windowChoice, newWindow); while it is open, the text being edited on
+// the page stays as it is.
 let linking = false;
-async function pickLink(current) {
+async function pickLink(current, options = {}) {
   linking = true;
-  try { return await chooseLink($('#ve-link'), { current, targets: linkTargets() }); } finally { linking = false; }
+  try { return await chooseLink($('#ve-link'), { current, targets: linkTargets(), ...options }); } finally { linking = false; }
 }
 
 // ---- Adding sections ----

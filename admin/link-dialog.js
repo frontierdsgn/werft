@@ -2,7 +2,7 @@
 // address. A page or post, a document or a place on the page is picked from a list with a search;
 // a phone number, an e-mail address or another website is typed and checked (links.js). Works with
 // the keyboard alone: arrow keys choose the kind, Enter in the search takes the first match.
-import { phoneLink, emailLink, webLink, linkKind, matchTargets } from './links.js';
+import { linkValue, linkKind, matchTargets } from './links.js';
 import { t } from './i18n.js';
 
 const el = (tag, props = {}, ...children) => {
@@ -12,18 +12,19 @@ const el = (tag, props = {}, ...children) => {
 };
 const uid = () => `ve-${Math.random().toString(36).slice(2)}`;
 
-// Resolves with { href, text } (href '' removes the link; text: what a new link shows), or null
-// when the dialog is closed without a choice. targets: [{ kind: 'page' | 'document' | 'anchor',
-// value, label, note }], the value as stored.
-export function chooseLink(dialog, { current = '', targets = [] } = {}) {
+// Resolves with { href, text, newWindow } (href '' removes the link; text: what a new link shows;
+// newWindow: open another website in a new window), or null when the dialog is closed without a
+// choice. targets: [{ kind: 'page' | 'document' | 'anchor', value, label, note }], the value as
+// stored. windowChoice: whether "In neuem Fenster öffnen" is offered; newWindow: its state.
+export function chooseLink(dialog, { current = '', targets = [], windowChoice = true, newWindow = false } = {}) {
   const kinds = [
     ['page', t('link.page')], ['document', t('link.document')], ['anchor', t('link.anchor')],
     ['phone', t('link.phone')], ['email', t('link.email')], ['web', t('link.web')],
   ];
   const typed = {
-    phone: { label: t('link.phoneLabel'), hint: t('link.phoneHint'), error: t('link.phoneError'), mode: 'tel', make: phoneLink, show: (v) => v.replace(/^tel:/i, '') },
-    email: { label: t('link.emailLabel'), hint: '', error: t('link.emailError'), mode: 'email', make: emailLink, show: (v) => v.replace(/^mailto:/i, '') },
-    web: { label: t('link.webLabel'), hint: t('link.webHint'), error: t('link.webError'), mode: 'url', make: webLink, show: (v) => v },
+    phone: { label: t('link.phoneLabel'), hint: t('link.phoneHint'), error: t('link.phoneError'), mode: 'tel', show: (v) => v.replace(/^tel:/i, '') },
+    email: { label: t('link.emailLabel'), hint: '', error: t('link.emailError'), mode: 'email', show: (v) => v.replace(/^mailto:/i, '') },
+    web: { label: t('link.webLabel'), hint: t('link.webHint'), error: t('link.webError'), mode: 'url', show: (v) => v },
   };
   const empty = { page: t('link.noPages'), document: t('link.noDocuments'), anchor: t('link.noAnchors') };
   const start = linkKind(current, targets);
@@ -47,24 +48,26 @@ export function chooseLink(dialog, { current = '', targets = [] } = {}) {
     actions.replaceChildren();
     if (current) {
       const remove = el('button', { type: 'button', className: 've-tool ve-danger' }, t('link.remove'));
-      remove.addEventListener('click', () => finish({ href: '', text: '' }));
+      remove.addEventListener('click', () => finish({ href: '', text: '', newWindow: false }));
       actions.append(remove);
     }
     if (typed[kind]) {
-      const { label, hint, mode, make, error: message, show: shown } = typed[kind];
+      const { label, hint, mode, error: message, show: shown } = typed[kind];
       const input = el('input', { type: 'text', inputMode: mode, autocomplete: 'off', value: kind === start ? shown(current) : '' });
+      // Only a link to another website may open in a new window.
+      const box = kind === 'web' && windowChoice && el('input', { type: 'checkbox', checked: newWindow });
       const apply = () => {
         const text = input.value.trim();
-        // A link that was there stays exactly as it was, whatever form it has.
-        const href = kind === start && text === shown(current).trim() && current ? current : make(text);
-        if (href) finish({ href, text: text.replace(/^(tel|mailto):/i, '') });
+        const href = linkValue(kind, text);
+        if (href) finish({ href, text: text.replace(/^(tel|mailto):\s*/i, ''), newWindow: !!box?.checked });
         else { error.textContent = message; input.focus(); }
       };
       input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); apply(); } });
       const ok = el('button', { type: 'button', className: 've-primary' }, t('link.apply'));
       ok.addEventListener('click', apply);
       actions.append(ok);
-      body.replaceChildren(el('label', {}, el('span', {}, label), input), hint ? el('p', { className: 've-hint' }, hint) : null);
+      body.replaceChildren(el('label', {}, el('span', {}, label), input), hint ? el('p', { className: 've-hint' }, hint) : null,
+        box ? el('label', { className: 've-radio' }, box, el('span', {}, t('link.newWindow'))) : null);
       return input;
     }
     const items = targets.filter((target) => target.kind === kind);
@@ -76,7 +79,7 @@ export function chooseLink(dialog, { current = '', targets = [] } = {}) {
         const choose = el('button', { type: 'button', className: 've-link-target' },
           el('strong', {}, target.label), el('small', {}, [target.note, target.value].filter(Boolean).join(' · ')));
         if (target.value === current) { choose.classList.add('ve-current'); choose.setAttribute('aria-current', 'true'); }
-        choose.addEventListener('click', () => finish({ href: target.value, text: target.label }));
+        choose.addEventListener('click', () => finish({ href: target.value, text: target.label, newWindow: false }));
         return el('li', {}, choose);
       }));
       if (!found.length) list.append(el('li', { className: 've-hint' }, items.length ? t('link.noMatch') : empty[kind]));
@@ -86,7 +89,7 @@ export function chooseLink(dialog, { current = '', targets = [] } = {}) {
       if (event.key === 'Enter') {
         event.preventDefault();
         const first = matchTargets(items, search.value)[0];
-        if (first) finish({ href: first.value, text: first.label });
+        if (first) finish({ href: first.value, text: first.label, newWindow: false });
       } else if (event.key === 'ArrowDown') { event.preventDefault(); list.querySelector('button')?.focus(); }
     });
     // Up and down move through the list; up from the first goes back to the search.

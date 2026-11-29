@@ -304,7 +304,7 @@ body:has(#ve-panel:not([hidden])) #ve-stage{margin-right:380px}
 .ve-media-item span{font-size:14px;color:var(--ve-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ve-link-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100vh - 48px)}
 .ve-link-kinds{border:0;padding:0;margin:4px 0 14px}
-.ve-link-kinds .ve-radio{flex-direction:row;font-weight:500}
+.ve-link-kinds .ve-radio,.ve-link-body .ve-radio{flex-direction:row;font-weight:500}
 .ve-link-kinds legend{font-weight:600;padding:0;margin-bottom:6px}
 .ve-link-body{display:flex;flex-direction:column;gap:8px}
 .ve-link-body p.ve-hint{margin:0}

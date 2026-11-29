@@ -246,6 +246,7 @@ export default {
   'link.webLabel': 'Adresse der Website',
   'link.webHint': 'z. B. www.beispiel.de oder https://beispiel.de/seite',
   'link.webError': 'Das ist keine Adresse einer Website. Sie beginnt mit https:// oder www., z. B. www.beispiel.de',
+  'link.newWindow': 'In neuem Fenster öffnen',
   'link.apply': 'Übernehmen',
   'link.remove': 'Link entfernen',
   'field.markdownHint': '**fett**, *kursiv*, [Link](adresse)',

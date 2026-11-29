@@ -5,6 +5,7 @@ import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
+import { NEW_WINDOW } from './links.js';
 import { t, fieldText } from './i18n.js';
 
 const el = (tag, props = {}, ...children) => {
@@ -36,7 +37,8 @@ export function emptyValue(field) {
 }
 
 // ctx: { onChange(), pickImage(current), pickFile(current, accept), mediaURL(path), choices(collection) → [{ label, value }],
-//   pickLink(current) → Promise<{ href, text }|null>: the link dialog, for rich text and fields with `link: true`,
+//   pickLink(current, { windowChoice, newWindow }) → Promise<{ href, text, newWindow }|null>: the link
+//     dialog, for rich text and fields with `link: true`,
 //   suggest(field) → [{ label, value }] offered for a text field,
 //   pickItem(field) → Promise<item|null>: a new entry of a list with several kinds,
 //   openItems: Set of the list entries shown open (their paths as JSON), kept across redraws,
@@ -47,7 +49,7 @@ export function buildForm(fields, value, ctx, path = []) {
   const form = el('div', { className: 've-form' });
   for (const field of fields) {
     if (field.widget === 'hidden') continue;
-    form.append(control(field, value, ctx, [...path, field.name]));
+    form.append(control(field, value, ctx, [...path, field.name], fields));
   }
   return form;
 }
@@ -59,7 +61,8 @@ function labelled(field, input, { inline = false, before = null } = {}) {
   return el('div', { className: `ve-control${inline ? ' ve-inline' : ''}` }, ...(inline ? [input, label] : [label, hint, before, input]), inline ? hint : null);
 }
 
-function control(field, holder, ctx, path) {
+// siblings: the fields of the object `holder` is (a link's address keeps its window beside it).
+function control(field, holder, ctx, path, siblings = []) {
   const name = field.name;
   const set = (v) => {
     if (v === undefined || v === '') { if (field.required === false) delete holder[name]; else holder[name] = v ?? ''; } else holder[name] = v;
@@ -314,9 +317,14 @@ function control(field, holder, ctx, path) {
       const labelledInput = labelled(field, input);
       if (field.link) {
         const choose = el('button', { type: 'button', className: 've-button' }, t('link.choose'));
+        const windowChoice = siblings.some((f) => f.name === NEW_WINDOW);
         choose.addEventListener('click', async () => {
-          const picked = await ctx.pickLink(input.value);
-          if (picked) { input.value = picked.href; set(picked.href); }
+          const picked = await ctx.pickLink(input.value, { windowChoice, newWindow: !!holder[NEW_WINDOW] });
+          if (picked) {
+            if (windowChoice) { if (picked.newWindow) holder[NEW_WINDOW] = true; else delete holder[NEW_WINDOW]; }
+            input.value = picked.href;
+            set(picked.href);
+          }
           choose.focus();
         });
         const row = el('div', { className: 've-link-field' });

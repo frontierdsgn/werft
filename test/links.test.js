@@ -3,10 +3,16 @@
 // posts, documents, anchors, tel:, mailto:, https:) is one the build resolves and werft check passes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build, html, fields } from '../lib/index.js';
+import { registerHooks } from 'node:module';
+import { build, html, fields, markdown } from '../lib/index.js';
 import { schema } from '../lib/schema.js';
 import { check } from '../lib/check.js';
-import { phoneLink, emailLink, webLink, linkKind, matchTargets } from '../admin/links.js';
+import { phoneLink, emailLink, webLink, linkKind, linkValue, matchTargets, entryTargets } from '../admin/links.js';
+
+// The admin imports `werft`, which its import map points at the copied lib/; here it is lib/.
+const lib = new URL('../lib/index.js', import.meta.url).href;
+registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
+const { toMarkdown, storedLinks } = await import('../admin/visual-rich.js');
 import { retargetLink, retargetLinks } from '../admin/rename.js';
 
 test('a phone number is stored as tel: without spaces or separators', () => {
@@ -17,6 +23,9 @@ test('a phone number is stored as tel: without spaces or separators', () => {
     '0049 30/12 34 56': 'tel:+4930123456',
     '(030) 12.34.56': 'tel:030123456',
     ' tel:+43 1 234 ': 'tel:+431234',
+    'tel: +49 30 123': 'tel:+4930123',
+    '0049 (0)30 123456': 'tel:+4930123456',
+    '00 49 30 123456': 'tel:+4930123456',
   };
   for (const [typed, href] of Object.entries(stored)) assert.equal(phoneLink(typed), href, typed);
   for (const wrong of ['', '12', 'Mo–Fr 030 123', 'javascript:alert(1)', '030 123 ext. 4', '1+2', '+49 30 12345678901234567890']) assert.equal(phoneLink(wrong), null, wrong);
@@ -42,6 +51,50 @@ test('another website is stored with https://; other schemes and site paths are 
     'ftp://beispiel.de', 'kontakt.html', 'preise.pdf', 'kontakt/', '#anfrage', 'https://', 'https://bei spiel.de', 'beispiel']) assert.equal(webLink(wrong), null, wrong);
 });
 
+test('every address the dialog applies is checked, also one that was there before', () => {
+  for (const [kind, unsafe] of [['web', 'javascript:alert(1)'], ['web', 'data:text/html,x'], ['web', 'vbscript:msgbox'], ['web', 'kontakt/'], ['phone', 'javascript:1'], ['email', 'javascript:a@b.de']]) {
+    assert.equal(linkValue(kind, unsafe), null, `${kind} ${unsafe}`);
+  }
+  assert.equal(linkValue('web', 'https://beispiel.de'), 'https://beispiel.de');
+  assert.equal(linkValue('phone', 'tel:+4930123'), 'tel:+4930123');
+  assert.equal(linkValue('email', 'mailto:a@b.de'), 'mailto:a@b.de');
+});
+
+// A stand-in for the browser's elements, as toMarkdown() reads them.
+const text = (data) => ({ nodeType: 3, data });
+const element = (localName, attributes, ...childNodes) => ({ nodeType: 1, localName, childNodes, getAttribute: (name) => attributes[name] ?? null, querySelector: () => null });
+
+test('rich text keeps a link\'s address and window as written in Markdown', () => {
+  const paragraph = (...nodes) => toMarkdown({ childNodes: [element('p', {}, ...nodes)] });
+  const kept = {
+    'https://example.com/a)b': '[x](<https://example.com/a)b>)',
+    'https://example.com/a(b)': '[x](<https://example.com/a(b)>)',
+    'assets/files/a b.pdf': '[x](<assets/files/a b.pdf>)',
+    'kontakt.html#anfrage': '[x](kontakt.html#anfrage)',
+  };
+  for (const [href, written] of Object.entries(kept)) {
+    const md = paragraph(element('a', { href }, text('x')));
+    assert.equal(md, written, href);
+    assert.equal(storedLinks(md)[0].href, href === 'assets/files/a b.pdf' ? 'assets/files/a%20b.pdf' : href, `${href} renders unchanged`);
+  }
+  const blank = paragraph(text('Mehr '), element('a', { href: 'https://beispiel.de/?a=1&b=2', target: '_blank', rel: 'noopener' }, element('strong', {}, text('hier'))));
+  assert.equal(blank, 'Mehr <a href="https://beispiel.de/?a=1&amp;b=2" target="_blank" rel="noopener">**hier**</a>');
+  assert.equal(markdown(blank), '<p>Mehr <a href="https://beispiel.de/?a=1&amp;b=2" target="_blank" rel="noopener"><strong>hier</strong></a></p>');
+  assert.deepEqual(storedLinks(blank), [{ href: 'https://beispiel.de/?a=1&b=2', target: '_blank', rel: 'noopener' }]);
+});
+
+test('a new window is only target="_blank" together with rel="noopener"', () => {
+  assert.equal(markdown('<a href="https://x.de" target="_blank" rel="noopener">a</a>'), '<p><a href="https://x.de" target="_blank" rel="noopener">a</a></p>');
+  for (const partial of ['target="_blank"', 'rel="noopener"', 'target="_top" rel="noopener"', 'target="_blank" rel="opener"', 'target="_blank" rel="noopener" rel="x"']) {
+    assert.equal(markdown(`<a href="https://x.de" ${partial}>a</a>`), '<p><a href="https://x.de">a</a></p>', partial);
+  }
+});
+
+test('on the page, links are edited with the address the content stores', () => {
+  assert.deepEqual(storedLinks('[Kontakt](kontakt.html) und [Preise](assets/img/preise.pdf), **[mehr](https://x.de)**'),
+    [{ href: 'kontakt.html' }, { href: 'assets/img/preise.pdf' }, { href: 'https://x.de' }]);
+});
+
 test('an existing link opens as its kind', () => {
   const targets = [{ kind: 'page', value: 'kontakt.html', label: 'Kontakt' }, { kind: 'page', value: 'termine/fest.html', label: 'Sommerfest' },
     { kind: 'document', value: 'assets/files/preise.pdf', label: 'preise.pdf' }, { kind: 'anchor', value: '#anfrage', label: 'Anfrage' }];
@@ -56,12 +109,14 @@ test('an existing link opens as its kind', () => {
   assert.equal(matchTargets(targets, '').length, targets.length);
 });
 
-test('link fields and menu items are chosen in the link dialog', () => {
+test('link fields and menu items are chosen in the link dialog and keep a new window', () => {
   assert.equal(fields.link().fields.find((f) => f.name === 'url').link, true);
+  assert.equal(fields.link().fields.find((f) => f.name === 'new_window').widget, 'hidden');
   const theme = { blocks: {}, menus: { main: 'Haupt' }, renderPage: () => html`` };
   const menus = schema({ site: {}, theme }).collections.find((c) => c.name === 'settings').files.find((f) => f.name === 'menus');
   const urlFields = JSON.stringify(menus.fields).match(/"name":"url"[^}]*/g);
   assert.ok(urlFields.length && urlFields.every((f) => f.includes('"link":true')), urlFields.join('\n'));
+  assert.equal(JSON.stringify(menus.fields).match(/"name":"new_window"/g)?.length, urlFields.length, 'each menu item keeps its window');
 });
 
 const memoryStore = (files) => ({
@@ -86,7 +141,7 @@ test('every value the dialog stores leads to its target from a page in a folder,
   };
   const theme = {
     blocks: { text: { label: 'Text', fields: [fields.markdown('body', 'Text'), fields.list('links', 'Links', [fields.link()])],
-      render: (s, ctx) => html`<section id="anfrage">${ctx.md(s.body)}${s.links.map((l) => html`<a href="${ctx.url(l.url)}">${l.label}</a>`)}</section>` } },
+      render: (s, ctx) => html`<section id="anfrage">${ctx.md(s.body)}${s.links.map((l) => html`<a href="${l.url}">${l.label}</a>`)}</section>` } },
     postType: { name: 'events', label: 'Termine', singular: 'Termin', fields: [], url: (post) => `termine/${post.slug}.html` },
     renderPage: (p, ctx) => html`${ctx.blocks(p.sections)}`,
     renderPost: (post) => html`<h1>${post.title}</h1>`,
@@ -95,7 +150,7 @@ test('every value the dialog stores leads to its target from a page in a folder,
   const page = result.files.find((f) => f.path === 'tagen/preise/index.html').text;
   const hrefs = [...page.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
   const expected = ['../../kontakt/', '../../termine/fest/', '../../assets/files/preise.pdf', '#anfrage', 'tel:+49301234567', 'mailto:info@beispiel.de', 'https://www.beispiel.de'];
-  assert.deepEqual(hrefs, [...expected, ...expected], 'rich text and link fields');
+  assert.deepEqual(hrefs, [...expected, ...expected], 'rich text and link fields written as the README shows (href="${link.url}")');
   const { findings } = check({ files: [...result.files.map((f) => ({ path: f.path, size: f.text.length, text: f.text })), { path: 'assets/files/preise.pdf', size: 1 }], redirects: result.redirects });
   assert.deepEqual(findings.filter((f) => f.rule === 'broken-link'), []);
 
@@ -104,4 +159,48 @@ test('every value the dialog stores leads to its target from a page in a folder,
   assert.ok(renamed.changed);
   assert.match(renamed.data.sections[0].body, /^\[Kontakt\]\(anfahrt\.html\) \[Fest\]/);
   assert.equal(renamed.data.sections[0].links[0].url, 'anfahrt.html');
+});
+
+test('pages and posts are offered as the build resolves them, only post types with pages', () => {
+  const events = { name: 'events', label: 'Termine', singular: 'Termin', fields: [], url: (post) => `termine/${post.slug}.html` };
+  const data = { pages: [{ slug: 'index', title: 'Start' }, { slug: 'kontakt', title: 'Kontakt' }, { slug: '404', title: 'Nicht gefunden' }], posts: { events: [{ slug: 'fest', title: 'Fest' }] } };
+  assert.deepEqual(entryTargets({ postType: events, renderPost: () => html`` }, data).map((t) => t.value), ['termine/fest.html', 'kontakt.html', 'index.html']);
+  assert.deepEqual(entryTargets({ postType: events }, data).map((t) => t.value), ['kontakt.html', 'index.html'], 'posts without pages of their own are not offered');
+});
+
+test('in another language, picked pages lead to its pages and shared posts to the default language\'s, from every page', async () => {
+  const body = '[K](kontakt.html) [F](termine/fest.html) [A](angebote/kurs/) [P](assets/files/preise.pdf)';
+  const links = ['kontakt.html', 'termine/fest.html', 'angebote/kurs/', 'assets/files/preise.pdf'].map((url) => ({ label: url, url }));
+  const page = (title, more = {}) => json({ title, status: 'published', sections: [], ...more });
+  const files = {
+    'content/pages/index.json': page('Start'),
+    'content/pages/kontakt.json': page('Kontakt'),
+    'content/pages/tagen.json': page('Tagen'),
+    'content/pages/preise.json': page('Preise', { parent: 'tagen', sections: [{ type: 'text', body, links }] }),
+    'content/en/pages/index.json': page('Home'),
+    'content/en/pages/kontakt.json': page('Contact'),
+    'content/en/pages/tagen.json': page('Meetings'),
+    'content/en/pages/preise.json': page('Prices', { sections: [{ type: 'text', body, links }] }),
+    'content/events/fest.json': json({ title: 'Fest', status: 'published' }),
+    'content/offers/kurs.json': json({ title: 'Kurs', status: 'published' }),
+    'content/settings/site.json': json({ title: 'Salon' }),
+  };
+  const theme = {
+    blocks: { text: { label: 'Text', fields: [fields.markdown('body', 'Text'), fields.list('links', 'Links', [fields.link()])],
+      render: (s, ctx) => html`<section>${ctx.md(s.body)}${s.links.map((l) => html`<a href="${l.url}">${l.label}</a>`)}</section>` } },
+    postTypes: [
+      { name: 'events', label: 'Termine', singular: 'Termin', fields: [], url: (post) => `termine/${post.slug}.html` },
+      { name: 'offers', label: 'Angebote', singular: 'Angebot', fields: [], url: (post) => `angebote/${post.slug}/` },
+    ],
+    renderPage: (p, ctx) => html`<main>${ctx.blocks(p.sections)}</main>`,
+    renderPost: (post) => html`<h1>${post.title}</h1>`,
+  };
+  const result = await build({ site: { languages: ['de', 'en'], mediaDirs: ['assets/files'] }, theme, store: memoryStore(files), now: new Date('2026-06-01'), media: {} });
+  const hrefs = (path) => [...result.files.find((f) => f.path === path).text.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  const de = ['../../kontakt/', '../../termine/fest/', '../../angebote/kurs/', '../../assets/files/preise.pdf'];
+  assert.deepEqual(hrefs('tagen/preise/index.html'), [...de, ...de]);
+  const en = ['../../kontakt/', '../../../termine/fest/', '../../../angebote/kurs/', '../../../assets/files/preise.pdf'];
+  assert.deepEqual(hrefs('en/tagen/preise/index.html'), [...en, ...en], 'the English page, its posts shared with German');
+  const { findings } = check({ files: [...result.files.map((f) => ({ path: f.path, size: f.text.length, text: f.text })), { path: 'assets/files/preise.pdf', size: 1 }], site: { languages: ['de', 'en'] }, redirects: result.redirects });
+  assert.deepEqual(findings.filter((f) => f.rule === 'broken-link' || f.rule === 'untranslated-link'), []);
 });
