@@ -23,7 +23,7 @@ import { entryOf, deletedEntries, restoredEntry } from './deleted.js';
 import { textsOf, search } from './search.js';
 import { helpContent } from './help.js';
 import { chooseLink } from './link-dialog.js';
-import { entryTargets, NEW_WINDOW } from './links.js';
+import { entryTargets, NEW_WINDOW, isWebLink } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 
 const REPO = '/api/v1/repos/werft/site';
@@ -717,7 +717,10 @@ function paintNow() {
       // A text of a part within a section (a link, an entry) is named with that part.
       const inPart = owner && owner.path.length > (/^(page|pattern):/.test(active.source) ? 2 : 0);
       const bar = el('div', { className: 've-bar ve-field-bar' }, el('span', { className: 've-field-label' }, `${inPart ? `${owner.label} · ` : ''}${fieldText(def?.label) ?? t('text')}`));
-      if (active.mode === 'rich') { const at = active.el; bar.append(formatBar(doc, () => at.dispatchEvent(new Event('input', { bubbles: true })), pickLink)); }
+      if (active.mode === 'rich') {
+        const { el: at, source } = active;
+        bar.append(formatBar(doc, () => at.dispatchEvent(new Event('input', { bubbles: true })), (current, options) => pickLink(current, { ...options, source })));
+      }
       if (owner) bar.append(button(t('options'), t('editThing', { name: owner.label }), () => openPanel(owner.title, owner.source, owner.path)));
       const note = sharedNote(active.source);
       if (note) bar.append(el('span', { className: 've-note' }, note));
@@ -745,8 +748,9 @@ const isPatternExpired = (slug) => {
   const data = files.get(fileOf(`pattern:${slug}`))?.data ?? files.get(fileOf(`pattern:${slug}`, defaultLang))?.data;
   return !!data && isExpired(data);
 };
-const formContext = (onChange) => ({
-  onChange, pickImage, pickFile, pickLink, mediaURL, isPatternExpired, embeds: theme.embeds,
+// source: the entry the form edits, for the link dialog.
+const formContext = (onChange, source) => ({
+  onChange, pickImage, pickFile, pickLink: (current, options) => pickLink(current, { ...options, source }), mediaURL, isPatternExpired, embeds: theme.embeds,
   suggest: (field) => (field.name === 'url' ? slugsIn('pages').map((slug) => ({ value: `${slug}.html`, label: titleOf('pages', slug) })) : []),
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: a section from the picker with examples. Other such
@@ -769,7 +773,7 @@ function openPanel(title, source, path, { fields, extra } = {}) {
     drawBar();
     clearTimeout(drawSoon);
     drawSoon = setTimeout(() => { const keep = panel.scrollTop; draw(); panel.scrollTop = keep; }, 300);
-  }));
+  }, source));
   const note = sharedNote(source);
   panel.replaceChildren(
     el('header', {}, el('h2', {}, title), button(t('done'), null, closePanel, 've-primary')),
@@ -797,6 +801,10 @@ function openTextDialog(text, node) {
     drawSoon = setTimeout(draw, 300);
     drawBar();
   };
+  // A link's address keeps its window beside it; only another website opens in a new one.
+  const at = text.path.slice(0, -1);
+  const holder = def?.link ? getAt(dataOf(text.source), at) : null;
+  const windowChoice = !!holder && !!schemaAt(text.source, at)?.fields?.some((f) => f.name === NEW_WINDOW);
   let editor;
   if (rich) {
     editor = el('div', { className: 've-rich', contentEditable: 'true' });
@@ -805,20 +813,20 @@ function openTextDialog(text, node) {
     editor.addEventListener('paste', (event) => { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData.getData('text/plain')); });
   } else {
     editor = el('textarea', { value: text.value, rows: def?.widget === 'richtext' ? 10 : 4 });
-    editor.addEventListener('input', () => save(editor.value));
+    editor.addEventListener('input', () => {
+      if (windowChoice && !isWebLink(editor.value)) delete holder[NEW_WINDOW];
+      save(editor.value);
+    });
   }
   const owner = ownerOf(text.source, text.path);
   const note = sharedNote(text.source);
   panel.replaceChildren(
     el('header', {}, el('h2', {}, fieldText(def?.label) ?? t('text')), button(t('done'), null, closePanel, 've-primary')),
     ...(note ? [el('p', { className: 've-note' }, note)] : []),
-    ...(rich ? [formatBar(document, () => editor.dispatchEvent(new Event('input')), pickLink)] : []),
+    ...(rich ? [formatBar(document, () => editor.dispatchEvent(new Event('input')), (current, options) => pickLink(current, { ...options, source: text.source }))] : []),
     editor,
     ...(def?.link ? [el('p', {}, button(t('link.choose'), null, async () => {
-      const at = text.path.slice(0, -1);
-      const holder = getAt(dataOf(text.source), at);
-      const windowChoice = !!schemaAt(text.source, at)?.fields?.some((f) => f.name === NEW_WINDOW);
-      const picked = await pickLink(editor.value, { windowChoice, newWindow: !!holder?.[NEW_WINDOW] });
+      const picked = await pickLink(editor.value, { source: text.source, windowChoice, newWindow: !!holder?.[NEW_WINDOW] });
       if (picked) {
         if (windowChoice) { if (picked.newWindow) holder[NEW_WINDOW] = true; else delete holder[NEW_WINDOW]; }
         editor.value = picked.href;
@@ -936,28 +944,38 @@ function sectionTo(index, fn) {
 }
 
 // ---- Links ----
-// What a link can lead to from the entry being edited, in its language: the pages and posts there
-// (as the content names them), the documents among the media, and the places with a name (id) on
-// the page shown.
-function linkTargets() {
-  const l = languageOf(selection) ?? lang;
-  const pages = slugsIn('pages', l).map((slug) => ({ slug, title: titleOf('pages', slug, l) }));
+// What a link in `source` can lead to, in its language: the pages and posts there (named as the
+// build reads links from where the source is shown), the documents among the media, and the places
+// with a name (id) on the page shown.
+function linkTargets(source) {
+  const l = languageOf(source) ?? lang;
+  const prefix = langPrefix(l);
+  const [kind, slug] = String(source).split(':');
+  const addresses = siteAddresses({ site, theme, content: content(l), preview: true });
+  // Links in a page are read from the language's folder, on a post's page from its address.
+  let from = `${prefix}index.html`;
+  let file = kind === 'page' ? addresses.page(slug, l).file : null;
+  const data = isPost(source) && theme.renderPost && files.get(fileOf(source, l))?.data;
+  const own = data && addresses.post({ ...data, slug }, l, typeOf(source).name);
+  if (own) ({ key: from, file } = own);
+  const pages = slugsIn('pages', l).map((page) => ({ slug: page, title: titleOf('pages', page, l) }));
   const posts = Object.fromEntries(postTypes.map((type) => [type.name, slugsIn(type.name, l)
-    .map((slug) => ({ ...files.get(fileOf(`${postKind(type.name)}:${slug}`, l))?.data, slug }))]));
+    .map((post) => ({ ...files.get(fileOf(`${postKind(type.name)}:${post}`, l))?.data, slug: post }))]));
+  const postPrefix = Object.fromEntries(postTypes.map((type) => [type.name, postDir(l, type.name) === `${contentDir}/${type.name}` ? '' : prefix]));
   const documents = mediaFiles().filter((path) => !isImage(path)).sort().map((path) => ({ kind: 'document', value: path, label: path.split('/').pop(), note: t('link.documentNote') }));
   const anchors = [...doc.querySelectorAll('body [id]')].filter((node) => !node.id.startsWith('ve-')).map((node) => {
     const text = (node.querySelector('h1, h2, h3, h4, h5, h6, legend, label') ?? node).textContent.replace(/\s+/g, ' ').trim();
     return { kind: 'anchor', value: `#${node.id}`, label: text.slice(0, 60) || `#${node.id}`, note: t('link.anchorNote') };
   });
-  return [...entryTargets(theme, { pages, posts }, { page: t('link.pageNote') }).map((target) => ({ ...target, note: fieldText(target.note) })),
+  return [...entryTargets(theme, { pages, posts }, { prefix, postPrefix, from, file, page: t('link.pageNote') }).map((target) => ({ ...target, note: fieldText(target.note) })),
     ...documents, ...new Map(anchors.map((a) => [a.value, a])).values()];
 }
-// The link dialog (options: windowChoice, newWindow); while it is open, the text being edited on
-// the page stays as it is.
+// The link dialog for a link in `source` (options: windowChoice, newWindow); while it is open, the
+// text being edited on the page stays as it is.
 let linking = false;
-async function pickLink(current, options = {}) {
+async function pickLink(current, { source = selection, ...options } = {}) {
   linking = true;
-  try { return await chooseLink($('#ve-link'), { current, targets: linkTargets(), ...options }); } finally { linking = false; }
+  try { return await chooseLink($('#ve-link'), { current, targets: linkTargets(source), ...options }); } finally { linking = false; }
 }
 
 // ---- Adding sections ----

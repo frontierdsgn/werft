@@ -71,11 +71,14 @@ export function editableAsRich(value) {
   return markdown(toMarkdown(new DOMParser().parseFromString(html, 'text/html').body)) === html;
 }
 
-// The address, window and rel of each link in the HTML the Markdown `value` renders, in order.
+// The address, window and rel of each link in the HTML the Markdown `value` renders, in order. The
+// address is as written (Markdown renders "a b.pdf" as "a%20b.pdf").
 export function storedLinks(value) {
   const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const written = (href) => { try { return decodeURI(href); } catch { return href; } };
   return [...markdown(value).matchAll(/<a\b([^>]*)>/g)].map(([, attributes]) => Object.fromEntries(
-    [...attributes.matchAll(/([a-z-]+)="([^"]*)"/g)].filter(([, name]) => ['href', 'target', 'rel'].includes(name)).map(([, name, v]) => [name, decode(v)])));
+    [...attributes.matchAll(/([a-z-]+)="([^"]*)"/g)].filter(([, name]) => ['href', 'target', 'rel'].includes(name))
+      .map(([, name, v]) => [name, name === 'href' ? written(decode(v)) : decode(v)])));
 }
 
 // The page shows links as they lead from it (../kontakt/, a file not yet saved); while its text is

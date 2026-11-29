@@ -1,9 +1,9 @@
 // Feature links: an administrator links words of a rich text to a page, a phone number, an e-mail
 // address, another website (in a new window) and a document, with the keyboard alone in the link
 // dialog; a javascript: address is refused, also one already in a menu item, which then leads to a
-// website in a new window; Escape keeps a menu item's old address before the page is chosen. On the
-// page, an edit keeps the stored addresses and a link reopens as its page; a word on Danke is
-// linked there. After saving, the content stores what the build resolves and the pages link there.
+// website in a new window; Escape and Enter keep a menu item's old address, a typed page address
+// drops its new window, and the page is chosen. On the page, an edit keeps the stored addresses
+// and a link reopens as its page; a word on Danke is linked there. After saving, the content stores what the build resolves and the pages link there.
 //   node journeys/links.mjs <run-dir>
 import { journey, expect } from './lib.mjs';
 
@@ -133,23 +133,40 @@ try {
     await dialog(page).waitFor({ state: 'hidden' });
     expect(await address.inputValue() === 'https://www.beispiel.de/start', `menu item address is ${await address.inputValue()}`);
   });
-  await j.step('the menu item Kontakt: its old address stays on Escape, then the page is chosen', async (page) => {
+  await j.step('the menu item Kontakt: its old address stays on Escape and on Enter', async (page) => {
     await page.getByRole('navigation').getByRole('button', { name: /^Menüs/ }).click();
     await page.locator('summary').filter({ hasText: 'Kontakt' }).first().click();
     const address = page.getByRole('combobox', { name: 'Adresse', exact: true }).last();
     expect(await address.inputValue() === 'kontakt/', `menu item address is ${await address.inputValue()}`);
     const choose = page.getByRole('button', { name: 'Link auswählen …' }).last();
+    for (const key of ['Escape', 'Enter']) {
+      await choose.focus();
+      await page.keyboard.press('Enter');
+      await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
+      const now = await active(page);
+      expect(now.value === 'kontakt/', `the old address is shown as it is, focus on ${JSON.stringify(now)}`);
+      await page.keyboard.press(key);
+      await dialog(page).waitFor({ state: 'hidden' });
+      expect(await address.inputValue() === 'kontakt/', `${key} keeps the old address`);
+    }
+  });
+  await j.step('the menu item Kontakt: a typed page address drops its new window, then the page is chosen', async (page) => {
+    const address = page.getByRole('combobox', { name: 'Adresse', exact: true }).last();
+    const choose = page.getByRole('button', { name: 'Link auswählen …' }).last();
+    await address.fill('https://www.beispiel.de/kontakt');
     await choose.focus();
     await page.keyboard.press('Enter');
     await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
-    const now = await active(page);
-    expect(now.value === 'kontakt/', `the old address is shown as it is, focus on ${JSON.stringify(now)}`);
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    expect(await address.inputValue() === 'kontakt/', 'closing the dialog keeps the old address');
+    await address.fill('kontakt/');
     await choose.focus();
     await page.keyboard.press('Enter');
     await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
+    expect(!(await dialog(page).getByRole('checkbox', { name: 'In neuem Fenster öffnen' }).isChecked()), 'the typed page address left the new window on');
     await kind(page, 1, 'Seite oder Beitrag');
     await page.keyboard.type('Kontakt');
     await page.keyboard.press('Enter');
@@ -201,7 +218,7 @@ try {
     j.record('menus.json', JSON.stringify(menus, null, 2));
     j.record('git-log.txt', j.git('log', '-1', '--stat'));
     expect(start.sections[0].body === body, `the body is ${JSON.stringify(start.sections[0].body)}`);
-    expect(menus.main.items[1].url === 'kontakt.html', `the menu item is ${JSON.stringify(menus.main.items[1])}`);
+    expect(JSON.stringify(menus.main.items[1]) === '{"label":"Kontakt","url":"kontakt.html"}', `the menu item is ${JSON.stringify(menus.main.items[1])}`);
     expect(JSON.stringify(menus.main.items[0]) === '{"label":"Start","url":"https://www.beispiel.de/start","new_window":true}', `the menu item is ${JSON.stringify(menus.main.items[0])}`);
     expect(/^Ihre Nachricht ist angekommen\.\s\[Kontakt\]\(kontakt\.html\)$/.test(danke.sections[0].body), `the text on Danke is ${JSON.stringify(danke.sections[0].body)}`);
   });

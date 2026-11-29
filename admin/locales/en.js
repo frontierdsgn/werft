@@ -247,6 +247,7 @@ export default {
   'link.webHint': 'e.g. www.example.com or https://example.com/page',
   'link.webError': 'That is not the address of a website. It starts with https:// or www., e.g. www.example.com',
   'link.newWindow': 'Open in a new window',
+  'link.unsafe': 'A link cannot lead to this address.',
   'link.apply': 'Apply',
   'link.remove': 'Remove link',
   'field.markdownHint': '**bold**, *italic*, [link](address)',

@@ -5,7 +5,7 @@ import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
-import { NEW_WINDOW } from './links.js';
+import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
 
 const el = (tag, props = {}, ...children) => {
@@ -312,12 +312,16 @@ function control(field, holder, ctx, path, siblings = []) {
     case 'list': return listControl(field, holder, ctx, path);
     default: {
       const input = el('input', { type: 'text', value: current ?? '' });
-      input.addEventListener('input', () => set(input.value));
+      // Only another website opens in a new window.
+      const windowChoice = field.link && siblings.some((f) => f.name === NEW_WINDOW);
+      input.addEventListener('input', () => {
+        if (windowChoice && !isWebLink(input.value)) delete holder[NEW_WINDOW];
+        set(input.value);
+      });
       // A link's address is chosen in the link dialog; it can still be typed.
       const labelledInput = labelled(field, input);
       if (field.link) {
         const choose = el('button', { type: 'button', className: 've-button' }, t('link.choose'));
-        const windowChoice = siblings.some((f) => f.name === NEW_WINDOW);
         choose.addEventListener('click', async () => {
           const picked = await ctx.pickLink(input.value, { windowChoice, newWindow: !!holder[NEW_WINDOW] });
           if (picked) {
