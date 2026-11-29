@@ -3,6 +3,7 @@
 // calls onChange after every change.
 import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
+import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { t, fieldText } from './i18n.js';
 
@@ -190,6 +191,66 @@ function control(field, holder, ctx, path) {
       draw();
       return labelled(field, group);
     }
+    case 'embed': {
+      const allowed = allowedProviders(ctx.embeds, field.providers);
+      const names = allowed.map((p) => p.label).join(', ');
+      const input = el('input', { type: 'text', value: current?.url ?? '', autocomplete: 'off', spellcheck: false });
+      const badge = el('small', { className: 've-hint' });
+      const clear = el('button', { type: 'button', className: 've-tool' }, t('embed.clear'));
+      const status = el('div', { className: 've-actions-row', hidden: true }, badge, clear);
+      const error = el('p', { className: 've-error', role: 'alert' });
+      const showResolved = (resolved) => {
+        badge.textContent = resolved ? t('embed.recognized', { provider: resolved.label }) : '';
+        status.hidden = !resolved;
+      };
+      const setError = (message) => {
+        error.textContent = message;
+        if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+      };
+      const apply = (rawText) => {
+        const trimmed = rawText.trim();
+        if (!trimmed) {
+          set(undefined);
+          showResolved(null);
+          setError('');
+          return;
+        }
+        if (!allowed.length) {
+          showResolved(null);
+          setError(t('embed.noProviders'));
+          return;
+        }
+        const parsed = parseEmbed(trimmed, ctx.embeds, field.providers);
+        if (parsed.ok) {
+          if (trimmed.includes('<')) input.value = parsed.value.url;
+          set(parsed.value);
+          showResolved(parsed.resolved);
+          setError('');
+        } else {
+          showResolved(null);
+          setError(parsed.reason === 'https'
+            ? t('embed.httpsOnly')
+            : parsed.reason === 'notEmbeddable'
+              ? t('embed.notEmbeddable', { provider: parsed.provider })
+              : t('embed.unsupported', { providers: names }));
+        }
+      };
+      if (current && typeof current === 'object' && (current.provider || current.url)) {
+        const resolved = resolveEmbed(current, ctx.embeds, field.providers);
+        if (resolved) showResolved(resolved);
+        else setError(allowed.length ? t('embed.unsupported', { providers: names }) : t('embed.noProviders'));
+      }
+      input.addEventListener('input', () => apply(input.value));
+      clear.addEventListener('click', () => {
+        input.value = '';
+        apply('');
+        input.focus();
+      });
+      const hint = field.hint ?? (allowed.length ? t('embed.hint', { providers: names }) : t('embed.noProviders'));
+      const wrap = labelled({ ...field, hint }, input);
+      wrap.append(status, error);
+      return wrap;
+    }
     case 'focus': {
       // The point of the image that stays visible when the theme crops it: a click on the image
       // or the arrow keys set it, stored as "x% y%" for object-position.
@@ -272,6 +333,7 @@ function summaryOf(def, item, ctx) {
       const v = value?.[field.name];
       if (v == null || v === '' || field.name === 'id') continue;
       if (field.widget === 'relation') return [v].flat().map((one) => ctx.choices(field.collection).find((o) => o.value === one)?.label ?? plain(one)).join(', ');
+      if (field.widget === 'embed' && v?.provider) return providersOf(ctx.embeds)[v.provider]?.label ?? plain(v.provider);
       if (['string', 'text', 'richtext', undefined].includes(field.widget) && typeof v === 'string' && plain(v)) return plain(v);
       if (field.widget === 'object') { const f = first(field.fields, v); if (f) return f; }
       if (field.widget === 'list' && Array.isArray(v)) {

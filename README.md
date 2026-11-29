@@ -306,7 +306,8 @@ show every part.
      [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings);
      the feed lists the first.
    - `ctx` offers `settings`, `menu(id)`, `image(src)` (with width and height), `img(image, options)`
-     (a responsive `<img>`, see [Images](#images)), `posts()`, `form(slug)`, `organization()`,
+     (a responsive `<img>`, see [Images](#images)), `file(value)` (see [Files](#files)),
+     `embed(value, options)` (see [Embeds](#embeds)), `posts()`, `form(slug)`, `organization()`,
      `md()`, `inline()`. `posts()` returns the published posts newest first by their date, posts
      without a date last by slug; `posts({ slugs })` returns the named posts in that order, and
      `limit` cuts the list. The admin lists posts newest first too. `posts({ type })` lists another
@@ -1002,6 +1003,80 @@ const file = ctx.file(section.download);
 return file ? ctx.html`<a href="${file.src}" download>${file.title}</a>` : ctx.html``;
 ```
 
+### Embeds
+
+Maps, videos and booking widgets load third-party content only after the visitor consents
+([embeds.js](lib/embeds.js)). Before the visitor clicks, the page contains only a neutral
+placeholder and makes no request to the provider (no `<iframe>`, script, image, font or
+preconnect).
+
+Themes declare a field with `fields.embed(name, label, { providers })`, where `providers` is an
+optional list of allowed provider IDs (omitted: all built-in and theme-defined providers). In the
+editor, editors paste a link or embed code; werft checks the address against the allowed providers,
+accepts only `https://`, and stores `{ provider, url }`, never arbitrary HTML. `werft check`
+validates stored embed values against the field's allowed providers and rules.
+
+```js
+fields.embed('map', 'Karte', { providers: ['openstreetmap', 'google-maps'] })
+```
+
+In a block or page template, `ctx.embed(value, options)` takes a stored `{ provider, url }` value,
+renders the placeholder (or empty markup when unset or invalid) and loads `_werft/embed.js` once
+the build includes at least one embed:
+
+```js
+ctx.embed(section.map, { title: 'Anfahrtskarte' })
+```
+
+- Options: `title` (accessible label for the placeholder region and the loaded `<iframe>`, default:
+  the provider's name), `text` (notice text), `button` (default `Inhalt von <provider> laden`),
+  `link` (fallback link text, default `Bei <provider> öffnen`), `remember` (`false` to omit the
+  per-visit option, or custom label text), and `class` (added to `werft-embed`).
+- Neutral markup for the theme to style: `<div class="werft-embed" role="region" aria-label="…">`
+  with `<p class="werft-embed-text">`, optional `<label class="werft-embed-remember"><input type="checkbox">`,
+  `<div class="werft-embed-actions">` holding `<button type="button" class="werft-embed-button">` and
+  the plain fallback `<a class="werft-embed-link" href="…" rel="noopener noreferrer">`. After
+  consent, the wrapper gains `werft-embed-loaded` and holds `<iframe class="werft-embed-frame">`
+  together with the fallback link. Works with keyboard only, without JavaScript frameworks, on
+  static hosting, and without JavaScript (via the plain link).
+- If the visitor ticks the optional "für diesen Besuch immer laden" checkbox before clicking,
+  `_werft/embed.js` stores the provider ID in `sessionStorage` (`werft-embed-consent`) so other
+  embeds of that provider load automatically during the same browser tab visit.
+- A site that sets a `Content-Security-Policy` in `werft.config.js` must allow each embed
+  provider's frame host in `frame-src`.
+
+#### Built-in providers
+
+| Provider ID | Label | Notes |
+|---|---|---|
+| `openstreetmap` | OpenStreetMap | `export/embed.html` embed URLs and `#map=zoom/lat/lon` share links |
+| `google-maps` | Google Maps | `/maps/embed?pb=…`, Embed API `/maps/embed/v1/…`, place and query links |
+| `youtube` | YouTube | `youtube.com`, `youtu.be`, `youtube-nocookie.com`, shorts; embeds via `youtube-nocookie.com` |
+| `vimeo` | Vimeo | `vimeo.com` and `player.vimeo.com` (including unlisted hashes); embeds with `dnt=1` |
+| `calendly` | Calendly | `calendly.com/<user>` links and inline widget `data-url` snippets |
+| `cal-com` | Cal.com | `cal.com`, `cal.eu`, `app.cal.com`, `app.cal.eu` |
+| `doctolib` | Doctolib | `partners.doctolib.de`, `partners.doctolib.fr`, `partners.doctolib.it` embed addresses |
+| `opentable` | OpenTable | `opentable.*` `/widget/reservation/loader` and `/widget/reservation/canvas` widgets (single and multi-restaurant) |
+
+#### Adding providers in a theme
+
+A theme adds or overrides providers in `theme.embeds` (keyed by provider ID):
+
+```js
+embeds: {
+  booking: {
+    label: 'Terminbuchung',
+    match: /^https:\/\/booking\.example\.org\/([a-z0-9-]+)$/i, // RegExp or (url) => match
+    embed: (url, match) => `https://booking.example.org/embed/${match[1]}`, // default: url.href
+    link: (url) => url.href, // optional fallback link (default: url.href)
+    allow: '',               // optional iframe allow attribute
+  },
+},
+```
+
+werft enforces `https://` without embedded credentials on both the input address and every `embed`
+and `link` address returned by a provider.
+
 ### Sign-in
 
 The gateway slows down password guessing ([throttle.js](gateway/throttle.js)). Each attempt counts
@@ -1382,9 +1457,12 @@ record. Providers and mailboxes still receive e-mail as described under [Persona
 
 ### Personal data
 
-werft sets no cookies for public pages or form submissions. The built-in editor loads its own
-assets and libraries from the editor's host and uses the system font. A site's theme, preview
-content or hosting settings can add external requests or cookies.
+werft sets no cookies for public pages or form submissions. [Embeds](#embeds) load nothing from
+third parties until the visitor consents; if the visitor ticks the optional per-visit checkbox,
+`_werft/embed.js` keeps the consented provider IDs in `sessionStorage` (`werft-embed-consent`)
+until the browser tab closes. The built-in editor loads its own assets and libraries from the
+editor's host and uses the system font. A site's theme, preview content or hosting settings can add
+external requests or cookies.
 
 #### On every gateway
 

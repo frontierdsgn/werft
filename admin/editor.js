@@ -741,7 +741,7 @@ const isPatternExpired = (slug) => {
   return !!data && isExpired(data);
 };
 const formContext = (onChange) => ({
-  onChange, pickImage, pickFile, mediaURL, isPatternExpired,
+  onChange, pickImage, pickFile, mediaURL, isPatternExpired, embeds: theme.embeds,
   suggest: (field) => (field.name === 'url' ? slugsIn('pages').map((slug) => ({ value: `${slug}.html`, label: titleOf('pages', slug) })) : []),
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: a section from the picker with examples. Other such
