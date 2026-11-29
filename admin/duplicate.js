@@ -5,6 +5,7 @@
 export function duplicatePage(page, title) {
   const copy = { ...structuredClone(page), title, status: 'draft' };
   delete copy.publish_date;
+  delete copy.unpublish_date;
   if (copy.seo && typeof copy.seo === 'object') {
     delete copy.seo.title;
     if (!Object.keys(copy.seo).length) delete copy.seo;

@@ -71,6 +71,7 @@ export default {
   'status.pending': 'Pending review',
   'status.published': 'Published',
   'status.scheduled': 'Scheduled',
+  'status.expired': 'Expired',
   'status.draftHelp': 'Only visible here in the admin. Visitors to the website do not see it.',
   'status.pendingHelp': 'Waiting for approval.',
   'status.publishedHelp': 'Visible to all visitors as soon as you save.',
@@ -595,4 +596,6 @@ export const fields = {
   Veröffentlicht: 'Published',
   'Veröffentlichen am': 'Publish on',
   'Leer: sofort. Ein Datum in der Zukunft plant die Veröffentlichung.': 'Empty: at once. A date in the future schedules publishing.',
+  'Ausblenden am': 'Hide on',
+  'Leer: bleibt sichtbar. Ab diesem Zeitpunkt nicht mehr auf der Website.': 'Empty: stays visible. Hidden from the website from this time on.',
 };
