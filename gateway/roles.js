@@ -6,16 +6,14 @@
 //   author         their own posts, published or not, and uploading media
 //   contributor    their own posts as draft or pending review; no publishing, no uploads
 
+import { mediaType } from '../lib/media.js';
+
 export const ROLES = {
   administrator: { label: 'Administrator' },
   editor: { label: 'Redakteur' },
   author: { label: 'Autor' },
   contributor: { label: 'Mitarbeiter' },
 };
-
-// File types that count as media. Anything else (HTML, SVG, scripts) would run on the admin's origin
-// when opened, so only administrators may put it into a media folder.
-const MEDIA_TYPES = /\.(jpe?g|png|gif|webp|avif|pdf|mp4|webm|mp3|m4a|ogg)$/i;
 
 // What a repository path holds, relative to the site directory. The content of a language other
 // than the default (content/<lang>/…) is what the same path in the default language holds. Posts of
@@ -29,7 +27,8 @@ export function classify(path, { contentDir = 'content', postType, postTypes = p
   if (path.startsWith(`${contentDir}/settings/`)) return 'structure';
   if (postTypes.some((t) => path.startsWith(`${contentDir}/${t}/`))) return 'post';
   if (['pages', 'patterns', 'forms', ...taxonomies].some((d) => path.startsWith(`${contentDir}/${d}/`))) return 'content';
-  if (mediaDirs.some((d) => path.startsWith(`${d}/`)) && MEDIA_TYPES.test(path)) return 'media';
+  // Active file types (HTML, SVG, scripts) are code even inside a media directory.
+  if (mediaDirs.some((d) => path.startsWith(`${d}/`)) && mediaType(path)) return 'media';
   return 'code';
 }
 

@@ -1,11 +1,38 @@
 // The static build: files it writes beside the pages.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build, createContext } from '../lib/build.js';
+import { build, createContext, fields } from '../lib/index.js';
 
 const memoryStore = (files) => ({
   list: async (dir) => Object.keys(files).filter((p) => p.startsWith(`${dir}/`)).map((p) => p.slice(dir.length + 1)),
   readText: async (path) => { if (!(path in files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' }); return files[path]; },
+});
+
+test('themes can publish a file field as a download on a nested page', async () => {
+  const field = fields.file('download', 'Download', { accept: 'application/pdf', poster: true });
+  assert.deepEqual(field, { name: 'download', label: 'Download', widget: 'file', accept: 'application/pdf', poster: true });
+  const pdf = 'assets/files/guide.pdf';
+  const poster = 'assets/img/cover.jpg';
+  const document = '%PDF-1.4';
+  const store = memoryStore({
+    'content/pages/downloads.json': JSON.stringify({ download: { src: `/site/${pdf}`, title: 'Guide', size: 1, type: 'application/octet-stream', poster: `/site/${poster}` } }),
+    [pdf]: document,
+    'assets/files/ignore.html': '<p>not a document</p>',
+  });
+  store.readBytes = async () => assert.fail('document bytes should not be needed when the store supplies file sizes');
+  store.size = async (path) => (await store.readText(path)).length;
+  const theme = { renderPage(page, ctx) {
+    const file = ctx.file(page.download);
+    assert.equal(ctx.file(), undefined);
+    assert.deepEqual(file, { src: `../${pdf}`, title: 'Guide', size: document.length, type: 'application/pdf', poster });
+    assert.deepEqual(ctx.file(pdf), { src: `../${pdf}`, title: 'guide.pdf', size: document.length, type: 'application/pdf' });
+    return ctx.html`<a href="${file.src}" download>${file.title}</a>`;
+  } };
+  const { files, copies } = await build({ site: { base: 'site', mediaDirs: ['assets/img', 'assets/files'] }, theme, store });
+  const text = (path) => files.find((f) => f.path === `site/${path}`).text;
+  assert.equal(text('downloads/index.html'), `<a href="../${pdf}" download>Guide</a>`);
+  assert.deepEqual(JSON.parse(text('_werft/media.json')), { [pdf]: { type: 'application/pdf', size: document.length } });
+  assert.ok(copies.some(({ from, to }) => from === 'assets/files' && to === 'site/assets/files'));
 });
 
 test('redirects with * work on Cloudflare and on Apache', async () => {

@@ -39,6 +39,13 @@ export default {
   formFields: [string('title', 'Titel'), string('button', 'Text der Schaltfläche')],
   blocks: {
     text: { label: 'Text', fields: [string('heading', 'Überschrift'), markdown('body', 'Text')], render: (s, ctx) => ctx.html`<section class="text"><h2>${s.heading}</h2>${ctx.md(s.body)}</section>` },
+    download: {
+      label: 'Download', fields: [fields.file('file', 'Dokument', { accept: '.pdf' })],
+      render: (s, ctx) => {
+        const file = ctx.file(s.file);
+        return file ? ctx.html`<section><a href="${file.src}" download>${file.title}</a></section>` : ctx.html``;
+      },
+    },
     form: {
       label: 'Formular', fields: [relation('form', 'Formular', 'forms')],
       render: (s, ctx) => {
@@ -55,7 +62,7 @@ EOF
   printf 'body{font-family:sans-serif}\n' > "$site/theme/static/style.css"
   printf '{"title":"Start","status":"published","sections":[{"type":"text","heading":"Willkommen","body":"Das ist die **Startseite**."}]}\n' > "$site/content/pages/index.json"
   printf '{"title":"Kontakt","status":"published","sections":[{"type":"form","form":"anfrage"}]}\n' > "$site/content/pages/kontakt.json"
-  printf '{"title":"Danke","status":"published","sections":[{"type":"text","heading":"Danke","body":"Ihre Nachricht ist angekommen."}]}\n' > "$site/content/pages/danke.json"
+  printf '{"title":"Danke","status":"published","sections":[{"type":"text","heading":"Danke","body":"Ihre Nachricht ist angekommen."},{"type":"download"}]}\n' > "$site/content/pages/danke.json"
   printf '{"title":"Nicht gefunden","status":"published","sections":[]}\n' > "$site/content/pages/404.json"
   printf '{"title":"Anfrage","button":"Anfrage senden","receive":true}\n' > "$site/content/forms/anfrage.json"
   printf '{"title":"Newsletter","button":"Abonnieren"}\n' > "$site/content/forms/newsletter.json"

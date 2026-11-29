@@ -285,6 +285,7 @@ body:has(#ve-panel:not([hidden])) #ve-stage{margin-right:380px}
 .ve-thumb-frame iframe{position:absolute;left:0;top:0;width:1200px;height:750px;border:0;transform-origin:0 0;transform:scale(var(--ve-scale,.18));pointer-events:none}
 .ve-upload{display:inline-flex!important;flex-direction:row!important;align-items:center;cursor:pointer;margin:8px 0;position:relative}
 .ve-upload input{position:absolute;opacity:0;width:1px;height:1px}
+.ve-upload[hidden]{display:none!important}
 .ve-upload:focus-within{outline:3px solid #d9a521;outline-offset:2px}
 .ve-media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:10px}
 .ve-media-item{display:flex;flex-direction:column;gap:4px;border:3px solid transparent;background:none;border-radius:10px;padding:4px;cursor:pointer;text-align:left}

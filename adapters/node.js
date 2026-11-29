@@ -4,6 +4,7 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { mediaType } from '../lib/media.js';
 import { buildToDisk, loadSite } from '../lib/node.js';
 import { createGateway, gatewaySite } from '../gateway/core.js';
 import { gitStorage } from '../gateway/storage/git.js';
@@ -11,7 +12,7 @@ import { mailFromEnv } from '../gateway/mail.js';
 import { smtpFromEnv } from '../gateway/mail-smtp.js';
 import { devReload } from './dev.js';
 
-const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', xml: 'application/xml', woff2: 'font/woff2', pdf: 'application/pdf', map: 'application/json', webmanifest: 'application/manifest+json' };
+const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', xml: 'application/xml', woff2: 'font/woff2', map: 'application/json', webmanifest: 'application/manifest+json' };
 
 async function toRequest(req, origin) {
   const chunks = [];
@@ -40,7 +41,7 @@ async function serveFile(res, outDir, pathname, status = 200, inject) {
     }
     const ext = path.extname(file).slice(1).toLowerCase();
     const data = await fs.readFile(file);
-    res.writeHead(status, { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    res.writeHead(status, { 'content-type': mediaType(file) ?? TYPES[ext] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(inject && ext === 'html' ? inject(file, data.toString()) : data);
     return true;
   } catch (error) {

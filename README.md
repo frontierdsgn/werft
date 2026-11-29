@@ -71,7 +71,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 | Pages and posts | Pages built from sections (the theme's blocks), plus the theme's post types (e.g. news and events), each in the sidebar, and its taxonomies (categories, tags) under "Weitere Inhalte"; a post's terms are boxes to tick (see [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings)). Add, delete, reorder sections. "Seite duplizieren" (in a page's settings and at the end of its form) copies a page in the language being edited as a draft under a new title and address, without its publishing date and SEO title. "Adresse" in a page's settings changes its address and the page it sits below ("Unter der Seite", see [Addresses](#addresses)); administrators only, since it adds redirects: in one save the page and its translations are renamed, links in the content follow, every published page whose address changed (the page and those below it) redirects from its old address, and what still names the old address (a full URL) is listed. The sidebar shows pages below their parent page. |
 | Draft, pending review, publish, schedule | Status per entry; a publish date in the future schedules it (see [Scheduling](#scheduling)). Contributors are offered only "Entwurf" and "Zur Prüfung"; when the gateway refuses a change for the editor's role, the admin says so instead of "try again later". |
 | Visual editing, preview | Two views of the same [editor](#editor), switched at the top of the sidebar: "Formular" shows the fields beside a live preview rendered by the site's own theme (a click on a section in the preview opens it in the form); "Auf der Seite" edits on the page itself. A post without a page of its own (no `renderPost` in the theme) is previewed marked on the page that lists it, else alone in the theme's listing section, else as a card of its fields. |
-| Media library, alt text | "Bilder": all images with where each is used, searchable by file name, alternative text and page, and filtered to unused images or images used without alternative text (marked "Ohne Alternativtext auf: …"); upload several at once, "Ersetzen" swaps an image for a new upload everywhere the editor may change (the old file stays while anything else still names it), delete only unused ones (replace and delete: Administrator, Redakteur). Large photos are scaled down before they are saved (see [Images](#images)). Images are fields with file, alt text, caption and focal point. |
+| Media library, alt text | "Bilder und Dateien" lists [images and documents](#files) with where each is used. Search by file name, alternative text and page, or filter by unused files or images without alternative text ("Ohne Alternativtext auf: …"). |
 | Menus, site settings, SEO | Menu locations the theme declares; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
 | Revisions | Every save is a git commit. "Frühere Versionen" under each entry compares a version with the current one by content and brings it back as an unsaved change. "Gelöschte Inhalte" (under "Weitere Inhalte", administrators and editors) lists pages, posts, patterns and forms deleted in the last 30 (on request 100) commits that changed the content, and brings one back as it was last saved, a page or post as a draft, as an unsaved change. |
 | Reusable blocks | Patterns: sections shared by several pages. |
@@ -80,9 +80,9 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 ### Editor
 
 `/admin` is one app. The sidebar lists everything that can be edited (pages, the theme's post types,
-site settings, menus, images, form submissions, users; patterns, forms and redirects folded under "Weitere Inhalte")
+site settings, menus, media, form submissions, users; patterns, forms and redirects folded under "Weitere Inhalte")
 and is the same in both views. Its search ("Suchen …") finds pages, posts, patterns and forms by
-their titles and texts in the language being edited, and images by name, ignoring case and accents;
+their titles and texts in the language being edited, and media files by name, ignoring case and accents;
 Enter opens the first match, Escape ends the search. A switch at its top changes the view; the editor remembers the last
 one, and unsaved changes, undo and "Speichern" carry over between them.
 
@@ -110,7 +110,7 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
 - Unsaved changes are also kept in the browser (its local storage, per user, site and branch), so
   a closed tab or a crash does not lose them. When the admin opens again on that browser, it offers
   "Wiederherstellen", "Verwerfen" or "Später" and names entries someone saved since; restoring
-  replaces those with the kept changes, as unsaved changes. New images too large for the browser's
+  replaces those with the kept changes, as unsaved changes. New uploads too large for the browser's
   storage are not kept, and the message says so. "Abmelden" removes them from the browser.
 
 How "Auf der Seite" finds the content on the page ([visual-map.js](admin/visual-map.js)): it renders
@@ -796,6 +796,33 @@ field out. Picking another image for the field removes the point.
 `ctx.image(src)` (a path or a picture field) gives the same as data: `width`, `height`, `variants`
 (`{ src, width, height, type }`), `srcset` and `sources` (`{ type, srcset }`), with addresses that
 work from the page being rendered. The editor's preview shows the originals.
+
+### Files
+
+"Bilder und Dateien" accepts images, PDF, MP4, WebM, MP3, M4A and OGG. Upload several at once to
+the first configured media directory or pick a file from any configured media directory in a
+file field. Documents show their filename, format, size and where they are used. Administrators
+and editors can replace a document with another of the same format. "Ersetzen" updates references
+in the content they may change, and removes the old file on save once no content names it. They
+can also delete an unused file directly. Authors can upload files and contributors can choose
+existing files for their own posts.
+
+Themes declare a field such as `fields.file('download', 'Download', { accept: '.pdf' })`. The
+optional `accept` string matches extensions, MIME types or groups such as `video/*`, separated by
+commas. It limits both picking and uploading in that field. The field stores
+`{ src, title, size, type }` with the site path, editable link text, size in bytes and MIME type.
+With `poster: true`, a field for video or audio also lets the editor pick a preview image, saved
+as a path in `poster`. The theme decides how to display it.
+
+`ctx.file(section.download)` gives the same fields with `src` ready to use in a link. Current size
+and MIME type come from the media index when available. It returns `undefined` for an empty
+field and also accepts a plain media path. A theme can use `ctx.url(file.poster)` for a video
+poster or `ctx.img(file.poster)` for an image beside an audio player.
+
+```js
+const file = ctx.file(section.download);
+return file ? ctx.html`<a href="${file.src}" download>${file.title}</a>` : ctx.html``;
+```
 
 ### Sign-in
 
