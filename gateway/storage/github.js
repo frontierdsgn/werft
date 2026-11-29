@@ -186,7 +186,7 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   async function runs(workflow, sha, branch) {
     const query = new URLSearchParams({ head_sha: sha, ...(branch && { branch }), per_page: '10' });
     const { data } = await gh(`/actions/workflows/${encodeURIComponent(workflow)}/runs?${query}`, { credentials: auth.actions ?? auth });
-    return data.workflow_runs.filter((r) => !String(r.event).startsWith('pull_request')).map((r) => ({ id: r.id, status: r.status, conclusion: r.conclusion, url: r.html_url }));
+    return data.workflow_runs.filter((r) => !String(r.event).startsWith('pull_request')).map((r) => ({ id: r.id, status: r.status, conclusion: r.conclusion, url: r.html_url, createdAt: r.created_at }));
   }
   async function failure(id) {
     const { data } = await gh(`/actions/runs/${id}/jobs?filter=latest`, { credentials: auth.actions ?? auth });

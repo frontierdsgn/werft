@@ -119,6 +119,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
     storage, secret, branch, tickKey, allowLogMail: dev,
     turnstileSecret: process.env.TURNSTILE_SECRET_KEY || undefined,
     mail: mailFromEnv(process.env, { fallback: mail, log, drivers: { smtp: smtpFromEnv } }),
+    alertTo: process.env.WERFT_ALERT_TO || undefined,
     site: gatewayConfig,
     render,
     onCommit: (commit) => {
@@ -136,17 +137,21 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
     try { return JSON.parse(await fs.readFile(path.join(outDir, render.site.base ?? '', '_werft/build.json'), 'utf8')).redirects ?? []; } catch { return []; }
   };
 
+  // Links in e-mails lead to the listening address on werft dev; otherwise (werft serve, behind
+  // a proxy) to the site setting url, never to a Host header someone sent.
+  const localOrigin = () => {
+    if (!dev) return undefined;
+    const own = ['0.0.0.0', '::'].includes(host) ? 'localhost' : host;
+    return `http://${own.includes(':') ? `[${own}]` : own}:${server.address().port}`;
+  };
+
   const server = http.createServer(async (req, res) => {
     try {
       const origin = `http://${req.headers.host ?? `${host}:${port}`}`;
       const url = new URL(req.url, origin);
       if (live && live.handle(req, res, url.pathname)) return;
       if (url.pathname.startsWith('/api/werft')) {
-        // Links in e-mails lead to the listening address on werft dev; otherwise (werft serve, behind
-        // a proxy) to the site setting url, never to a Host header someone sent.
-        const own = ['0.0.0.0', '::'].includes(host) ? 'localhost' : host;
-        const local = dev && `http://${own.includes(':') ? `[${own}]` : own}:${server.address().port}`;
-        const response = await gateway(await toRequest(req, origin), { address: req.socket.remoteAddress, origin: local || undefined });
+        const response = await gateway(await toRequest(req, origin), { address: req.socket.remoteAddress, origin: localOrigin() });
         return send(res, response ?? new Response('Not found', { status: 404 }));
       }
       const redirect = (await redirects()).find((r) => r.from === url.pathname);
@@ -168,6 +173,6 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
     }
   });
   await new Promise((resolve) => server.listen(port, host, resolve));
-  const timer = tickMinutes > 0 && setInterval(() => gateway(new Request(`http://${host}:${port}/api/werft/tick?key=${tickKey}`)).catch(() => {}), tickMinutes * 60000);
+  const timer = tickMinutes > 0 && setInterval(() => gateway(new Request(`http://${host}:${port}/api/werft/tick?key=${tickKey}`), { origin: localOrigin() }).catch(() => {}), tickMinutes * 60000);
   return { server, rebuild, close: () => { if (timer) clearInterval(timer); if (live) live.close(); server.close(); }, url: `http://${host}:${port}` };
 }

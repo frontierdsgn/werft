@@ -32,6 +32,8 @@
 //   WERFT_MAIL, WERFT_MAIL_FROM  optional, the e-mail driver and sender (see gateway/mail.js)
 //   WERFT_MAIL_KEY     the mail provider's API key or token (secret); WERFT_MAIL_ACCOUNT the
 //                      Cloudflare account ID for WERFT_MAIL=cloudflare
+//   WERFT_ALERT_TO     optional, additional e-mail addresses (comma-separated) notified when a
+//                      save or scheduled entry did not go live
 //
 // Bindings (Pages project settings → Functions):
 //   WERFT_KV           optional KV namespace; failed sign-ins then count across all isolates
@@ -67,6 +69,7 @@ export function pagesFunction({ site, theme, fetch: request = (...args) => fetch
       tickKey: env.WERFT_TICK_KEY || undefined,
       turnstileSecret: env.TURNSTILE_SECRET_KEY || undefined,
       mail: mailFromEnv(env, { fetch: request }),
+      alertTo: env.WERFT_ALERT_TO || undefined,
       throttleStore: env.WERFT_KV && {
         get: (key) => env.WERFT_KV.get(key, 'json'),
         // KV keeps a key for at least 60 seconds.

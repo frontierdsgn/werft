@@ -40,6 +40,7 @@ import { matchesMediaType, mediaMaxBytes, mediaType, MAX_SAVE_BYTES } from '../l
 import { menuFields, siteFields } from '../lib/schema.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
+import { isAddress } from './mail.js';
 
 const PREFIX = '/api/werft';
 const ACCESS_TTL = 12 * 3600;
@@ -47,7 +48,9 @@ const REFRESH_TTL = 30 * 24 * 3600;
 const DEVICE_TTL = 365 * 24 * 3600;
 export const SESSIONS_BRANCH = 'werft-sessions';
 const SESSIONS_FILE = '.werft/sessions.json';
+const ALERTS_FILE = '.werft/alerts.json';
 const SESSIONS_CHECK = 60 * 1000;
+const MAX_ALERTS = 50;
 const COOKIE = 'werft_refresh';
 
 const encoder = new TextEncoder();
@@ -75,6 +78,7 @@ export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: 
 //   onCommit?(commit), onTick?({ due, head }) (due: the slugs, head: the branch's commit), tickKey?, maxFiles? (per save), now?(),
 //   turnstileSecret? (forms need Cloudflare Turnstile), fetch? (for Turnstile),
 //   mail? (an e-mail driver from mail.js; without it the gateway sends no e-mail),
+//   alertTo? (additional e-mail addresses for not-live alerts, e.g. from WERFT_ALERT_TO),
 //   throttleStore? (failed sign-ins shared between processes, see throttle.js),
 //   render? ({ site, theme }: the site's configuration and theme, for preview links),
 //   lastBuild?(url) (when the live build was made), live?(url) (its _werft/build.json),
@@ -88,12 +92,13 @@ export function createGateway(options) {
   const { storage, secret, branch = 'main', site, onCommit, onTick, mail = null } = options;
   const now = options.now ?? (() => Date.now());
   const maxMedia = mediaMaxBytes(site);
+  const extraAlerts = [options.alertTo ?? []].flat().flatMap((v) => String(v).split(/[\s,;]+/)).filter(isAddress);
   if (!secret || secret.length < 32) throw new Error('WERFT_SECRET must be set to at least 32 characters.');
 
   // Users are read from the branch head; cached per head commit.
   let usersCache = { sha: null, users: [] };
-  async function loadUsers() {
-    const { sha } = await storage.head(branch);
+  async function loadUsers(sha) {
+    sha ??= (await storage.head(branch)).sha;
     if (usersCache.sha !== sha) {
       const bytes = await storage.read(sha, USERS_FILE);
       usersCache = { sha, users: parseUsers(bytes && decoder.decode(bytes)) };
@@ -131,6 +136,43 @@ export function createGateway(options) {
         return;
       } catch (e) {
         if (e.status !== 409 || attempt === 3) throw e;
+      }
+    }
+  }
+
+  // ---- Alerts ----
+  // Kept in .werft/alerts.json on werft-sessions, separate from sessionsCache and .werft/sessions.json
+  // so alert reads and writes never touch authentication state.
+  let alertsCache = { sha: undefined, alerts: {} };
+  const keepAlerts = (alerts) => Object.fromEntries(Object.entries(alerts ?? {}).sort((a, b) => b[1] - a[1]).slice(0, MAX_ALERTS));
+  async function loadAlerts() {
+    const sha = await storage.head(SESSIONS_BRANCH).then((h) => h.sha, (e) => { if (e.status === 404) return null; throw e; });
+    if (sha === alertsCache.sha) return alertsCache;
+    const bytes = sha && await storage.read(sha, ALERTS_FILE);
+    const data = bytes ? JSON.parse(decoder.decode(bytes)) : {};
+    alertsCache = { sha, alerts: data.alerts ?? {} };
+    return alertsCache;
+  }
+
+  // Records a stopped commit on werft-sessions before sending its alert, so two concurrent ticks
+  // or isolates cannot both send. Returns true only for the caller whose commit won.
+  async function claimAlert(key, current) {
+    if (alertsCache.alerts[key]) return false;
+    for (let attempt = 1; ; attempt++) {
+      const { sha, alerts } = attempt === 1 && current ? current : await loadAlerts();
+      if (alerts[key]) return false;
+      const next = { alerts: keepAlerts({ ...alerts, [key]: now() }) };
+      try {
+        const result = await storage.commit({
+          branch: SESSIONS_BRANCH, parent: sha,
+          message: `Hinweis vermerkt: ${key.slice(0, 12)}`,
+          author: { name: 'werft', email: 'werft@werft.invalid' },
+          changes: [{ path: ALERTS_FILE, data: encoder.encode(`${JSON.stringify(next, null, 2)}\n`) }],
+        });
+        alertsCache = { sha: result.sha, alerts: next.alerts };
+        return true;
+      } catch (e) {
+        if (e.status !== 409 || attempt === 5) throw e;
       }
     }
   }
@@ -544,11 +586,11 @@ export function createGateway(options) {
   // The admin's address, at the root of the host whatever the site's base (the build puts it at
   // <output>/<admin>/): on the origin the host vouches for, else on that of the site's own address
   // (the site setting `url`), else none.
-  async function adminLink(origin) {
+  async function adminLink(origin, sha) {
     if (site.admin === false) return null;
     const dir = `/${site.admin ?? 'admin'}/`;
-    const bytes = await storage.read((await storage.head(branch)).sha, `${site.contentDir}/settings/site.json`);
     if (origin) return `${origin}${dir}`;
+    const bytes = await storage.read(sha ?? (await storage.head(branch)).sha, `${site.contentDir}/settings/site.json`);
     const url = (() => { try { return JSON.parse(decoder.decode(bytes)).url; } catch { return null; } })();
     return /^https?:\/\//.test(url ?? '') ? new URL(dir, url).href : null;
   }
@@ -736,10 +778,66 @@ export function createGateway(options) {
   let ticked = { key: '', at: 0 };
   const RETRY_TICK = 15 * 60 * 1000;
 
+  const ALERT_REASONS = { check: 'alert.check', deploy: 'alert.deploy', build: 'alert.build' };
+  const scheduledAlertKey = (commit, build, dueEvents) => `scheduled:${commit}:${build?.built_at ?? ''}:${dueEvents.map((e) => `${e.slug}:${e.kind}:${e.at}`).sort().join(',')}`;
+
+  async function alertRecipients(sha) {
+    const { users } = await loadUsers(sha);
+    const admins = users.filter((u) => u.role === 'administrator' && isAddress(u.email));
+    const seen = new Set();
+    const to = [...admins.map((u) => u.email), ...extraAlerts].filter((a) => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase())).slice(0, 20);
+    const locale = to.map((a) => findUser(users, a)?.locale).find(Boolean) ?? site.languages?.[0];
+    return { to, locale };
+  }
+
+  // Sends one e-mail per stopped commit (or stopped scheduled rebuild) to the site's administrators
+  // and any WERFT_ALERT_TO addresses, after claiming the key on werft-sessions.
+  async function reportStopped({ key, reason, due, origin, head }) {
+    if (!mail || !key || alertsCache.alerts[key]) return;
+    let step = 'claim';
+    try {
+      const current = await loadAlerts();
+      if (current.alerts[key]) return;
+      const { to, locale } = await alertRecipients(head.sha);
+      if (!to.length) return;
+      if (!(await claimAlert(key, current))) return;
+      step = 'send';
+      const t = messages(locale);
+      const link = await adminLink(origin, head.sha).catch(() => null);
+      const details = [reason?.job, reason?.step].filter(Boolean).join(' · ') || null;
+      await mail.send({
+        to, fromName: site.name,
+        subject: t('alert.subject', { site: site.name }),
+        text: t('alert.text', { site: site.name, reason: t(ALERT_REASONS[reason?.kind] ?? 'alert.other'), due, link, details, url: reason?.url ?? null }),
+      });
+    } catch (e) {
+      // Log driver, operation and status only: raw provider replies can echo a rejected mailbox.
+      const status = e?.status ?? e?.github ?? e?.code ?? 'error';
+      console.error(`werft gateway: alert ${step} (${step === 'send' ? mail.kind : storage.kind}): ${status}`);
+    }
+  }
+
+  async function checkLive({ save = null, head, build, url, due = false, since = null }) {
+    let stopped = null;
+    const progress = options.progress && (async (p) => {
+      try {
+        const result = await options.progress(p);
+        if (result?.state === 'stopped' && (p.included || p.commit === head.sha)) stopped = p.commit;
+        return result;
+      } catch (e) {
+        console.error('werft gateway: live:', e.message);
+        return null;
+      }
+    });
+    const contains = async (a, b) => !!storage.contains && storage.contains(a, b);
+    const status = await liveStatus({ save, head, live: build, reread: () => options.live?.(url), contains, progress, confirm: !!options.confirmLive, due, since });
+    return { status, commit: stopped ?? head.sha };
+  }
+
   // Publishes and hides scheduled entries, patterns and sections by asking the host to rebuild once
   // a publish or unpublish date has passed since the last build. Signed-in users and holders of
   // options.tickKey may call it.
-  async function tick(request, url) {
+  async function tick(request, url, origin) {
     await forms.expire().catch(() => console.error('werft forms: expired confirmations not removed'));
     const t = say(request);
     const head = await storage.head(branch);
@@ -751,7 +849,8 @@ export function createGateway(options) {
     };
     const content = await loadContent({ site: { contentDir: site.contentDir, languages: site.languages }, theme: { postTypes: (site.postTypes ?? (site.postType ? [site.postType] : [])).map((name) => ({ name })) }, store });
     const events = scheduleEvents(content);
-    const lastBuild = await options.lastBuild?.(url);
+    const build = options.live ? await options.live(url) : null;
+    const lastBuild = options.live ? build?.built_at ?? null : (await options.lastBuild?.(url)) ?? null;
     const builtAt = lastBuild ? Date.parse(lastBuild) : NaN;
     const dueEvents = events.filter((e) => e.at <= now() && (Number.isNaN(builtAt) || e.at > builtAt));
     const due = [...new Set(dueEvents.map((e) => e.slug))];
@@ -771,18 +870,31 @@ export function createGateway(options) {
       problem = e.plain ? t('tick.problem', { reason: t(e.reason.key, e.reason.values) }) : t('tick.failed');
     }
     if (rebuilt) ticked = { key, at: now() };
+    if (mail && options.progress) {
+      const afterBuild = rebuilt && options.live ? await options.live(url) : build;
+      const afterBuiltAt = afterBuild?.built_at ? Date.parse(afterBuild.built_at) : builtAt;
+      const stillDueEvents = events.filter((e) => e.at <= now() && (Number.isNaN(afterBuiltAt) || e.at > afterBuiltAt));
+      const scheduled = stillDueEvents.length > 0 && afterBuild?.commit === head.sha;
+      if (scheduled || afterBuild?.commit !== head.sha || options.confirmLive) {
+        const since = scheduled ? new Date(Math.max(...stillDueEvents.map((e) => e.at))).toISOString() : null;
+        const { status, commit } = await checkLive({ head, build: afterBuild, url, due: scheduled, since });
+        if (status.state === 'stopped') {
+          const alertDue = scheduled ? [...new Set(stillDueEvents.map((e) => e.slug))] : undefined;
+          const alertId = scheduled ? scheduledAlertKey(commit, status.live, stillDueEvents) : commit;
+          await reportStopped({ key: alertId, reason: status.reason, due: alertDue, origin, head });
+        }
+      }
+    }
     return json({ rebuilt, pending, due, next_publish: next, next_unpublish: nextUnpublish, last_build: lastBuild ?? null, ...(problem && { error: problem, message: problem }) }, problem ? 502 : 200);
   }
 
   // Whether a save is online. A host that cannot tell what is under way answers without it.
-  async function live(url) {
+  async function live(url, origin) {
     const save = url.searchParams.get('commit');
     const [head, build] = await Promise.all([storage.head(branch), options.live?.(url) ?? null]);
-    const progress = options.progress && (async (p) => {
-      try { return await options.progress(p); } catch (e) { console.error('werft gateway: live:', e.message); return null; }
-    });
-    const contains = async (a, b) => !!storage.contains && storage.contains(a, b);
-    return json(await liveStatus({ save: /^[0-9a-f]{40,64}$/.test(save ?? '') ? save : null, head, live: build, reread: () => options.live?.(url), contains, progress, confirm: !!options.confirmLive }));
+    const { status, commit } = await checkLive({ save: /^[0-9a-f]{40,64}$/.test(save ?? '') ? save : null, head, build, url });
+    if (status.state === 'stopped') await reportStopped({ key: commit, reason: status.reason, origin, head });
+    return json(status);
   }
 
   const forms = submissions({
@@ -802,15 +914,15 @@ export function createGateway(options) {
       if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, (await request.json()) ?? {}, { address, origin, waitUntil });
       if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, (await request.json()) ?? {});
       if (path === '/tick' && options.tickKey && url.searchParams.get('key')
-        && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url);
+        && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url, origin);
       if (path.startsWith('/forms/')) return await forms.receive(request, url, decodeURIComponent(path.slice(7)));
       if (path === '/status') return json({ ok: true, storage: storage.kind, branch, has_users: (await loadUsers()).users.length > 0, mail: !!mail });
       const user = await authenticate(request);
       if (!user) return error(401, say(request)('signIn.required'));
       if (path === '/me/two-factor' && request.method === 'POST') return await twoFactorApi(request, user);
       if (mustUseTwoFactor(user) && path !== '/me') return json({ message: say(request)('twoFactor.setUpFirst'), code: 'two_factor_setup' }, 403);
-      if (path === '/tick') return await tick(request, url);
-      if (path === '/live') return await live(url);
+      if (path === '/tick') return await tick(request, url, origin);
+      if (path === '/live') return await live(url, origin);
       if (path === '/me' && request.method === 'POST') return await account(request, user);
       if (path === '/me') return json({ ...publicUser(user), two_factor_required: mustUseTwoFactor(user), two_factor_mandatory: mustUseTwoFactor({ ...user, totp: null }), recovery_left: user.totp ? (user.recovery ?? []).length : null, editable: editable(user.role), statuses: statuses(user.role), roles: ROLES });
       if (path === '/users') return await usersApi(request, user);
