@@ -35,7 +35,7 @@ import { previewTarget, renderPreview } from './preview.js';
 import { throttle, addressKey } from './throttle.js';
 import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes, recoveryHash } from './totp.js';
 import { loadContent, isScheduled, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
-import { matchesMediaType, mediaMaxBytes, mediaType } from '../lib/media.js';
+import { matchesMediaType, mediaMaxBytes, mediaType, MAX_SAVE_BYTES } from '../lib/media.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 
 const PREFIX = '/api/werft';
@@ -452,7 +452,11 @@ export function createGateway(options) {
       const bytes = visible(path) && await storage.read(await resolveRef(q.get('ref')), path);
       return bytes ? new Response(bytes, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }) : error(404, 'Not found');
     }
-    if (sub === '/contents' && method === 'POST') return changeFiles(say(request), user, await request.json());
+    if (sub === '/contents' && method === 'POST') {
+      const t = say(request);
+      if (Number(request.headers.get('content-length')) > MAX_SAVE_BYTES) return error(413, t('save.bodyTooLarge'));
+      return changeFiles(t, user, await request.json());
+    }
     if (sub === '/commits') {
       const path = q.get('path') ?? '';
       if (path && !visible(path)) return json([]);

@@ -806,8 +806,9 @@ and editors can replace a document with another of the same format. "Ersetzen" u
 in the content they may change, and removes the old file on save once no content names it. They
 can also delete an unused file directly. Authors can upload files and contributors can choose
 existing files for their own posts. Uploads must start with the signature for their format. The
-limit is 25 MiB per file, measured after any image resizing. A site can set `mediaMaxBytes` in
-`werft.config.js` to a lower byte limit.
+limit is 25 MiB for new files per save, measured after any image resizing. A site can set
+`mediaMaxBytes` in `werft.config.js` to a lower per-file limit in bytes. The gateway rejects save
+requests with a declared size over 36 MiB, including base64 and content overhead.
 
 Themes declare a field such as `fields.file('download', 'Download', { accept: '.pdf' })`. The
 optional `accept` string matches extensions, MIME types or groups such as `video/*`, separated by

@@ -11,6 +11,7 @@ import { gitStorage } from '../gateway/storage/git.js';
 import { githubStorage } from '../gateway/storage/github.js';
 import { hashPassword, serializeUsers } from '../gateway/auth.js';
 import { fakeGitHub } from './fake-github.js';
+import { MAX_SAVE_BYTES } from '../lib/media.js';
 
 const ORIGIN = 'https://site.test';
 const API = `${ORIGIN}/api/werft/api/v1/repos/werft/site`;
@@ -160,7 +161,7 @@ test('rejects oversized media on create and update and rejects mismatched media'
   const pdf = '%PDF-1.4'.padEnd(32, ' ');
   const large = await save('create', pdf + ' ');
   assert.equal(large.status, 413);
-  assert.match(large.data.message, /höchstens 32 Byte/);
+  assert.match(large.data.message, /höchstens 0,00003052 MB/);
   assert.equal(store.working(path) ?? null, null);
   assert.equal((await save('create', pdf)).status, 201);
   assert.equal((await save('update', pdf + ' ')).status, 413);
@@ -169,6 +170,19 @@ test('rejects oversized media on create and update and rejects mismatched media'
   assert.match(mismatch.data.message, /passt nicht zur Dateiendung/);
   assert.equal((await save('create', 'This is plain text.', 'assets/img/clip.webm')).status, 422);
   assert.equal(store.working(path), pdf);
+});
+
+test('rejects an oversized save request before reading its body', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const request = new Request(`${API}/contents`, {
+    method: 'POST',
+    headers: { authorization: `token ${token}`, 'content-type': 'application/json', 'content-length': String(MAX_SAVE_BYTES + 1), 'accept-language': 'de' },
+    body: 'not JSON',
+  });
+  const response = await gateway(request);
+  assert.equal(response.status, 413);
+  assert.match((await response.json()).message, /Bitte speichern Sie weniger Dateien auf einmal/);
+  assert.equal(request.bodyUsed, false);
 });
 
 test('lets administrators manage users and revokes tokens of changed users', async () => {

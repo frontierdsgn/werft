@@ -7,7 +7,7 @@
 import { schema as adminSchema } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
-import { isImage, matchesMediaType, mediaAccept, mediaMaxBytes, mediaType } from 'werft/media';
+import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
 import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf } from 'werft/content';
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
@@ -91,6 +91,8 @@ for (const { path, size } of tree) {
 }
 const uploads = new Map(); // site-relative path → { base64, url }
 const removed = new Set(); // media files to delete with the next save
+const pendingMediaBytes = () => [...uploads].reduce((total, [path, upload]) => total + (upload.saved ? 0 : media[path].size), 0);
+const uploadLimitMessage = () => t('upload.totalTooLarge', { mb: mediaLimitMB(MAX_MEDIA_BYTES, intlLocale()) });
 
 const FOLDERS = { page: 'pages', pattern: 'patterns', form: 'forms',
   ...Object.fromEntries(postTypes.map((t) => [postKind(t.name), t.name])), ...Object.fromEntries(taxonomies.map((t) => [`term.${t.name}`, t.name])) };
@@ -1100,6 +1102,7 @@ let saving = null;
 async function save() {
   // One save at a time; a click during a save saves what changed meanwhile once it is done.
   if (saving) { await saving; return save(); }
+  if (pendingMediaBytes() > MAX_MEDIA_BYTES) { toast(uploadLimitMessage(), true); return; }
   const changes = [];
   // What each file is saved as: edits made while the request runs stay unsaved.
   const sent = new Map();
@@ -1749,7 +1752,7 @@ function restoreDeleted(entry) {
 async function upload(file) {
   const type = mediaType(file.name);
   if (!type) throw new Error(t('upload.type'));
-  const tooLarge = () => new Error(t('upload.tooLarge', { bytes: maxMedia.toLocaleString(intlLocale()) }));
+  const tooLarge = () => new Error(t('upload.tooLarge', { mb: mediaLimitMB(maxMedia, intlLocale()) }));
   if (!isImage(file.name) && file.size > maxMedia) throw tooLarge();
   let bytes = new Uint8Array(await file.arrayBuffer());
   if (!matchesMediaType(bytes, type)) throw new Error(t('upload.mediaType'));
@@ -1764,6 +1767,7 @@ async function upload(file) {
     } else note = t('upload.notScaled', { name: file.name });
   }
   if (bytes.byteLength > maxMedia) throw tooLarge();
+  if (pendingMediaBytes() + bytes.byteLength > MAX_MEDIA_BYTES) throw new Error(uploadLimitMessage());
   const dot = file.name.lastIndexOf('.');
   const ext = file.name.slice(dot).toLowerCase();
   const stem = file.name.slice(0, dot).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'file';
