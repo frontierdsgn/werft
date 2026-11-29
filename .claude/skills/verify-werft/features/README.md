@@ -53,5 +53,8 @@ evidence and cleanup.
   and a broken theme can be fixed without restarting. Journey `journeys/dev-reload.mjs`.
 - [Publish to PHP web space](./publish-php.md): `werft publish` to `werft-publish.php`, incremental,
   foreign files kept, code refused. Journey `journeys/publish-php.mjs` (needs PHP).
+- [Settings and menus for editors](./editor-settings.md): a theme opens the phone number and a
+  menu to editors and keeps a code for administrators; the gateway refuses the rest. Journey
+  `journeys/editor-settings.mjs`.
 - [Users and roles](./users-roles.md): sign-in per role, what an editor and an author may change. No
   journey yet: drive it from the file's recipe.

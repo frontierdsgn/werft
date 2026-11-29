@@ -57,9 +57,19 @@ export function sourcesOf(content, slug) {
   return [`page:${slug}`, ...[...patterns].map((p) => `pattern:${p}`), ...content.forms.map((f) => `form:${f.slug}`), 'settings', 'menus'];
 }
 
+// Whether the signed-in user may change a text or image of `source` at `path` on the page: the
+// settings and menus where the role may change the whole file, else only where `fieldAt(source,
+// path, root)` finds a field the theme opens to the role; every other source with `content`.
+// `root` is the source's data as the page shows it.
+export const editableOn = ({ can, fieldAt }) => (source, path, root) => {
+  const kind = { settings: 'settings', menus: 'structure' }[source];
+  if (!kind) return can('content');
+  return can(kind) || !!fieldAt(source, path, root);
+};
+
 // render(content, slug) → { html, texts, images }. `texts[id]` is a marked text and where it lives;
-// `images` are the media files the page's content names. `editable(source)` leaves out what the
-// signed-in role cannot change.
+// `images` are the media files the page's content names. `editable(source, path, root)` leaves
+// out what the signed-in role cannot change.
 export function pageRenderer({ site, theme, media = {}, now = () => new Date(), editable = () => true }) {
   const mediaDirs = site.mediaDirs ?? [];
   const isMedia = (v) => IMAGE.test(v) && mediaDirs.some((d) => v.replace(/^\/+/, '').includes(`${d}/`));
@@ -82,7 +92,12 @@ export function pageRenderer({ site, theme, media = {}, now = () => new Date(), 
     const images = [];
     for (const source of sourcesOf(content, slug)) {
       const root = rootOf(content, source);
-      if (root) collect(root, source, [], editable(source) ? texts : [], images, isMedia);
+      if (!root) continue;
+      const found = [];
+      const pictures = [];
+      collect(root, source, [], found, pictures, isMedia);
+      texts.push(...found.filter((t) => editable(source, t.path, root)));
+      images.push(...pictures.filter((t) => editable(source, t.path, root)));
     }
     texts.forEach((t, id) => { t.id = id; });
     images.forEach((t, id) => { t.id = id; });

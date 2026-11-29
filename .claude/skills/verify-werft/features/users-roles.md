@@ -7,7 +7,7 @@ authors and contributors their posts. The gateway enforces the same rules on eve
 ## Sub-features
 
 - `role-signin` sign-in through the admin's form; a wrong password is refused with a message.
-- `role-editor` an editor sees "Einsendungen" but cannot change site settings or users.
+- `role-editor` an editor sees "Einsendungen" but cannot change users, or site settings the theme does not open to editors ([editor-settings.md](./editor-settings.md)).
 - `role-admin-users` an administrator adds a user on "Benutzer"; the user can sign in.
 - `role-signout` "Abmelden" ends the session.
 

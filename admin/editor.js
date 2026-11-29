@@ -12,7 +12,7 @@ import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile,
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
-import { pageRenderer, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
+import { pageRenderer, editableOn, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
@@ -33,7 +33,7 @@ const mediaDir = site.mediaDirs?.[0] ?? 'assets/img';
 const maxMedia = mediaMaxBytes(site);
 const siteURL = new URL(base, location.origin).href;
 const can = (kind) => (me.editable ?? []).includes(kind);
-const schema = adminSchema({ site, theme, editable: me.editable, statuses: me.statuses });
+const schema = adminSchema({ site, theme, editable: me.editable, statuses: me.statuses, role: me.role });
 const collection = (name) => schema.collections.find((c) => c.name === name);
 const settingsFile = (name) => collection('settings')?.files.find((f) => f.name === name);
 // The theme's post types and taxonomies. A post is the source post.<type>:<slug>, a term
@@ -198,15 +198,15 @@ function topFields(source) {
   if (typeOfKind(kind) || taxonomyOfKind(kind)) return collection(FOLDERS[kind])?.fields;
   return settingsFile(SETTINGS[kind])?.fields;
 }
-function schemaAt(source, path) {
+// `root`: the entry's data where the caller has it (the preview's), else it is read with dataOf().
+function schemaAt(source, path, root) {
   let node = { widget: 'object', fields: topFields(source) ?? [], label: sourceLabel(source) };
-  const root = dataOf(source);
   for (let i = 0; i < path.length && node; i++) {
     const key = path[i];
     if (typeof key === 'number') {
       if (node.widget !== 'list') return null;
       if (node.types) {
-        const item = getAt(root, path.slice(0, i + 1));
+        const item = getAt(root ?? dataOf(source), path.slice(0, i + 1));
         const type = node.types.find((t) => t.name === item?.[node.typeKey ?? 'type']);
         node = type && { widget: 'object', fields: type.fields, label: type.label };
       } else if (node.field) node = node.field;
@@ -338,7 +338,8 @@ const mediaURL = (value) => {
 
 const renderer = pageRenderer({
   site, theme, media,
-  editable: (source) => ({ settings: can('settings'), menus: can('structure') })[source] ?? can('content'),
+  // An editor changes only the settings and menus the theme opens to editors.
+  editable: editableOn({ can, fieldAt: schemaAt }),
 });
 
 // The page the form view previews for its selection: the page itself; for a pattern or a form the
@@ -1495,8 +1496,8 @@ function drawPages() {
       el('ul', {}, ...posts.map(({ slug, data }) => item(`${kind}:${slug}`, data.title ?? slug, note(when(data), unusual(data)))))));
   }
   const siteList = el('ul', {});
-  if (can('settings')) siteList.append(item('settings', t('settings'), t('settings.sub')));
-  if (can('structure') && settingsFile('menus')) siteList.append(item('menus', t('menus'), t('menus.sub')));
+  if (settingsFile('site')) siteList.append(item('settings', t('settings'), t('settings.sub')));
+  if (settingsFile('menus')) siteList.append(item('menus', t('menus'), t('menus.sub')));
   if (can('media')) siteList.append(item('media', t('images'), t('images.sub')));
   if (can('content') && slugsIn('forms').length) siteList.append(item('submissions', t('submissions'), t('submissions.sub')));
   if (me.role === 'administrator') siteList.append(item('users', t('users'), t('users.sub')));

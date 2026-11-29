@@ -67,7 +67,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 
 | WordPress | werft |
 |---|---|
-| Login at /admin, users, roles | Own e-mail/password logins, no GitHub account needed. Roles Administrator, Redakteur, Autor, Mitarbeiter with WordPress's rules ([roles.js](gateway/roles.js)), enforced by the gateway. "Benutzer" in the editor for administrators; "Mein Konto" for everyone. |
+| Login at /admin, users, roles | Own e-mail/password logins, no GitHub account needed. Roles Administrator, Redakteur, Autor, Mitarbeiter with WordPress's rules ([roles.js](gateway/roles.js)), enforced by the gateway; a theme can open chosen site settings and menus to Redakteure and hide technical ones (see [Install](#install)). "Benutzer" in the editor for administrators; "Mein Konto" for everyone. |
 | Pages and posts | Pages built from sections (the theme's blocks), plus the theme's post types (e.g. news and events), each in the sidebar, and its taxonomies (categories, tags) under "Weitere Inhalte"; a post's terms are boxes to tick (see [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings)). Add, delete, reorder sections. "Seite duplizieren" (in a page's settings and at the end of its form) copies a page in the language being edited as a draft under a new title and address, without its publishing date and SEO title. "Adresse" in a page's settings changes its address and the page it sits below ("Unter der Seite", see [Addresses](#addresses)); administrators only, since it adds redirects: in one save the page and its translations are renamed, links in the content follow, every published page whose address changed (the page and those below it) redirects from its old address, and what still names the old address (a full URL) is listed. The sidebar shows pages below their parent page. |
 | Draft, pending review, publish, schedule | Status per entry; a future publish date schedules it and an optional end date ("Ausblenden am", also on patterns and single sections) hides it again (see [Scheduling](#scheduling)). Contributors are offered only "Entwurf" and "Zur Prüfung"; when the gateway refuses a change for the editor's role, the admin says so instead of "try again later". |
 | Visual editing, preview | Two views of the same [editor](#editor), switched at the top of the sidebar: "Formular" shows the fields beside a live preview rendered by the site's own theme (a click on a section in the preview opens it in the form); "Auf der Seite" edits on the page itself. A post without a page of its own (no `renderPost` in the theme) is previewed marked on the page that lists it, else alone in the theme's listing section, else as a card of its fields. |
@@ -276,6 +276,20 @@ show every part.
    - Optional: [`help`](#help-in-the-editor), [`menus`](#menus), `settingsFields`, `formFields`, `postType`
      (`{ name, label, singular, fields, date }`), `staticDir` (CSS, JS, fonts copied as they are; a link
      is copied as what it leads to, a broken one is skipped and named).
+   - Site settings and menus are the administrators'. A field or group in `settingsFields`
+     (`fields.string('phone', 'Telefon', { edit: 'editor' })`, `fields.organization({ edit: 'editor' })`)
+     and a menu location (`menus: { main: { label: 'Hauptmenü', edit: 'editor' } }`) with
+     `edit: 'editor'` can be changed by editors (Redakteure) too, with everything inside it; a group
+     without it opens only its fields that have it. `show: 'administrator'` keeps a field (and
+     everything inside it) for administrators and hides it from everyone else, also inside an
+     opened group, e.g. for a tracking code only the maintainer sets. Editors find what is opened
+     to them under "Einstellungen" ("Website", "Menüs") and on the page; nothing else of the
+     settings, no redirects and no users. The gateway compares an editor's save of
+     `settings/site.json` or `settings/menus.json` (in any language) with the file before, key by
+     key, and refuses it if it changes anything not opened (werft's own settings such as the site's
+     name, keys the theme does not declare, a list's entries unless the whole list is opened), or
+     deletes or renames the file, naming the field ("Nur Administratoren dürfen „Code“ ändern.").
+     Hidden values are not secret: editors can still read the file.
      `date` names the post field that orders posts (default `publish_date`); declare it with
      `fields.date(name, label)`, which stores an ISO date (`2026-11-14`) and shows it in the
      editor's locale (14.11.2026 in a German browser). Older files with "14.11.2026" are read too.
@@ -834,6 +848,7 @@ A theme declares its menu locations with `menus: { main: 'Main menu' }`. In the 
 "Menüs", open an entry to add, move or remove its "Unterpunkte". Each location allows one level
 of sub-items by default. To offer two levels below the main entries, declare
 `menus: { main: { label: 'Main menu', depth: 2 } }`. Use `depth: 0` for a flat location.
+`edit: 'editor'` in the same object lets editors change the location (see [Install](#install)).
 
 In `content/settings/menus.json`, each entry has `label` and `url` and can have its own `items` array
 in display order. `ctx.menu('main')` gives the theme the menu with its tree intact. The theme
