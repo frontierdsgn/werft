@@ -79,7 +79,7 @@ test('dev rebuilds and signals browsers after source edits, including recovery f
   put('package.json', '{"type":"module"}');
   put('werft.config.js', config('_site'));
   put('theme/index.js', "import { renderPage } from './layout.js'; export default { renderPage, staticDir: 'static' };");
-  const layout = (suffix) => `export const renderPage = (page, ctx) => ctx.html\`<title>\${page.title} ${suffix}</title>\`;`;
+  const layout = (suffix) => `const instance = crypto.randomUUID(); export const renderPage = (page, ctx) => ctx.html\`<title>\${page.title} ${suffix}</title><!-- instance:\${instance} -->\`;`;
   put('theme/layout.js', 'export const renderPage = ;');
   put('static/style.css', 'body { color: red }');
   put('data/pages/index.json', '{"title":"Start","status":"published"}');
@@ -132,12 +132,21 @@ test('dev rebuilds and signals browsers after source edits, including recovery f
     assert.match(await get(), /<title>Start after<\/title>/);
 
     put('static/style.css', 'body { color: green }');
-    await next();
+    const styled = await next();
     assert.equal(await get('/style.css'), 'body { color: green }');
+    const instance = async () => (await get()).match(/<!-- instance:[\w-]+ -->/)?.[0];
+    const themeInstance = await instance();
+    assert.ok(themeInstance);
 
     put('data/pages/index.json', '{"title":"Changed","status":"published"}');
-    await next();
+    const edited = await next();
     assert.match(await get(), /<title>Changed after<\/title>/);
+    assert.equal(edited.admin, styled.admin);
+    assert.equal(await instance(), themeInstance);
+
+    await dev.rebuild('scheduled publication');
+    assert.equal((await next()).admin, styled.admin);
+    assert.equal(await instance(), themeInstance);
 
     put('werft.config.js', config('public'));
     await next();

@@ -298,9 +298,9 @@ npx werft publish [dir]        # send the build to werft-publish.php
 ```
 
 `werft dev` rebuilds when you save changes to the theme, its static files, content or
-`werft.config.js`. Open pages and the editor refresh automatically. The editor waits while you
-have unsaved changes. Build errors appear in the browser and terminal, and the next successful
-build refreshes the page.
+`werft.config.js`. Open pages refresh automatically. Theme and config changes also refresh the
+editor when it has no unsaved changes. Build errors appear in the browser and terminal, and the
+next successful build refreshes the page.
 
 ### Checking a site
 

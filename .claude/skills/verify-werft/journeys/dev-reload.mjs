@@ -58,6 +58,28 @@ try {
     await preview.filter({ hasText: 'Aktuelle Vorschau' }).waitFor(wait);
     j.record('preview.aria.txt', await page.frameLocator('#ve-frame').locator('body').ariaSnapshot());
   });
+  const draftTitle = 'Titel mit ungespeicherter Änderung';
+  await j.step('keep the unsaved title during a theme change', async (page) => {
+    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    const title = page.getByRole('textbox', { name: 'Titel', exact: true });
+    await title.fill(draftTitle);
+    await page.evaluate(() => document.addEventListener('werft:reload', (event) => {
+      if (event.defaultPrevented) document.body.dataset.reloadDeferred = 'true';
+    }, { once: true }));
+    await heading('Vorschau nach dem Speichern');
+    await page.locator('body[data-reload-deferred]').waitFor(wait);
+    expect(await title.inputValue() === draftTitle, 'the unsaved title should remain in the editor');
+    await page.frameLocator('#ve-frame').getByRole('heading', { name: 'Aktuelle Vorschau' }).waitFor(wait);
+  });
+  await j.step('save the title and apply the deferred theme refresh', async (page) => {
+    await page.getByRole('button', { name: 'Speichern (Strg+S)' }).click();
+    const preview = page.frameLocator('#ve-frame');
+    await preview.getByRole('heading', { name: 'Vorschau nach dem Speichern' }).waitFor(wait);
+    await preview.getByRole('heading', { name: draftTitle }).waitFor(wait);
+    const committed = j.git('show', 'HEAD:' + content);
+    expect(JSON.parse(committed).title === draftTitle, 'the saved title should be committed');
+    originals.set(content, committed);
+  });
 } finally {
   try {
     for (const [name, text] of originals) await write(name, text);

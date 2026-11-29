@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { watch } from 'node:fs';
 import modules from 'node:module';
 import path from 'node:path';
-import { loadSite } from '../lib/node.js';
+import { pathToFileURL } from 'node:url';
 import { resolveSync } from './dev-imports.js';
 
 const EVENTS = '/_werft/dev/events';
@@ -50,6 +50,11 @@ export function devReload(root, rebuild, log) {
   const clients = new Set();
   const outputs = new Set();
   const state = { page: randomUUID(), admin: randomUUID(), error: null };
+  const config = path.join(root, 'werft.config.js');
+  const configURL = pathToFileURL(config).href;
+  let revision = randomUUID();
+  let contentDirs = [];
+  let refreshEditor = false;
   let changes = new Set();
   let timer;
   let watcher;
@@ -59,15 +64,21 @@ export function devReload(root, rebuild, log) {
   }
 
   return {
-    async load() {
-      const revision = randomUUID();
-      const loaded = await loadSite(root, { importModule: (url) => {
-        url.searchParams.set('werft-dev', revision);
-        return import(url);
-      } });
-      const output = path.resolve(root, loaded.site.output ?? '_site');
-      for (const dir of [output, output + '.next', output + '.old']) outputs.add(dir);
-      return loaded;
+    importer(reload) {
+      if (reload) revision = randomUUID();
+      const current = revision;
+      return async (url) => {
+        const isConfig = url.href === configURL;
+        url.searchParams.set('werft-dev', current);
+        const module = await import(url);
+        if (isConfig) {
+          const site = module.default;
+          const output = path.resolve(root, site.output ?? '_site');
+          for (const dir of [output, output + '.next', output + '.old']) outputs.add(dir);
+          contentDirs = [site.contentDir ?? site.content ?? 'content', ...(site.mediaDirs ?? [])].map((dir) => path.resolve(root, dir));
+        }
+        return module;
+      };
     },
     watch() {
       watcher = watch(root, { recursive: true }, (_type, name) => {
@@ -77,7 +88,9 @@ export function devReload(root, rebuild, log) {
         changes.add(file);
         clearTimeout(timer);
         timer = setTimeout(() => {
-          if (changes.size) rebuild('files changed', true);
+          // The gateway writes content and media before it reports the commit.
+          if (changes.size) rebuild('files changed', [...changes].some((file) => !file || file === config ||
+            !contentDirs.some((dir) => file === dir || file.startsWith(dir + path.sep))));
           changes = new Set();
         }, 100);
       });
@@ -87,10 +100,12 @@ export function devReload(root, rebuild, log) {
       for (const file of paths) changes.delete(path.resolve(root, file));
     },
     built(error, reloadAdmin) {
+      refreshEditor ||= reloadAdmin;
       if (error !== null) state.error = error;
       else {
         state.page = randomUUID();
-        if (reloadAdmin || state.error) state.admin = randomUUID();
+        if (refreshEditor) state.admin = randomUUID();
+        refreshEditor = false;
         state.error = null;
       }
       for (const client of clients) sendState(client);

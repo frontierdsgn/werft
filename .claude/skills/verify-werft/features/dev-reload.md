@@ -9,3 +9,5 @@ Run `node .claude/skills/verify-werft/journeys/dev-reload.mjs <run>` after `werf
   log records it. Fix the module and check that the error disappears and the new heading appears.
 - Sign in to the editor and keep the preview open. Edit the theme module again and check the new
   heading inside the preview.
+- With an unsaved title edit, change the module again. Check that the editor keeps the edit and
+  refreshes the preview after saving the title.

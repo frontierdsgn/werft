@@ -85,7 +85,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
         refreshAdmin = false;
         const started = Date.now();
         try {
-          const result = await buildToDisk(root, { load: live ? live.load : undefined });
+          const result = await buildToDisk(root, { importModule: live ? live.importer(reload) : undefined });
           if (live) {
             Object.assign(gatewayConfig, gatewaySite(result.site, result.theme));
             Object.assign(render, { site: result.site, theme: result.theme });
@@ -95,7 +95,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
           log(`Built ${result.files.length} files in ${Date.now() - started} ms${reason ? ` (${reason})` : ''}`);
         } catch (error) {
           log(`Build failed: ${error?.stack ?? error}`);
-          if (live) live.built(error?.message ?? String(error));
+          if (live) live.built(error?.message ?? String(error), reload);
         }
       } while (again);
       building = null;
