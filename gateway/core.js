@@ -37,6 +37,7 @@ import { throttle, addressKey } from './throttle.js';
 import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes, recoveryHash } from './totp.js';
 import { loadContent, scheduleEvents, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
 import { matchesMediaType, mediaMaxBytes, mediaType, MAX_SAVE_BYTES } from '../lib/media.js';
+import { menuFields, siteFields } from '../lib/schema.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
 
@@ -67,7 +68,8 @@ async function sha256(text) {
 }
 
 // The gateway's view of a site (werft.config.js and its theme).
-export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], mediaMaxBytes: site.mediaMaxBytes, languages: siteLanguages(site), base: site.base, admin: site.admin });
+// `settingsFields` and `menuFields` say which site settings and menus editors may change.
+export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], mediaMaxBytes: site.mediaMaxBytes, languages: siteLanguages(site), base: site.base, admin: site.admin, settingsFields: siteFields(theme), menuFields: menuFields(theme) });
 
 // options: { storage, secret, branch, site: { name, contentDir, postTypes (or one postType), taxonomies?, mediaDirs, languages? },
 //   onCommit?(commit), onTick?({ due, head }) (due: the slugs, head: the branch's commit), tickKey?, maxFiles? (per save), now?(),
@@ -398,10 +400,14 @@ export function createGateway(options) {
       const creator = ownPostsOnly ? await storage.creator(branch, source) : null;
       const old = ownPostsOnly && user.role === 'contributor' ? decoder.decode(await storage.read(head.sha, source)) : '';
       const wasPublished = !!old && (() => { try { return (JSON.parse(old).status ?? 'published') === 'published'; } catch { return true; } })();
+      // An editor may change only some keys of the site settings and menus: the check compares
+      // the file before and after.
+      const settings = user.role === 'editor' && [source, path].some((p) => ['settings', 'structure'].includes(classify(p, site)));
+      const before = settings && existing && source === path ? decoder.decode(await storage.read(head.sha, source)) : undefined;
       for (const [p, operation] of source !== path ? [[source, 'delete'], [path, 'create']] : [[path, file.operation]]) {
-        const text = user.role === 'contributor' && data && !media ? decoder.decode(data) : undefined;
-        const reason = denial(user, { operation, path: p, text, creator, wasPublished }, site);
-        if (reason) return error(403, t(reason));
+        const text = (user.role === 'contributor' || settings) && data && !media ? decoder.decode(data) : undefined;
+        const reason = denial(user, { operation, path: p, text, before, creator, wasPublished }, site);
+        if (reason) return error(403, typeof reason === 'string' ? t(reason) : t(reason.key, reason));
       }
       if (media && !matchesMediaType(data, mediaType(path))) return error(422, t('save.mediaType', { path }));
       if (source !== path) changes.push({ path: source, data: null });

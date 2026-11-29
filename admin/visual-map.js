@@ -58,8 +58,8 @@ export function sourcesOf(content, slug) {
 }
 
 // render(content, slug) → { html, texts, images }. `texts[id]` is a marked text and where it lives;
-// `images` are the media files the page's content names. `editable(source)` leaves out what the
-// signed-in role cannot change.
+// `images` are the media files the page's content names. `editable(source, path)` leaves out
+// what the signed-in role cannot change.
 export function pageRenderer({ site, theme, media = {}, now = () => new Date(), editable = () => true }) {
   const mediaDirs = site.mediaDirs ?? [];
   const isMedia = (v) => IMAGE.test(v) && mediaDirs.some((d) => v.replace(/^\/+/, '').includes(`${d}/`));
@@ -82,7 +82,12 @@ export function pageRenderer({ site, theme, media = {}, now = () => new Date(), 
     const images = [];
     for (const source of sourcesOf(content, slug)) {
       const root = rootOf(content, source);
-      if (root) collect(root, source, [], editable(source) ? texts : [], images, isMedia);
+      if (!root) continue;
+      const found = [];
+      const pictures = [];
+      collect(root, source, [], found, pictures, isMedia);
+      texts.push(...found.filter((t) => editable(source, t.path)));
+      images.push(...pictures.filter((t) => editable(source, t.path)));
     }
     texts.forEach((t, id) => { t.id = id; });
     images.forEach((t, id) => { t.id = id; });

@@ -33,7 +33,7 @@ const mediaDir = site.mediaDirs?.[0] ?? 'assets/img';
 const maxMedia = mediaMaxBytes(site);
 const siteURL = new URL(base, location.origin).href;
 const can = (kind) => (me.editable ?? []).includes(kind);
-const schema = adminSchema({ site, theme, editable: me.editable, statuses: me.statuses });
+const schema = adminSchema({ site, theme, editable: me.editable, statuses: me.statuses, role: me.role });
 const collection = (name) => schema.collections.find((c) => c.name === name);
 const settingsFile = (name) => collection('settings')?.files.find((f) => f.name === name);
 // The theme's post types and taxonomies. A post is the source post.<type>:<slug>, a term
@@ -338,7 +338,8 @@ const mediaURL = (value) => {
 
 const renderer = pageRenderer({
   site, theme, media,
-  editable: (source) => ({ settings: can('settings'), menus: can('structure') })[source] ?? can('content'),
+  // An editor changes only the settings and menus the theme opens to editors.
+  editable: (source, path) => (SETTINGS[source] ? !!schemaAt(source, path) : can('content')),
 });
 
 // The page the form view previews for its selection: the page itself; for a pattern or a form the
@@ -1495,8 +1496,8 @@ function drawPages() {
       el('ul', {}, ...posts.map(({ slug, data }) => item(`${kind}:${slug}`, data.title ?? slug, note(when(data), unusual(data)))))));
   }
   const siteList = el('ul', {});
-  if (can('settings')) siteList.append(item('settings', t('settings'), t('settings.sub')));
-  if (can('structure') && settingsFile('menus')) siteList.append(item('menus', t('menus'), t('menus.sub')));
+  if (settingsFile('site')) siteList.append(item('settings', t('settings'), t('settings.sub')));
+  if (settingsFile('menus')) siteList.append(item('menus', t('menus'), t('menus.sub')));
   if (can('media')) siteList.append(item('media', t('images'), t('images.sub')));
   if (can('content') && slugsIn('forms').length) siteList.append(item('submissions', t('submissions'), t('submissions.sub')));
   if (me.role === 'administrator') siteList.append(item('users', t('users'), t('users.sub')));

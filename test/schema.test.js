@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { schema } from '../lib/schema.js';
+import { fields } from '../lib/index.js';
 import { versionDiff } from '../admin/diff.js';
 
 test('a theme without menus gets no menu settings', () => {
@@ -44,4 +45,31 @@ test('versions are compared by content, not by key order or unset booleans', () 
   const changes = versionDiff(before, after).filter(([kind]) => kind !== ' ');
   assert.deepEqual(changes, [['-', '  "title": "Kontakt",'], ['+', '  "title": "Kontakt neu",']]);
   assert.equal(versionDiff(after, after.replace('"noindex": false', '"noindex": true')).filter(([kind]) => kind !== ' ').length, 2, 'a boolean set to true is a change');
+});
+
+test('editors see only the settings and menus the theme opens to them', () => {
+  const theme = {
+    blocks: {},
+    menus: { main: { label: 'Hauptmenü', edit: 'editor' }, footer: 'Fußmenü' },
+    settingsFields: [
+      fields.string('phone', 'Telefon', { edit: 'editor' }),
+      fields.string('tracking', 'Statistik-Code', { show: 'administrator' }),
+      fields.object('footer', 'Fußzeile', [fields.string('text', 'Text', { edit: 'editor' }), fields.string('code', 'Code')]),
+      fields.organization({ edit: 'editor' }),
+      fields.list('links', 'Links', [fields.string('url', 'Adresse', { show: 'administrator' })], { edit: 'editor' }),
+    ],
+  };
+  const files = (role, editable) => schema({ site: { name: 'S' }, theme, role, editable }).collections.find((c) => c.name === 'settings')?.files;
+  const names = (list) => list.map((f) => (f.fields ? `${f.name}(${names(f.fields)})` : f.name)).join(' ');
+  const editor = files('editor', ['content', 'post', 'media']);
+  assert.deepEqual(editor.map((f) => f.name), ['site', 'menus'], 'no redirects');
+  const [site, menus] = editor.map((f) => f.fields);
+  assert.equal(names(site.filter((f) => f.name !== 'organization')), 'phone footer(text)', 'a list with a field kept for administrators stays theirs');
+  assert.ok(site.find((f) => f.name === 'organization').fields.some((f) => f.name === 'phone'));
+  assert.deepEqual(menus.map((f) => [f.name, f.label]), [['main', 'Hauptmenü']]);
+  const admin = files('administrator', undefined);
+  assert.ok(['title', 'tracking', 'links'].every((name) => admin[0].fields.some((f) => f.name === name)), 'administrators see everything');
+  assert.deepEqual(admin[1].fields.map((f) => f.label), ['Hauptmenü', 'Fußmenü']);
+  assert.equal(files('author', ['post']), undefined, 'other roles see no settings');
+  assert.equal(schema({ site: { name: 'S' }, theme: { blocks: {}, menus: { main: 'Hauptmenü' }, settingsFields: [fields.string('phone', 'Telefon')] }, role: 'editor', editable: ['content'] }).collections.find((c) => c.name === 'settings'), undefined, 'a theme that opens nothing shows editors no settings');
 });
