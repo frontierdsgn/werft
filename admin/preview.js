@@ -38,7 +38,7 @@ export function disarm(doc) {
 // its data. Drafts and scheduled posts are shown as if published.
 // `type` is the post's type (the theme's first by default).
 export function postPreview(entry, content, { site, theme, media, type = postTypesOf(theme)[0] }) {
-  const post = { ...entry, status: 'published', publish_date: undefined };
+  const post = { ...entry, status: 'published', publish_date: undefined, unpublish_date: undefined };
   const { label, previewPage } = type;
   const title = post.title || post.slug;
   const first = type.name === postTypesOf(theme)[0]?.name;

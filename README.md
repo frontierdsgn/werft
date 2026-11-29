@@ -69,7 +69,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 |---|---|
 | Login at /admin, users, roles | Own e-mail/password logins, no GitHub account needed. Roles Administrator, Redakteur, Autor, Mitarbeiter with WordPress's rules ([roles.js](gateway/roles.js)), enforced by the gateway. "Benutzer" in the editor for administrators; "Mein Konto" for everyone. |
 | Pages and posts | Pages built from sections (the theme's blocks), plus the theme's post types (e.g. news and events), each in the sidebar, and its taxonomies (categories, tags) under "Weitere Inhalte"; a post's terms are boxes to tick (see [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings)). Add, delete, reorder sections. "Seite duplizieren" (in a page's settings and at the end of its form) copies a page in the language being edited as a draft under a new title and address, without its publishing date and SEO title. "Adresse" in a page's settings changes its address and the page it sits below ("Unter der Seite", see [Addresses](#addresses)); administrators only, since it adds redirects: in one save the page and its translations are renamed, links in the content follow, every published page whose address changed (the page and those below it) redirects from its old address, and what still names the old address (a full URL) is listed. The sidebar shows pages below their parent page. |
-| Draft, pending review, publish, schedule | Status per entry; a publish date in the future schedules it (see [Scheduling](#scheduling)). Contributors are offered only "Entwurf" and "Zur Prüfung"; when the gateway refuses a change for the editor's role, the admin says so instead of "try again later". |
+| Draft, pending review, publish, schedule | Status per entry; a future publish date schedules it and an optional end date ("Ausblenden am", also on patterns and single sections) hides it again (see [Scheduling](#scheduling)). Contributors are offered only "Entwurf" and "Zur Prüfung"; when the gateway refuses a change for the editor's role, the admin says so instead of "try again later". |
 | Visual editing, preview | Two views of the same [editor](#editor), switched at the top of the sidebar: "Formular" shows the fields beside a live preview rendered by the site's own theme (a click on a section in the preview opens it in the form); "Auf der Seite" edits on the page itself. A post without a page of its own (no `renderPost` in the theme) is previewed marked on the page that lists it, else alone in the theme's listing section, else as a card of its fields. |
 | Media library, alt text | "Bilder und Dateien" lists [images and documents](#files) with where each is used. Search by file name, alternative text and page, or filter by unused files or images without alternative text ("Ohne Alternativtext auf: …"). |
 | Menus, site settings, SEO | Menu locations the theme declares; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
@@ -236,7 +236,9 @@ a `werft.config.js`, a theme and a `content/` folder. The steps below show every
    - `blocks`: `{ type: { label, fields, render(section, ctx) } }`. Fields come from `werft`'s
      `fields` helpers (`string`, `text`, `markdown`, `picture`, `link`, `list`, `object`, …); `render`
      returns `ctx.html\`…\`` and escapes by default.
-   - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`.
+   - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`. Render sections
+     through `ctx.blocks()` (and check block types with `ctx.uses()`), which omit expired sections
+     and patterns.
    - Optional: `menus` (location → label), `settingsFields`, `formFields`, `postType`
      (`{ name, label, singular, fields, date }`), `staticDir` (CSS, JS, fonts copied as they are; a link
      is copied as what it leads to, a broken one is skipped and named).
@@ -1056,11 +1058,15 @@ its own head gives the page root-relative addresses instead.
 
 ### Scheduling
 
-An entry with status "Veröffentlicht" and a future "Veröffentlichen am" date is left out of the
-build until it is due. Publishing it changes no file, so something must rebuild the site after the
-date passes. The gateway's `/api/werft/tick` does that when an entry has fallen due since the last
-build, once per due entry (again after 15 minutes if that build did not publish it), and does
-nothing otherwise. It needs a signed-in user or the tick key.
+An entry with status "Veröffentlicht" and a future "Veröffentlichen am" (`publish_date`) is left out
+of the build until it is due. An optional "Ausblenden am" (`unpublish_date`, also on patterns and
+single sections) leaves the entry, pattern or section out again once that time has passed, and the
+editor marks it "Abgelaufen". After its end date, a page or post drops out of the build and its
+address answers with the 404 page (no redirect is added); menu items and links in the content that
+point to it stay as they are and lead there. Publishing or hiding changes no file, so something must rebuild the
+site after the date passes. The gateway's `/api/werft/tick` does that when a publish or unpublish
+date has passed since the last build, once per due change (again after 15 minutes if that build did
+not happen), and does nothing otherwise. It needs a signed-in user or the tick key.
 
 - `werft serve` calls it every 5 minutes.
 - On Cloudflare Pages something must call it: every admin page load does. For an exact time, set

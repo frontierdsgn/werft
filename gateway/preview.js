@@ -33,7 +33,7 @@ export async function renderPreview({ site, theme, target, files, media = {}, re
   const list = target.kind === 'post' ? own && type && postsOf(own, type.name, postTypesOf(theme)[0].name) : own?.pages;
   const entry = list?.find((e) => e.slug === target.slug);
   if (!entry) return null;
-  list.splice(list.indexOf(entry), 1, { ...entry, status: 'published', publish_date: undefined });
+  list.splice(list.indexOf(entry), 1, { ...entry, status: 'published', publish_date: undefined, unpublish_date: undefined });
   const ctx = createContext({ site, theme, content, media, lang: target.lang, now, preview: true });
   // The entry as the language shows it (filled in from the default language where it has to be).
   const shown = (target.kind === 'post' ? postsOf(ctx.content, type.name, postTypesOf(theme)[0].name) : ctx.content.pages).find((e) => e.slug === target.slug);

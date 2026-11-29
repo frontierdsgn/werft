@@ -98,7 +98,7 @@ export function formView(app, root) {
   page.addEventListener('click', (event) => { if (event.target.closest('button')) { last = app.snapshot(); started = false; } }, true);
 
   const named = (...names) => fields.filter((f) => names.includes(f.name));
-  const rest = fields.filter((f) => !['status', 'publish_date', 'seo', 'sections'].includes(f.name));
+  const rest = fields.filter((f) => !['status', 'publish_date', 'unpublish_date', 'seo', 'sections'].includes(f.name));
   page.append(head(app, kind, title, lead(type), app.sharedNote(source)));
   page.append(card(null, null, buildForm(rest, data, ctx)));
   if (type === 'page') page.append(card(null, null, app.addressCard(slug)));
@@ -109,15 +109,17 @@ export function formView(app, root) {
   }
 
   const status = named('status')[0];
-  if (status) {
-    const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
-    const group = el('div', { className: 've-choices', role: 'radiogroup', 'aria-label': t('visibility') });
-    for (const o of options) {
-      const input = el('input', { type: 'radio', name: 've-status', checked: (data.status ?? 'published') === o.value });
-      input.addEventListener('change', () => { last = app.snapshot(); started = false; data.status = o.value; ctx.onChange(); });
-      group.append(el('label', { className: 've-choice' }, input, el('span', {}, el('strong', {}, fieldText(o.label)), el('small', {}, statusHelp(o.value) ?? ''))));
+  if (status || named('unpublish_date').length) {
+    const group = status && el('div', { className: 've-choices', role: 'radiogroup', 'aria-label': t('visibility') });
+    if (status) {
+      const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
+      for (const o of options) {
+        const input = el('input', { type: 'radio', name: 've-status', checked: (data.status ?? 'published') === o.value });
+        input.addEventListener('change', () => { last = app.snapshot(); started = false; data.status = o.value; ctx.onChange(); });
+        group.append(el('label', { className: 've-choice' }, input, el('span', {}, el('strong', {}, fieldText(o.label)), el('small', {}, statusHelp(o.value) ?? ''))));
+      }
     }
-    page.append(card(t('visibility'), null, group, buildForm(named('publish_date'), data, ctx)));
+    page.append(card(t('visibility'), null, group, buildForm(named('publish_date', 'unpublish_date'), data, ctx)));
   }
   if (named('seo').length) page.append(buildForm(named('seo'), data, ctx));
 

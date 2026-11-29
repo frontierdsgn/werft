@@ -71,6 +71,7 @@ export default {
   'status.pending': 'Zur Prüfung',
   'status.published': 'Veröffentlicht',
   'status.scheduled': 'Geplant',
+  'status.expired': 'Abgelaufen',
   'status.draftHelp': 'Nur hier im Editor zu sehen. Besucher der Website sehen es nicht.',
   'status.pendingHelp': 'Wartet darauf, dass die Redaktion es freigibt.',
   'status.publishedHelp': 'Für alle Besucher sichtbar, sobald Sie speichern.',

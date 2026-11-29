@@ -35,7 +35,7 @@ import { submissions } from './submissions.js';
 import { previewTarget, renderPreview } from './preview.js';
 import { throttle, addressKey } from './throttle.js';
 import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes, recoveryHash } from './totp.js';
-import { loadContent, isScheduled, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
+import { loadContent, scheduleEvents, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
 import { matchesMediaType, mediaMaxBytes, mediaType, MAX_SAVE_BYTES } from '../lib/media.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
@@ -727,8 +727,9 @@ export function createGateway(options) {
   let ticked = { key: '', at: 0 };
   const RETRY_TICK = 15 * 60 * 1000;
 
-  // Publishes due scheduled entries by asking the host to rebuild once an entry's publish date has
-  // passed since the last build. Signed-in users and holders of options.tickKey may call it.
+  // Publishes and hides scheduled entries, patterns and sections by asking the host to rebuild once
+  // a publish or unpublish date has passed since the last build. Signed-in users and holders of
+  // options.tickKey may call it.
   async function tick(request, url) {
     const t = say(request);
     const head = await storage.head(branch);
@@ -739,25 +740,28 @@ export function createGateway(options) {
       readText: async (p) => { if (texts.get(p) == null) throw Object.assign(new Error(p), { status: 404 }); return texts.get(p); },
     };
     const content = await loadContent({ site: { contentDir: site.contentDir, languages: site.languages }, theme: { postTypes: (site.postTypes ?? (site.postType ? [site.postType] : [])).map((name) => ({ name })) }, store });
-    const entries = [content, ...Object.values(content.languages ?? {})].flatMap((c) => [...c.pages, ...Object.values(c.types ?? {}).flat()]);
+    const events = scheduleEvents(content);
     const lastBuild = await options.lastBuild?.(url);
-    const due = entries.filter((e) => e.publish_date && (e.status ?? 'published') === 'published'
-      && Date.parse(e.publish_date) <= now() && (!lastBuild || Date.parse(e.publish_date) > Date.parse(lastBuild)));
-    const next = entries.filter((e) => isScheduled(e, new Date(now()))).map((e) => e.publish_date).sort()[0] ?? null;
-    const key = JSON.stringify([lastBuild, due.map((e) => e.slug)]);
+    const builtAt = lastBuild ? Date.parse(lastBuild) : NaN;
+    const dueEvents = events.filter((e) => e.at <= now() && (Number.isNaN(builtAt) || e.at > builtAt));
+    const due = [...new Set(dueEvents.map((e) => e.slug))];
+    const earliest = (kind) => events.filter((e) => e.kind === kind && e.at > now()).sort((a, b) => a.at - b.at)[0]?.iso ?? null;
+    const next = earliest('publish');
+    const nextUnpublish = earliest('unpublish');
+    const key = JSON.stringify([lastBuild, dueEvents.map((e) => [e.slug, e.kind, e.at])]);
     const pending = due.length > 0 && ticked.key === key && now() - ticked.at < RETRY_TICK;
     // onTick returns false when the host cannot rebuild on request; when it fails, the answer says why
     // (e.g. a missing permission), and the next call tries again.
     let rebuilt = false, problem = null;
     try {
-      rebuilt = due.length > 0 && !pending && !!onTick && (await onTick({ due: due.map((e) => e.slug), head: head.sha })) !== false;
+      rebuilt = due.length > 0 && !pending && !!onTick && (await onTick({ due, head: head.sha })) !== false;
     } catch (e) {
       console.error('werft gateway: tick:', e.message);
       // A storage driver's plain refusal names its reason as a key of gateway/messages.js.
       problem = e.plain ? t('tick.problem', { reason: t(e.reason.key, e.reason.values) }) : t('tick.failed');
     }
     if (rebuilt) ticked = { key, at: now() };
-    return json({ rebuilt, pending, due: due.map((e) => e.slug), next_publish: next, last_build: lastBuild ?? null, ...(problem && { error: problem, message: problem }) }, problem ? 502 : 200);
+    return json({ rebuilt, pending, due, next_publish: next, next_unpublish: nextUnpublish, last_build: lastBuild ?? null, ...(problem && { error: problem, message: problem }) }, problem ? 502 : 200);
   }
 
   // Whether a save is online. A host that cannot tell what is under way answers without it.

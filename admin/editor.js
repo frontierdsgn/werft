@@ -5,7 +5,7 @@
 // content as large, plain forms beside a live preview (form-view.js). Changes stay in the browser
 // until "Speichern", which stores every changed file in one commit through the gateway.
 import { schema as adminSchema } from 'werft/schema';
-import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic } from 'werft';
+import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isScheduled, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
 import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf } from 'werft/content';
@@ -638,8 +638,10 @@ function paintNow() {
   if (sectionRect) {
     const section = page.sections[index];
     const def = schemaAt(`page:${current}`, ['sections', index]);
+    const expired = isExpired(section) || (section.type === 'pattern' && isPatternExpired(section.pattern));
     overlay.append(box(sectionRect, 've-section'));
-    const chip = el('div', { className: 've-chip' }, section.type === 'pattern' ? sourceLabel(`pattern:${section.pattern}`) : (fieldText(def?.label) ?? section.type));
+    const label = section.type === 'pattern' ? sourceLabel(`pattern:${section.pattern}`) : (fieldText(def?.label) ?? section.type);
+    const chip = el('div', { className: 've-chip' }, expired ? `${label} · ${t('status.expired')}` : label);
     overlay.append(chip);
     place(chip, sectionRect.left + 8, sectionRect.top + 8);
     const bar = el('div', { className: 've-bar ve-section-bar' });
@@ -732,8 +734,12 @@ const titleOf = (folder, slug) => {
   const source = `${Object.keys(FOLDERS).find((k) => FOLDERS[k] === folder)}:${slug}`;
   return (files.get(fileOf(source))?.data ?? files.get(fileOf(source, defaultLang))?.data)?.title ?? slug;
 };
+const isPatternExpired = (slug) => {
+  const data = files.get(fileOf(`pattern:${slug}`))?.data ?? files.get(fileOf(`pattern:${slug}`, defaultLang))?.data;
+  return !!data && isExpired(data);
+};
 const formContext = (onChange) => ({
-  onChange, pickImage, pickFile, mediaURL,
+  onChange, pickImage, pickFile, mediaURL, isPatternExpired,
   suggest: (field) => (field.name === 'url' ? slugsIn('pages').map((slug) => ({ value: `${slug}.html`, label: titleOf('pages', slug) })) : []),
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: a section from the picker with examples. Other such
@@ -916,7 +922,7 @@ function examples() {
   const found = new Map();
   for (const [path, f] of files) {
     if (!f.data?.sections || !(path.includes('/pages/') || path.includes('/patterns/'))) continue;
-    for (const s of f.data.sections) if (s.type !== 'pattern' && !found.has(s.type)) found.set(s.type, s);
+    for (const s of f.data.sections) if (s.type !== 'pattern' && !found.has(s.type)) { const { unpublish_date: _, ...clean } = s; found.set(s.type, clean); }
   }
   return found;
 }
@@ -1019,7 +1025,9 @@ function startEditing() {
 const statusName = (status) => ({ draft: t('status.draft'), pending: t('status.pending'), published: t('status.published') })[status] ?? status;
 const statusOf = (entry) => {
   const status = entry?.status ?? 'published';
-  return status === 'published' && entry?.publish_date && Date.parse(entry.publish_date) > Date.now() ? t('status.scheduled') : statusName(status);
+  if (status === 'published' && isExpired(entry)) return t('status.expired');
+  if (isScheduled(entry)) return t('status.scheduled');
+  return statusName(status);
 };
 const pageURL = (slug) => `${siteURL}${siteAddresses({ site, theme, content: content(), preview: true }).page(slug, lang).url}`;
 
@@ -1076,8 +1084,9 @@ function drawBar() {
   // Beside an entry of that save only: another entry's title would claim it.
   const online = !isDirty() && shown && live?.paths.includes(fileOf(shown)) && liveText();
   if (online) state.append(' · ', el('span', { className: `ve-live ve-live-${live.state}`, title: live.state === 'stopped' ? stoppedText() : '' }, online));
+  const entryStatus = data && (shown.startsWith('page:') || isPost(shown)) ? statusOf(data) : data && shown.startsWith('pattern:') && isExpired(data) ? t('status.expired') : '';
   const center = el('div', { className: 've-top-center' }, el('strong', {}, title ?? ''),
-    el('span', {}, `${kind ?? ''}${language ? ` · ${languageName(language)}` : ''}${data && /^(page|post):/.test(shown) ? ` · ${statusOf(data)}` : ''} · `, state));
+    el('span', {}, `${kind ?? ''}${language ? ` · ${languageName(language)}` : ''}${entryStatus ? ` · ${entryStatus}` : ''} · `, state));
   const right = el('div', { className: 've-top-right' });
   if (view === 'form') {
     if (hasPreview()) {
@@ -1495,7 +1504,7 @@ function drawPages() {
   const more = [];
   if (can('content')) {
     more.push(el('h3', {}, t('patterns')), el('p', { className: 've-hint' }, t('patterns.hint')),
-      el('ul', {}, ...slugsIn('patterns').map((slug) => item(`pattern:${slug}`, titleOf('patterns', slug), untranslated(`pattern:${slug}`) ? t('pattern.untranslated') : t('pattern')))),
+      el('ul', {}, ...slugsIn('patterns').map((slug) => item(`pattern:${slug}`, titleOf('patterns', slug), note(untranslated(`pattern:${slug}`) ? t('pattern.untranslated') : t('pattern'), isPatternExpired(slug) && t('status.expired'))))),
       button(t('pattern.new'), null, () => newEntry('pattern'), 've-tool ve-wide'));
     if (collection('forms')) {
       more.push(el('h3', {}, t('forms')), el('ul', {}, ...slugsIn('forms').map((slug) => item(`form:${slug}`, titleOf('forms', slug), untranslated(`form:${slug}`) ? t('form.untranslated') : t('form')))),

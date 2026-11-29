@@ -1,7 +1,7 @@
 // Forms for the editor, built from the field definitions of the admin schema: the side panel of the
 // page view and the form view use the same controls. A form edits a value object in place and
 // calls onChange after every change.
-import { markdown } from 'werft';
+import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { t, fieldText } from './i18n.js';
@@ -310,7 +310,9 @@ function listControl(field, holder, ctx, path) {
       const { kind, text } = label(item, i);
       const type = typeOf(item);
       const unknown = typed && !type;
+      const isSectionExpired = (entry) => typed && field.name === 'sections' && (isExpired(entry) || (entry?.type === 'pattern' && !!ctx.isPatternExpired?.(entry.pattern)));
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));
+      const badge = typed && field.name === 'sections' ? el('span', { className: 've-badge', hidden: !isSectionExpired(item) }, t('status.expired')) : null;
       const tool = (glyph, words, fn, { disabled = false, danger = false } = {}) => {
         const b = el('button', { type: 'button', className: `ve-icon${danger ? ' ve-danger' : ''}`, title: words, disabled }, el('span', { 'aria-hidden': 'true' }, glyph), el('span', { className: 've-btn-text' }, words));
         b.setAttribute('aria-label', `${words}: ${kind ?? ''} ${text}`.trim());
@@ -336,10 +338,14 @@ function listControl(field, holder, ctx, path) {
           openItems.delete(key(list.length - 1));
           list.splice(i, 1);
         }, { danger: true }));
-      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, tools));
+      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, tools));
       details.dataset.path = key(i);
       details.addEventListener('toggle', () => openItems[details.open ? 'add' : 'delete'](key(i)));
-      const retitle = () => { const next = label(list[i], i); title.lastChild.textContent = next.text; };
+      const retitle = () => {
+        const next = label(list[i], i);
+        title.lastChild.textContent = next.text;
+        if (badge) badge.hidden = !isSectionExpired(list[i]);
+      };
       if (unknown) return details;
       if (single) {
         const wrapper = { value: item };
