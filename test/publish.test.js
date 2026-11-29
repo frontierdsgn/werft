@@ -101,3 +101,18 @@ test('a receiver that redirects stops the publish with the address to use', asyn
   assert.deepEqual(requests, [['http://site.example/werft-publish.php', 'POST', 'manual']], 'the redirect is not followed');
   fs.rmSync(out, { recursive: true, force: true });
 });
+
+test('sends _werft/build.json last, after the other files and the deletions', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-pub-order-'));
+  try {
+    for (const rel of ['sub/_werft/build.json', 'index.html', 'sub/z.html']) write(dir, rel, rel);
+    const sent = [];
+    const fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      sent.push(body.action === 'put' ? body.files.map((f) => f.path) : body.action);
+      return Response.json(body.action === 'manifest' ? { files: { 'old.html': 'x' } } : {});
+    };
+    await publish({ outDir: dir, url: 'https://web.example/werft-publish.php', secret: SECRET, fetch, batchBytes: 1 });
+    assert.deepEqual(sent, ['manifest', ['index.html'], ['sub/z.html'], 'delete', ['sub/_werft/build.json'], 'done']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

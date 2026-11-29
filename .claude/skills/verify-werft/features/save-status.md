@@ -10,10 +10,11 @@ when the tab comes back into view; never while the editor is merely open.
 
 - `status-publishing` the save's rebuild is under way: "Wird veröffentlicht …".
 - `status-online` the live build (`_site/_werft/build.json` `commit`) contains the save: "Online seit …".
+- `status-entry` only an entry of that save shows it; another entry's bar does not.
 - `status-quiet` no status requests while the editor is open and nothing was saved.
 - `status-focus` one request when the tab comes back into view.
-- `status-stopped` the build fails: "Nicht veröffentlicht" and the message "Nicht veröffentlicht: Die
-  Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert."
+- `status-stopped` the build fails: "Nicht veröffentlicht" and the message "Nicht veröffentlicht
+  (<what was saved>): Die Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert."
 
 ## How to get to it (user POV)
 

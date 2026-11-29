@@ -67,7 +67,8 @@ const button = (text, title, onClick, className = 've-tool') => {
 
 // ---- Content: every JSON file of the content directory, as stored and as edited ----
 const files = new Map(); // path → { sha, saved: text | null, data: object | null }
-// The last save in this tab and whether it is online: { commit, state, since, reason, until, tries, timer, busy }.
+// The last save in this tab and whether it is online: { commit, paths, titles, state, since, reason,
+// until, tries, timer, busy }.
 let live = null;
 const canon = (data) => JSON.stringify(data);
 const fileText = (data) => `${JSON.stringify(data, null, 2)}\n`;
@@ -1035,7 +1036,8 @@ function drawBar() {
     left.append(saveButton, ...(view === 'visual' ? [button(t('finish'), null, finish, 've-tool')] : []), undoButton, redoButton);
   } else left.append(button(t('edit'), null, startEditing, 've-primary'));
   const state = el('span', { className: isDirty() ? 've-state ve-unsaved' : 've-state' }, isDirty() ? t('state.unsaved') : t('state.saved'));
-  const online = !isDirty() && liveText();
+  // Beside an entry of that save only: another entry's title would claim it.
+  const online = !isDirty() && shown && live?.paths.includes(fileOf(shown)) && liveText();
   if (online) state.append(' · ', el('span', { className: `ve-live ve-live-${live.state}`, title: live.state === 'stopped' ? stoppedText() : '' }, online));
   const center = el('div', { className: 've-top-center' }, el('strong', {}, title ?? ''),
     el('span', {}, `${kind ?? ''}${language ? ` · ${languageName(language)}` : ''}${data && /^(page|post):/.test(shown) ? ` · ${statusOf(data)}` : ''} · `, state));
@@ -1087,7 +1089,8 @@ async function save() {
   });
   const images = changes.filter((c) => !c.path.endsWith('.json')).map((c) => c.path.split('/').pop());
   toast(t('saving'));
-  const message = `Geändert: ${[...new Set(titles), ...images].join(', ')}`;
+  const named = [...new Set(titles), ...images].join(', ');
+  const message = `Geändert: ${named}`;
   const request = api(`${REPO}/contents`, { method: 'POST', body: { branch, message, files: changes } });
   saving = request.catch(() => {});
   try {
@@ -1103,7 +1106,7 @@ async function save() {
       } else Object.assign(f, { saved: sent.get(c.path), sha: result.files?.[i]?.sha ?? f.sha });
     }
     toast(t('saved'));
-    watchLive(result.commit?.sha);
+    watchLive(result.commit?.sha, changes.map((c) => c.path), named);
   } catch (error) {
     toast(error.status === 403 ? t('save.denied', { message: error.message }) : t('save.failed', { message: error.message }), true);
   } finally {
@@ -1128,12 +1131,16 @@ const liveText = () => {
   }
   return { publishing: t('live.publishing'), waiting: t('live.waiting'), stopped: t('live.stopped') }[live.state] ?? '';
 };
-const stoppedText = () => ({ check: t('live.stopped.check'), deploy: t('live.stopped.deploy'), build: t('live.stopped.build') }[live?.reason?.kind] ?? t('live.stopped.other'));
+// Names what was saved: the message may come while another entry is open.
+const stoppedText = () => {
+  const titles = live?.titles ?? '';
+  return ({ check: t('live.stopped.check', { titles }), deploy: t('live.stopped.deploy', { titles }), build: t('live.stopped.build', { titles }) }[live?.reason?.kind] ?? t('live.stopped.other', { titles }));
+};
 
-function watchLive(commit) {
+function watchLive(commit, paths, titles) {
   if (!commit) return;
   clearTimeout(live?.timer);
-  live = { commit, state: null, until: Date.now() + LIVE_WATCH, tries: 0 };
+  live = { commit, paths, titles, state: null, until: Date.now() + LIVE_WATCH, tries: 0 };
   checkLive();
 }
 
@@ -1149,7 +1156,8 @@ async function checkLive() {
   if (status) Object.assign(watched, { state: status.state === 'unknown' ? null : status.state, since: status.since ?? null, reason: status.reason ?? null });
   if (watched.state === 'stopped' && before !== 'stopped') toast(stoppedText(), true);
   drawBar();
-  if (['online', 'stopped'].includes(watched.state) || status?.state === 'unknown' || Date.now() > watched.until) return;
+  // Also on `unknown`: the first build that names its commit may be the one this save started.
+  if (['online', 'stopped'].includes(watched.state) || Date.now() > watched.until) return;
   watched.timer = setTimeout(checkLive, Math.min(15, 3 * 2 ** watched.tries++) * 1000);
 }
 

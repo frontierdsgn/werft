@@ -132,7 +132,7 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
       const file = decodeURIComponent(m[1]);
       if (!actionsAllowed(file)) return json({ message: 'Resource not accessible by integration' }, 403);
       if (!(file in workflows)) return json({ message: 'Not Found' }, 404);
-      const list = runs.filter((r) => r.workflow === file && (!u.searchParams.get('head_sha') || r.head_sha === u.searchParams.get('head_sha'))).reverse();
+      const list = runs.filter((r) => r.workflow === file && ['head_sha', 'branch'].every((q) => !u.searchParams.get(q) || r[q === 'branch' ? 'head_branch' : q] === u.searchParams.get(q))).reverse();
       return json({ total_count: list.length, workflow_runs: list.map(({ jobs, workflow, ...r }) => r) });
     }
     if ((m = path.match(/^\/actions\/runs\/(\d+)\/jobs$/)) && method === 'GET') {
@@ -212,9 +212,9 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
   // The app is uninstalled and installed again: a new installation id.
   const reinstall = () => { installation += 1; };
   const grant = (permissions) => { granted = permissions; };
-  // jobs: [{ name, conclusion, steps: [{ name, conclusion }] }]
-  const run = ({ workflow, sha, status = 'queued', conclusion = null, jobs = [] }) => {
-    const added = { id: runs.length + 1, workflow, head_sha: sha, status, conclusion, html_url: `https://github.test/${owner}/${repo}/actions/runs/${runs.length + 1}`, jobs };
+  // jobs: [{ name, conclusion, steps: [{ name, conclusion }] }]; event and branch as GitHub names them.
+  const run = ({ workflow, sha, status = 'queued', conclusion = null, jobs = [], event = 'push', branch = 'main' }) => {
+    const added = { id: runs.length + 1, workflow, head_sha: sha, head_branch: branch, event, status, conclusion, html_url: `https://github.test/${owner}/${repo}/actions/runs/${runs.length + 1}`, jobs };
     runs.push(added);
     return added;
   };

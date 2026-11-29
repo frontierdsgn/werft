@@ -1,6 +1,7 @@
 // Feature save-status: after a save the top bar says "Wird veröffentlicht …" while werft dev
 // rebuilds, then "Online seit …"; a save whose build fails says "Nicht veröffentlicht" with the
-// reason; nothing is asked while the editor is merely open, and once when its tab comes back.
+// reason and what was saved; only an entry of that save shows it; nothing is asked while the editor
+// is merely open, and once when its tab comes back.
 //   node journeys/save-status.mjs <run-dir>
 // To make the rebuild take long enough to be seen, the journey commits many small pages beside the
 // editor (as a larger site has), and to make it fail, a page with a block the theme lacks; it
@@ -44,6 +45,13 @@ try {
     expect(built().commit === head, `_werft/build.json names ${built().commit}, HEAD is ${head}`);
   });
 
+  await j.step('another entry does not claim the save', async (page) => {
+    await page.getByRole('navigation').getByRole('button', { name: /^Kontakt/ }).click();
+    await page.getByRole('heading', { name: 'Kontakt', level: 1 }).waitFor();
+    expect(!(await bar(page).textContent()).includes('Online'), `Kontakt's bar: ${await bar(page).textContent()}`);
+    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await bar(page).getByText(/^Online seit/).waitFor({ timeout: 5000 });
+  });
   await j.step('nothing is asked while the editor is merely open', async (page) => {
     const before = checks.length;
     await page.waitForTimeout(20000);
@@ -69,7 +77,7 @@ try {
   await j.step('a save whose build fails: Nicht veröffentlicht', async (page) => {
     await saveTitle(page, `Start ${stamp} 2`);
     await bar(page).getByText('Nicht veröffentlicht').waitFor({ timeout: 60000 });
-    await page.getByRole('status').filter({ hasText: 'Nicht veröffentlicht: Die Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert.' }).waitFor({ timeout: 5000 });
+    await page.getByRole('status').filter({ hasText: `Nicht veröffentlicht (Start ${stamp} 2): Die Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert.` }).waitFor({ timeout: 5000 });
     const { data } = await j.api(`/api/werft/live?commit=${j.git('rev-parse', 'HEAD').trim()}`);
     j.record('live-stopped.json', data);
     expect(data.state === 'stopped' && data.reason?.kind === 'build' && data.live.commit === online, `live: ${JSON.stringify(data)}`);

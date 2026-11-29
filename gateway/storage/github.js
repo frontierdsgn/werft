@@ -180,10 +180,13 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     return ancestry.get(key);
   }
 
-  // A workflow's runs for a commit, newest first, and the first failed job and step of a run.
-  async function runs(workflow, sha) {
-    const { data } = await gh(`/actions/workflows/${encodeURIComponent(workflow)}/runs?head_sha=${sha}&per_page=10`, { credentials: auth.actions ?? auth });
-    return data.workflow_runs.map((r) => ({ id: r.id, status: r.status, conclusion: r.conclusion, url: r.html_url }));
+  // A workflow's runs for a commit on a branch, newest first, without those of pull requests (which
+  // do not deploy, and may come from a fork's branch of the same name); and the first failed job and
+  // step of a run.
+  async function runs(workflow, sha, branch) {
+    const query = new URLSearchParams({ head_sha: sha, ...(branch && { branch }), per_page: '10' });
+    const { data } = await gh(`/actions/workflows/${encodeURIComponent(workflow)}/runs?${query}`, { credentials: auth.actions ?? auth });
+    return data.workflow_runs.filter((r) => !String(r.event).startsWith('pull_request')).map((r) => ({ id: r.id, status: r.status, conclusion: r.conclusion, url: r.html_url }));
   }
   async function failure(id) {
     const { data } = await gh(`/actions/runs/${id}/jobs?filter=latest`, { credentials: auth.actions ?? auth });

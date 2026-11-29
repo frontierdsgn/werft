@@ -22,6 +22,8 @@
 //                      entries start it (workflow_dispatch) instead of a deploy hook, so they pass the
 //                      site's gate, and the editor learns from its runs whether a save is on its way
 //                      or stopped; the GitHub App or token needs "Actions: Read and write"
+//   WERFT_PUBLISH_URL  optional, where this build host publishes to PHP web space (werft-publish.php):
+//                      the editor then asks the web space whether a save is online
 //   WERFT_DEPLOY_HOOK  optional deploy hook URL, used to publish scheduled entries (bypasses the gate)
 //   WERFT_TICK_KEY     optional, lets a cron service call /api/werft/tick?key=… (secret)
 //   WERFT_GITHUB_API   optional, for GitHub Enterprise Server (default https://api.github.com)
@@ -49,9 +51,17 @@ export function pagesFunction({ site, theme, fetch: request = (...args) => fetch
     if (!owner || !repo || !(app || env.GITHUB_TOKEN)) throw new Error('Set WERFT_REPO (owner/repository) and GITHUB_APP_ID with GITHUB_APP_PRIVATE_KEY, or GITHUB_TOKEN, in the Pages project.');
     const api = env.WERFT_GITHUB_API || undefined;
     const base = site.base ? `/${site.base.replace(/^\/|\/$/g, '')}/` : '/';
-    const live = async (url) => {
+    const deployed = async (url) => {
       const response = await env.ASSETS.fetch(new URL(`${base}_werft/build.json`, url));
       return response.ok ? response.json() : null;
+    };
+    // With PHP web space behind this build host, the site is the web space's build, whose
+    // _werft/build.json `werft publish` sends last.
+    const published = async () => {
+      try {
+        const response = await request(`${new URL(`${base.slice(1)}_werft/build.json`, env.WERFT_PUBLISH_URL)}?v=${Date.now()}`);
+        return response.ok ? await response.json() : null;
+      } catch { return null; }
     };
     const storage = githubStorage({
       owner, repo, dir: env.WERFT_DIR ?? '', api, fetch: request,
@@ -77,9 +87,9 @@ export function pagesFunction({ site, theme, fetch: request = (...args) => fetch
       site: gatewaySite(site, theme),
       render: { site, theme },
       // The build the Pages project is serving right now.
-      lastBuild: async (url) => (await live(url))?.built_at ?? null,
-      live,
-      progress: env.WERFT_DEPLOY_WORKFLOW ? workflowProgress({ storage, workflow: env.WERFT_DEPLOY_WORKFLOW }) : undefined,
+      lastBuild: async (url) => (await deployed(url))?.built_at ?? null,
+      live: env.WERFT_PUBLISH_URL ? published : deployed,
+      progress: env.WERFT_DEPLOY_WORKFLOW ? workflowProgress({ storage, workflow: env.WERFT_DEPLOY_WORKFLOW, branch: env.WERFT_BRANCH || 'main' }) : undefined,
       onTick: async ({ head, due }) => {
         if (env.WERFT_DEPLOY_WORKFLOW) {
           const key = JSON.stringify([head, due]);
