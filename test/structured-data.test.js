@@ -122,7 +122,7 @@ test('werft check warns about JSON-LD that lacks what Google requires', async ()
     { path: 'a.html', text: page({ '@context': 'https://schema.org', '@graph': [{ '@type': 'Event', location: 'Hof' }, { '@type': 'FAQPage', mainEntity: [{ '@type': 'Question', name: 'Wann?' }] }] }) },
     { path: 'b.html', text: page('{ "@type": "Event", ') },
     { path: 'c.html', text: page({ '@type': 'FAQPage' }) + page({ '@type': 'Event', name: 'Online', startDate: '2026-01-01', location: { '@type': 'VirtualLocation', url: 'https://x.example/' } }) },
-  ].map((f) => ({ ...f, size: f.text.length })), site: { check: { rules: { 'structured-data': 'error' } } } }).findings;
+  ].map((f) => ({ ...f, size: f.text.length })), site: { check: { rules: { 'structured-data': 'error' } } } }).findings.filter((f) => f.rule === 'structured-data');
   assert.deepEqual(findings.map((f) => `${f.file} ${f.severity} ${f.message}`), [
     'a.html error an Event has no name, startDate, which Google requires',
     'a.html error an Event needs as location a Place with an address or a VirtualLocation with a url',
