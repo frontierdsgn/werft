@@ -24,6 +24,7 @@
 //   /api/werft/me, /api/werft/users       current user, POST: own name and password; user
 //                                         management (administrators)
 //   /api/werft/tick                       publish scheduled entries that are due
+//   /api/werft/live?commit=<sha>          whether a save (else the branch head) is online (see live.js)
 //   /api/werft/forms/<form>               form submissions from visitors (see submissions.js)
 //   /api/werft/submissions                read and delete them (administrators and editors)
 //   /api/werft/api/v1/repos/<o>/<r>/...   files, commits and saves (git/trees, file-contents, raw,
@@ -37,6 +38,7 @@ import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes
 import { loadContent, isScheduled, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
 import { matchesMediaType, mediaMaxBytes, mediaType, MAX_SAVE_BYTES } from '../lib/media.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
+import { liveStatus } from './live.js';
 
 const PREFIX = '/api/werft';
 const ACCESS_TTL = 12 * 3600;
@@ -72,7 +74,10 @@ export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: 
 //   turnstileSecret? (forms need Cloudflare Turnstile), fetch? (for Turnstile),
 //   mail? (an e-mail driver from mail.js; without it the gateway sends no e-mail),
 //   throttleStore? (failed sign-ins shared between processes, see throttle.js),
-//   render? ({ site, theme }: the site's configuration and theme, for preview links) }
+//   render? ({ site, theme }: the site's configuration and theme, for preview links),
+//   lastBuild?(url) (when the live build was made), live?(url) (its _werft/build.json),
+//   progress?({ commit, date, included }) (what the host knows of a build under way; see live.js),
+//   confirmLive? (the live build counts only once its run passed: a later upload, see live.js) }
 // The returned handler takes the request and { address?, origin?, waitUntil? }: the client's address
 // and the admin's origin as the host knows them (never from the request's Host header), and the
 // host's way to finish work after the response (Cloudflare's waitUntil).
@@ -755,6 +760,17 @@ export function createGateway(options) {
     return json({ rebuilt, pending, due: due.map((e) => e.slug), next_publish: next, last_build: lastBuild ?? null, ...(problem && { error: problem, message: problem }) }, problem ? 502 : 200);
   }
 
+  // Whether a save is online. A host that cannot tell what is under way answers without it.
+  async function live(url) {
+    const save = url.searchParams.get('commit');
+    const [head, build] = await Promise.all([storage.head(branch), options.live?.(url) ?? null]);
+    const progress = options.progress && (async (p) => {
+      try { return await options.progress(p); } catch (e) { console.error('werft gateway: live:', e.message); return null; }
+    });
+    const contains = async (a, b) => !!storage.contains && storage.contains(a, b);
+    return json(await liveStatus({ save: /^[0-9a-f]{40,64}$/.test(save ?? '') ? save : null, head, live: build, reread: () => options.live?.(url), contains, progress, confirm: !!options.confirmLive }));
+  }
+
   const forms = submissions({
     storage, branch, site, now, secret, mail, turnstileSecret: options.turnstileSecret, fetch: options.fetch,
     localeOf: async (addresses) => { const { users } = await loadUsers(); return addresses.map((a) => findUser(users, a)?.locale).find(Boolean); },
@@ -780,6 +796,7 @@ export function createGateway(options) {
       if (path === '/me/two-factor' && request.method === 'POST') return await twoFactorApi(request, user);
       if (mustUseTwoFactor(user) && path !== '/me') return json({ message: say(request)('twoFactor.setUpFirst'), code: 'two_factor_setup' }, 403);
       if (path === '/tick') return await tick(request, url);
+      if (path === '/live') return await live(url);
       if (path === '/me' && request.method === 'POST') return await account(request, user);
       if (path === '/me') return json({ ...publicUser(user), two_factor_required: mustUseTwoFactor(user), two_factor_mandatory: mustUseTwoFactor({ ...user, totp: null }), recovery_left: user.totp ? (user.recovery ?? []).length : null, editable: editable(user.role), statuses: statuses(user.role), roles: ROLES });
       if (path === '/users') return await usersApi(request, user);

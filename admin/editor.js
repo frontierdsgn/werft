@@ -69,6 +69,9 @@ const button = (text, title, onClick, className = 've-tool') => {
 
 // ---- Content: every JSON file of the content directory, as stored and as edited ----
 const files = new Map(); // path → { sha, saved: text | null, data: object | null }
+// The last save in this tab and whether it is online: { commit, paths, titles, state, since, reason,
+// until, tries, timer, busy }.
+let live = null;
 const canon = (data) => JSON.stringify(data);
 const fileText = (data) => `${JSON.stringify(data, null, 2)}\n`;
 const decodeBase64 = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
@@ -1070,6 +1073,9 @@ function drawBar() {
     left.append(saveButton, ...(view === 'visual' ? [button(t('finish'), null, finish, 've-tool')] : []), undoButton, redoButton);
   } else left.append(button(t('edit'), null, startEditing, 've-primary'));
   const state = el('span', { className: isDirty() ? 've-state ve-unsaved' : 've-state' }, isDirty() ? t('state.unsaved') : t('state.saved'));
+  // Beside an entry of that save only: another entry's title would claim it.
+  const online = !isDirty() && shown && live?.paths.includes(fileOf(shown)) && liveText();
+  if (online) state.append(' · ', el('span', { className: `ve-live ve-live-${live.state}`, title: live.state === 'stopped' ? stoppedText() : '' }, online));
   const center = el('div', { className: 've-top-center' }, el('strong', {}, title ?? ''),
     el('span', {}, `${kind ?? ''}${language ? ` · ${languageName(language)}` : ''}${data && /^(page|post):/.test(shown) ? ` · ${statusOf(data)}` : ''} · `, state));
   const right = el('div', { className: 've-top-right' });
@@ -1121,7 +1127,8 @@ async function save() {
   });
   const images = changes.filter((c) => !c.path.endsWith('.json')).map((c) => c.path.split('/').pop());
   toast(t('saving'));
-  const message = `Geändert: ${[...new Set(titles), ...images].join(', ')}`;
+  const named = [...new Set(titles), ...images].join(', ');
+  const message = `Geändert: ${named}`;
   const request = api(`${REPO}/contents`, { method: 'POST', body: { branch, message, files: changes } });
   saving = request.catch(() => {});
   try {
@@ -1137,6 +1144,7 @@ async function save() {
       } else Object.assign(f, { saved: sent.get(c.path), sha: result.files?.[i]?.sha ?? f.sha });
     }
     toast(t('saved'));
+    watchLive(result.commit?.sha, changes.map((c) => c.path), named);
   } catch (error) {
     toast(error.status === 403 ? t('save.denied', { message: error.message }) : t('save.failed', { message: error.message }), true);
   } finally {
@@ -1146,6 +1154,53 @@ async function save() {
   drawPages();
   if (view === 'form' && selection === 'media') drawForm();
 }
+
+// ---- Whether the last save is online (gateway/live.js) ----
+// Asked after a save until it is online or stopped, sooner at first, for at most LIVE_WATCH, and
+// once more whenever the tab comes back into view; not while the tab is hidden.
+const LIVE_WATCH = 15 * 60 * 1000;
+const liveText = () => {
+  if (!live?.state) return '';
+  if (live.state === 'online') {
+    if (!live.since) return '';
+    const at = new Date(live.since);
+    const today = at.toDateString() === new Date().toDateString();
+    return t('live.online', { time: at.toLocaleString(intlLocale(), today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' }) });
+  }
+  return { publishing: t('live.publishing'), waiting: t('live.waiting'), stopped: t('live.stopped') }[live.state] ?? '';
+};
+// Names what was saved: the message may come while another entry is open.
+const stoppedText = () => {
+  const titles = live?.titles ?? '';
+  return ({ check: t('live.stopped.check', { titles }), deploy: t('live.stopped.deploy', { titles }), build: t('live.stopped.build', { titles }) }[live?.reason?.kind] ?? t('live.stopped.other', { titles }));
+};
+
+function watchLive(commit, paths, titles) {
+  if (!commit) return;
+  clearTimeout(live?.timer);
+  live = { commit, paths, titles, state: null, until: Date.now() + LIVE_WATCH, tries: 0 };
+  checkLive();
+}
+
+async function checkLive() {
+  const watched = live;
+  if (!watched || watched.busy || document.hidden) return;
+  clearTimeout(watched.timer);
+  watched.busy = true;
+  let status;
+  try { status = await api(`/live?commit=${watched.commit}`); } catch { status = null; } finally { watched.busy = false; }
+  if (live !== watched) return;
+  const before = watched.state;
+  if (status) Object.assign(watched, { state: status.state === 'unknown' ? null : status.state, since: status.since ?? null, reason: status.reason ?? null });
+  if (watched.state === 'stopped' && before !== 'stopped') toast(stoppedText(), true);
+  drawBar();
+  // Also on `unknown`: the first build that names its commit may be the one this save started.
+  if (['online', 'stopped'].includes(watched.state) || Date.now() > watched.until) return;
+  watched.timer = setTimeout(checkLive, Math.min(15, 3 * 2 ** watched.tries++) * 1000);
+}
+
+// Not on the window's focus: it returns from the preview's frame on every click there.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLive(); });
 
 async function finish() {
   if (isDirty()) {
