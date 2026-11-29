@@ -2,7 +2,7 @@
 // and what each part does, its earlier versions, and the image library and user list. Changes go
 // into the editor's unsaved changes like those made on the page; "Speichern" stores both.
 import { isImage, mediaAccept } from 'werft/media';
-import { buildForm } from './visual-form.js';
+import { buildForm, revealField } from './visual-form.js';
 import { versionDiff, diffHTML } from './diff.js';
 import { setupTwoFactor, recoveryCodes } from './two-factor.js';
 import { t, locale, intlLocale, fieldText, LOCALES, browserLocale } from './i18n.js';
@@ -90,6 +90,7 @@ export function formView(app, root) {
       page.querySelector('.ve-form-head h1').textContent = app.describe(source).title;
     }, source),
     openItems: openByEntry.get(source),
+    showErrors: app.showErrorsFor(source),
     radios: true,
     confirmRemove: (label) => app.confirmDialog(t('remove.title'), t('remove.text', { label }), t('remove')),
   };
@@ -141,6 +142,9 @@ export function formView(app, root) {
       item.classList.remove('ve-flash');
       void item.offsetWidth;
       item.classList.add('ve-flash');
+    },
+    revealField(fieldPath) {
+      return revealField(page, fieldPath, openByEntry.get(source));
     },
   };
 }

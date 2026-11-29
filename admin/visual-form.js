@@ -4,9 +4,11 @@
 import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
+import { validateField, visibleLength, fieldLimits } from 'werft/schema';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
+import { lengthStatus, listStatus, fieldIssues } from './limits.js';
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -54,21 +56,107 @@ export function buildForm(fields, value, ctx, path = []) {
   return form;
 }
 
+// Opens any collapsed ancestor (<details>) of the field at `fieldPath`, scrolls it into view and
+// focuses its control. Returns true when a matching control was found.
+export function revealField(root, fieldPath, openItems) {
+  const key = JSON.stringify(fieldPath);
+  const target = [...root.querySelectorAll('[data-field-path]')].find((n) => n.dataset.fieldPath === key);
+  if (!target) return false;
+  for (let node = target; node && node !== root; node = node.parentElement) {
+    if (node.localName === 'details') {
+      node.open = true;
+      if (openItems && node.dataset.path) openItems.add(node.dataset.path);
+    }
+  }
+  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  target.querySelector('input, textarea, select, [contenteditable], button')?.focus({ preventScroll: true });
+  return true;
+}
+
+function dateInputValue(value, dateOnly) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  if (dateOnly) return value.trim().slice(0, 10);
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur = true } = {}) {
+  wrapper.dataset.fieldPath = JSON.stringify(path);
+  const msg = el('small', { className: 've-field-msg', id: uid(), hidden: true });
+  const count = el('small', { className: 've-field-count', hidden: true });
+  const meta = el('div', { className: 've-field-meta', hidden: true }, msg, count);
+  wrapper.append(meta);
+  if (field.required === true && input && (/^(input|select|textarea)$/.test(input.localName) || input.getAttribute?.('role') === 'textbox')) {
+    input.setAttribute('aria-required', 'true');
+  }
+  let touched = !!ctx.showErrors;
+  const update = (markTouched = false) => {
+    if (markTouched) touched = true;
+    const val = getValue();
+    const counter = lengthStatus(val, field, visibleLength);
+    const { errors, warnings } = fieldIssues(val, field, validateField, { includeEmpty: touched || !!ctx.showErrors });
+    if (counter) {
+      count.textContent = counter.text;
+      count.className = `ve-field-count${counter.state === 'error' ? ' ve-invalid-text' : counter.state === 'warning' ? ' ve-warn-text' : ''}`;
+      count.hidden = false;
+    } else {
+      count.textContent = '';
+      count.hidden = true;
+    }
+    if (errors.length) {
+      msg.textContent = errors[0].message;
+      msg.className = 've-field-msg';
+      msg.hidden = false;
+    } else if (warnings.length && !counter) {
+      msg.textContent = warnings[0].message;
+      msg.className = 've-field-msg ve-warn-text';
+      msg.hidden = false;
+    } else {
+      msg.textContent = '';
+      msg.hidden = true;
+    }
+    meta.hidden = msg.hidden && count.hidden;
+    wrapper.classList.toggle('ve-invalid', errors.length > 0);
+    wrapper.classList.toggle('ve-warning', !errors.length && (warnings.length > 0 || counter?.state === 'warning'));
+    if (input) {
+      if (errors.length) {
+        input.setAttribute('aria-invalid', 'true');
+        input.setAttribute('aria-describedby', msg.id);
+      } else {
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+      }
+    }
+  };
+  if (watchBlur && input) input.addEventListener('blur', () => update(true));
+  update(false);
+  return update;
+}
+
 function labelled(field, input, { inline = false, before = null } = {}) {
-  const label = el('label', { className: 've-label', id: uid() }, fieldText(field.label) ?? field.name);
+  const label = el('label', { className: 've-label', id: uid() },
+    fieldText(field.label) ?? field.name,
+    field.required === true ? el('span', { className: 've-required', 'aria-hidden': 'true' }, ' *') : null);
   if (/^(input|select|textarea)$/.test(input.localName)) { input.id = uid(); label.htmlFor = input.id; } else input.setAttribute('aria-labelledby', label.id);
-  const hint = field.hint ? el('small', { className: 've-hint' }, fieldText(field.hint)) : null;
+  const hintText = field.hint ? fieldText(field.hint) : field.patternHint ? fieldText(field.patternHint) : null;
+  const hint = hintText ? el('small', { className: 've-hint' }, hintText) : null;
   return el('div', { className: `ve-control${inline ? ' ve-inline' : ''}` }, ...(inline ? [input, label] : [label, hint, before, input]), inline ? hint : null);
 }
 
 // siblings: the fields of the object `holder` is (a link's address keeps its window beside it).
 function control(field, holder, ctx, path, siblings = []) {
   const name = field.name;
+  let update = () => {};
   const set = (v) => {
     if (v === undefined || v === '') { if (field.required === false) delete holder[name]; else holder[name] = v ?? ''; } else holder[name] = v;
+    update(true);
     ctx.onChange();
   };
   const current = holder[name];
+  const wrap = (node, input, options) => {
+    update = attachFeedback(node, field, input, path, () => holder[name], ctx, options);
+    return node;
+  };
   switch (field.widget) {
     case 'richtext': {
       // Formatted like on the page where the text allows it, else as Markdown.
@@ -78,26 +166,28 @@ function control(field, holder, ctx, path, siblings = []) {
         editor.innerHTML = markdown(current ?? '');
         editor.addEventListener('input', () => set(toMarkdown(editor)));
         editor.addEventListener('paste', (event) => { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData.getData('text/plain')); });
-        return labelled(field, editor, { before: formatBar(document, () => editor.dispatchEvent(new Event('input')), ctx.pickLink) });
+        return wrap(labelled(field, editor, { before: formatBar(document, () => editor.dispatchEvent(new Event('input')), ctx.pickLink) }), editor);
       }
       const input = el('textarea', { value: current ?? '', rows: 8 });
       input.addEventListener('input', () => set(input.value));
-      return labelled({ ...field, hint: field.hint ?? t('field.markdownHint') }, input);
+      return wrap(labelled({ ...field, hint: field.hint ?? t('field.markdownHint') }, input), input);
     }
     case 'text': {
       const input = el('textarea', { value: current ?? '', rows: 3 });
       input.addEventListener('input', () => set(input.value));
-      return labelled(field, input);
+      return wrap(labelled(field, input), input);
     }
     case 'number': {
       const input = el('input', { type: 'number', value: current ?? '' });
+      if (typeof field.min === 'number' && Number.isFinite(field.min)) input.min = String(field.min);
+      if (typeof field.max === 'number' && Number.isFinite(field.max)) input.max = String(field.max);
       input.addEventListener('input', () => set(input.value === '' ? undefined : Number(input.value)));
-      return labelled(field, input);
+      return wrap(labelled(field, input), input);
     }
     case 'boolean': {
       const input = el('input', { type: 'checkbox', checked: !!(current ?? field.default) });
-      input.addEventListener('change', () => { holder[name] = input.checked; ctx.onChange(); });
-      return labelled(field, input, { inline: true });
+      input.addEventListener('change', () => { holder[name] = input.checked; update(true); ctx.onChange(); });
+      return wrap(labelled(field, input, { inline: true }), input);
     }
     case 'select': {
       const options = optionsOf(field);
@@ -109,13 +199,13 @@ function control(field, holder, ctx, path, siblings = []) {
           input.addEventListener('change', () => set(o.value));
           group.append(el('label', { className: 've-radio' }, input, el('span', {}, fieldText(o.label))));
         }
-        return labelled(field, group);
+        return wrap(labelled(field, group), group, { watchBlur: false });
       }
       const input = el('select');
       if (field.required === false || !options.some((o) => o.value === current)) input.append(el('option', { value: '' }, '–'));
       for (const o of options) input.append(el('option', { value: String(o.value), selected: o.value === current }, fieldText(o.label)));
       input.addEventListener('change', () => set(options.find((o) => String(o.value) === input.value)?.value));
-      return labelled(field, input);
+      return wrap(labelled(field, input), input);
     }
     case 'relation': {
       // Several entries (a post's terms, fields.terms()): one box each, stored as a list of slugs.
@@ -131,24 +221,26 @@ function control(field, holder, ctx, path, siblings = []) {
           });
           group.append(el('label', { className: 've-radio' }, box, el('span', {}, o.label)));
         }
-        return labelled(field, group);
+        return wrap(labelled(field, group), group, { watchBlur: false });
       }
       const input = el('select');
       input.append(el('option', { value: '' }, t('field.choose')));
       for (const o of ctx.choices(field.collection)) input.append(el('option', { value: o.value, selected: o.value === current }, o.label));
       input.addEventListener('change', () => set(input.value || undefined));
-      return labelled(field, input);
+      return wrap(labelled(field, input), input);
     }
     case 'datetime': {
       const dateOnly = field.type === 'date';
       const input = el('input', { type: dateOnly ? 'date' : 'datetime-local' });
-      if (current) {
-        if (dateOnly) input.value = String(current).slice(0, 10);
-        else { const d = new Date(current); if (!Number.isNaN(d.getTime())) input.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
-      }
+      input.value = dateInputValue(current, dateOnly);
+      const { minDate, maxDate } = fieldLimits(field);
+      if (minDate) input.min = dateInputValue(minDate.iso, dateOnly);
+      if (maxDate) input.max = dateInputValue(maxDate.iso, dateOnly);
       // Times are entered in the editor's time zone and stored in UTC.
-      input.addEventListener('change', () => set(!input.value ? undefined : dateOnly ? input.value : new Date(input.value).toISOString()));
-      return labelled(field, input);
+      const apply = () => set(!input.value ? undefined : dateOnly ? input.value : new Date(input.value).toISOString());
+      input.addEventListener('change', apply);
+      input.addEventListener('input', apply);
+      return wrap(labelled(field, input), input);
     }
     case 'image': {
       const preview = el('img', { className: 've-thumb', alt: '' });
@@ -167,7 +259,7 @@ function control(field, holder, ctx, path, siblings = []) {
         if (picked) { set(picked); show(); changedIn(holder); }
       });
       if (clear) clear.onclick = () => { set(undefined); show(); changedIn(holder); button.focus(); };
-      return labelled(field, el('div', { className: 've-image-field' }, preview, button, clear));
+      return wrap(labelled(field, el('div', { className: 've-image-field' }, preview, button, clear)), button, { watchBlur: false });
     }
     case 'file': {
       const group = el('div', { role: 'group' });
@@ -193,7 +285,7 @@ function control(field, holder, ctx, path, siblings = []) {
         group.append(buildForm(fields, file, ctx, path));
       };
       draw();
-      return labelled(field, group);
+      return wrap(labelled(field, group), group, { watchBlur: false });
     }
     case 'embed': {
       const allowed = allowedProviders(ctx.embeds, field.providers);
@@ -305,9 +397,14 @@ function control(field, holder, ctx, path, siblings = []) {
     case 'object': {
       // A missing group joins the content on its first edit, so opening a form changes nothing.
       const value = holder[name] ?? emptyValue(field) ?? {};
-      const inner = buildForm(field.fields ?? [], value, { ...ctx, onChange: () => { holder[name] ??= value; ctx.onChange(); } }, path);
-      if (field.collapsed) return el('details', { className: 've-details' }, el('summary', {}, fieldText(field.label) ?? name), inner);
-      return el('fieldset', { className: 've-object' }, el('legend', {}, fieldText(field.label) ?? name), inner);
+      const inner = buildForm(field.fields ?? [], value, { ...ctx, onChange: () => { holder[name] ??= value; update(true); ctx.onChange(); } }, path);
+      const labelNode = [fieldText(field.label) ?? name, field.required === true ? el('span', { className: 've-required', 'aria-hidden': 'true' }, ' *') : null];
+      const container = field.collapsed
+        ? el('details', { className: 've-details' }, el('summary', {}, ...labelNode), inner)
+        : el('fieldset', { className: 've-object' }, el('legend', {}, ...labelNode), inner);
+      container.dataset.fieldPath = JSON.stringify(path);
+      if (field.required === true) update = attachFeedback(container, field, null, path, () => holder[name], ctx, { watchBlur: false });
+      return container;
     }
     case 'list': return listControl(field, holder, ctx, path);
     default: {
@@ -337,10 +434,10 @@ function control(field, holder, ctx, path, siblings = []) {
       }
       // Addresses offer the site's pages; anything else can still be typed.
       const suggestions = ctx.suggest?.(field) ?? [];
-      if (!suggestions.length) return labelledInput;
+      if (!suggestions.length) return wrap(labelledInput, input);
       const list = el('datalist', { id: uid() }, ...suggestions.map((o) => el('option', { value: o.value, label: o.label })));
       input.setAttribute('list', list.id);
-      return el('div', {}, labelledInput, list);
+      return el('div', {}, wrap(labelledInput, input), list);
     }
   }
 }
@@ -374,9 +471,16 @@ function summaryOf(def, item, ctx) {
 function listControl(field, holder, ctx, path) {
   const typed = !!field.types;
   const typeOf = (item) => (typed ? field.types.find((t) => t.name === item?.[field.typeKey ?? 'type']) : null);
-  const box = el('fieldset', { className: `ve-object ve-list${typed ? ' ve-typed' : ''}` }, el('legend', {}, fieldText(field.label) ?? field.name));
+  const hasMaxItems = typeof field.maxItems === 'number' && Number.isFinite(field.maxItems) && field.maxItems >= 0;
+  const box = el('fieldset', { className: `ve-object ve-list${typed ? ' ve-typed' : ''}` },
+    el('legend', {}, fieldText(field.label) ?? field.name,
+      field.required === true || (typeof field.minItems === 'number' && field.minItems > 0) ? el('span', { className: 've-required', 'aria-hidden': 'true' }, ' *') : null));
+  box.dataset.fieldPath = JSON.stringify(path);
+  const listMsg = el('small', { className: 've-field-msg', hidden: true });
+  const listCount = el('small', { className: 've-field-count', hidden: true });
+  const listMeta = el('div', { className: 've-list-meta', hidden: true }, listMsg, listCount);
   const body = el('div', { className: 've-list-items' });
-  box.append(body);
+  box.append(listMeta, body);
   const single = field.field;
   const openItems = ctx.openItems ?? new Set();
   const key = (i) => JSON.stringify([...path, i]);
@@ -391,6 +495,32 @@ function listControl(field, holder, ctx, path) {
     const a = openItems.has(key(i)), b = openItems.has(key(j));
     openItems[b ? 'add' : 'delete'](key(i));
     openItems[a ? 'add' : 'delete'](key(j));
+  };
+  let touched = !!ctx.showErrors;
+  const add = el('button', { type: 'button', className: 've-button ve-add-item' }, typed && field.name === 'sections' ? t('section.addPlus') : t('item.addPlus'));
+  const updateListMeta = (markTouched = false) => {
+    if (markTouched) touched = true;
+    const list = holder[field.name] ?? [];
+    const status = listStatus(list.length, field);
+    const { errors } = fieldIssues(holder[field.name], field, validateField, { includeEmpty: touched || !!ctx.showErrors });
+    if (status) {
+      listCount.textContent = status.text;
+      listCount.className = `ve-field-count${status.state === 'error' && (touched || !!ctx.showErrors || (hasMaxItems && list.length > field.maxItems)) ? ' ve-invalid-text' : ''}`;
+      listCount.hidden = false;
+    } else {
+      listCount.textContent = '';
+      listCount.hidden = true;
+    }
+    if (errors.length) {
+      listMsg.textContent = errors[0].message;
+      listMsg.hidden = false;
+    } else {
+      listMsg.textContent = '';
+      listMsg.hidden = true;
+    }
+    listMeta.hidden = listMsg.hidden && listCount.hidden;
+    box.classList.toggle('ve-invalid', errors.length > 0);
+    add.disabled = hasMaxItems && list.length >= field.maxItems;
   };
   const draw = () => {
     const list = holder[field.name] ?? [];
@@ -408,6 +538,7 @@ function listControl(field, holder, ctx, path) {
           e.preventDefault();
           e.stopPropagation();
           if ((await fn()) === false) return;
+          touched = true;
           ctx.onChange();
           draw();
         });
@@ -417,7 +548,7 @@ function listControl(field, holder, ctx, path) {
         unknown ? tool('⧉', t('duplicate'), () => {
           for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
           list.splice(i + 1, 0, structuredClone(item));
-        }) : null,
+        }, { disabled: hasMaxItems && list.length >= field.maxItems }) : null,
         tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 }),
         tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 }),
         tool('✕', t('remove'), async () => {
@@ -437,7 +568,10 @@ function listControl(field, holder, ctx, path) {
       if (unknown) return details;
       if (single) {
         const wrapper = { value: item };
-        details.append(buildForm([{ ...single, name: 'value', label: single.label ?? field.label }], wrapper, { ...ctx, onChange: () => { list[i] = wrapper.value; retitle(); ctx.onChange(); } }, [...path, i]));
+        const singleForm = el('div', { className: 've-form' },
+          control({ ...single, name: 'value', label: single.label ?? field.label }, wrapper,
+            { ...ctx, onChange: () => { list[i] = wrapper.value; retitle(); ctx.onChange(); } }, [...path, i]));
+        details.append(singleForm);
       } else {
         const fields = typed ? (type?.fields ?? []) : (field.fields ?? []);
         const inner = buildForm(fields, item, { ...ctx, onChange: () => { retitle(); ctx.onChange(); } }, [...path, i]);
@@ -445,9 +579,10 @@ function listControl(field, holder, ctx, path) {
       }
       return details;
     }));
+    updateListMeta(false);
   };
-  const add = el('button', { type: 'button', className: 've-button ve-add-item' }, typed && field.name === 'sections' ? t('section.addPlus') : t('item.addPlus'));
   add.addEventListener('click', async () => {
+    if (hasMaxItems && (holder[field.name]?.length ?? 0) >= field.maxItems) return;
     let item;
     if (typed) {
       const picking = ctx.pickItem?.(field);
@@ -457,6 +592,7 @@ function listControl(field, holder, ctx, path) {
     holder[field.name] ??= [];
     holder[field.name].push(item);
     openItems.add(key(holder[field.name].length - 1));
+    touched = true;
     ctx.onChange();
     draw();
     const last = body.lastElementChild;

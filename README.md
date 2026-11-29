@@ -295,6 +295,16 @@ show every part.
    - `blocks`: `{ type: { label, fields, render(section, ctx) } }`. Fields come from `werft`'s
      `fields` helpers (`string`, `text`, `markdown`, `picture`, `link`, `list`, `object`, …); `render`
      returns `ctx.html\`…\`` and escapes by default.
+     Any field can declare content limits in its options: `required: true` (must be filled in),
+     `maxLength` (hard character limit, counting visible grapheme clusters and rendered text for
+     `markdown` fields), `recommendedLength` (soft character limit that only warns),
+     `pattern` (a regular expression string or `RegExp`) with a plain-language `patternHint`,
+     `min`/`max` for `number`, `date` and `datetime` fields (ISO strings, UTC for `datetime`), and
+     `minItems`/`maxItems` for `list` (and multi-select `relation`) fields.
+     The editor shows character and item counts while typing, marks violations and blocks saving in
+     both views with one message naming the entry and field (`recommendedLength` only warns and does
+     not block saving); existing content that breaks a new limit still opens in the editor and saves
+     once fixed. `werft check` enforces the same rules before deploy; the gateway does not.
    - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`. Render sections
      through `ctx.blocks()` (and check block types with `ctx.uses()`), which omit expired sections
      and patterns.
@@ -476,7 +486,7 @@ nicht mehr angezeigt” and can be duplicated or removed.
 
 | Rule | Default | Finds |
 |---|---|---|
-| `schema` | error | an unknown section type, field or content collection, a value that does not match the field, or invalid JSON. Empty fields are allowed. |
+| `schema` | error | an unknown section type, field or content collection, a value that does not match the field or its limits (`required: true`, `maxLength`, `pattern`, `min`/`max`, `minItems`/`maxItems`; `recommendedLength` is a warning), or invalid JSON. Empty fields without `required: true` are allowed. |
 | `broken-link` | error | a link (`<a>`, `<area>`, `<iframe>`, `<link rel="alternate">` …) to a page or file that is not in the build, or a redirect to one; a link to a redirect's source passes |
 | `broken-anchor` | error | `page.html#name` or `#name` without an element with that `id` (or `<a name>`) on the page |
 | `untranslated-link` | error | on a page of a language other than the default, a link to that language's version of a page it does not have, which the build does not rewrite (e.g. `/en/impressum.html`; see [Languages](#languages)) |

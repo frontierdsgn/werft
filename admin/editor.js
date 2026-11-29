@@ -4,7 +4,7 @@
 // list entries added, moved and removed once the layout is unlocked. "Formular" shows the same
 // content as large, plain forms beside a live preview (form-view.js). Changes stay in the browser
 // until "Speichern", which stores every changed file in one commit through the gateway.
-import { schema as adminSchema } from 'werft/schema';
+import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isScheduled, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
@@ -13,7 +13,7 @@ import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
 import { pageRenderer, editableOn, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
-import { buildForm, emptyValue } from './visual-form.js';
+import { buildForm, emptyValue, revealField } from './visual-form.js';
 import { toMarkdown, formatBar, editableAsRich, restoreLinks } from './visual-rich.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
 import { retargetLink, retargetLinks, mentions, movedRedirects, retargetParents } from './rename.js';
@@ -25,6 +25,7 @@ import { helpContent } from './help.js';
 import { chooseLink } from './link-dialog.js';
 import { entryTargets, NEW_WINDOW, isWebLink } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
+import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from './limits.js';
 
 const REPO = '/api/v1/repos/werft/site';
 const { site, theme, base } = await loadSite();
@@ -36,6 +37,8 @@ const maxMedia = mediaMaxBytes(site);
 const siteURL = new URL(base, location.origin).href;
 const can = (kind) => (me.editable ?? []).includes(kind);
 const schema = adminSchema({ site, theme, editable: me.editable, statuses: me.statuses, role: me.role });
+const resolveSchema = schemaForContent({ site, theme });
+const validatedPaths = new Set();
 const collection = (name) => schema.collections.find((c) => c.name === name);
 const settingsFile = (name) => collection('settings')?.files.find((f) => f.name === name);
 // The theme's post types and taxonomies. A post is the source post.<type>:<slug>, a term
@@ -679,18 +682,54 @@ function paintNow() {
   if (!locked && item?.el.isConnected) {
     const rect = rectOf([item.el]);
     const list = getAt(dataOf(item.source), item.path.slice(0, -1));
+    const listDef = schemaAt(item.source, item.path.slice(0, -1));
     const i = item.path.at(-1);
     if (rect && Array.isArray(list)) {
-      overlay.append(box(rect, 've-item'));
+      const status = listStatus(list.length, listDef);
+      const { errors } = fieldIssues(list, listDef, validateField, { includeEmpty: true });
+      overlay.append(box(rect, errors.length ? 've-item ve-invalid' : 've-item'));
+      const up = button('↑', t('item.moveUp'), () => change(() => list.splice(i - 1, 0, ...list.splice(i, 1))));
+      const down = button('↓', t('item.moveDown'), () => change(() => list.splice(i + 1, 0, ...list.splice(i, 1))));
+      const dup = button('⧉', t('item.duplicate'), () => change(() => list.splice(i + 1, 0, structuredClone(list[i]))));
+      const del = button('✕', t('item.remove'), () => change(() => list.splice(i, 1)), 've-tool ve-danger');
+      up.disabled = i === 0;
+      down.disabled = i === list.length - 1;
+      dup.disabled = typeof listDef?.maxItems === 'number' && Number.isFinite(listDef.maxItems) && list.length >= listDef.maxItems;
       const bar = el('div', { className: 've-bar ve-item-bar' },
-        button('↑', t('item.moveUp'), () => change(() => list.splice(i - 1, 0, ...list.splice(i, 1)))),
-        button('↓', t('item.moveDown'), () => change(() => list.splice(i + 1, 0, ...list.splice(i, 1)))),
-        button('⧉', t('item.duplicate'), () => change(() => list.splice(i + 1, 0, structuredClone(list[i])))),
-        button('✕', t('item.remove'), () => change(() => list.splice(i, 1)), 've-tool ve-danger'));
-      bar.children[0].disabled = i === 0;
-      bar.children[1].disabled = i === list.length - 1;
+        status ? el('span', { className: `ve-field-limit ve-limit-${status.state}`, title: errors[0]?.message ?? '' }, status.text)
+          : errors.length ? el('span', { className: 've-field-limit ve-limit-error' }, errors[0].message) : null,
+        up, down, dup, del);
       overlay.append(bar);
       place(bar, rect.left + rect.width - bar.offsetWidth, rect.top - bar.offsetHeight - 4);
+    }
+  }
+
+  const invalidLists = new Map();
+  for (const entry of model.items.values()) {
+    if (!entry.el?.isConnected || (!locked && entry === hover.item)) continue;
+    const listPath = entry.path.slice(0, -1);
+    const key = `${entry.source}:${JSON.stringify(listPath)}`;
+    if (!invalidLists.has(key)) {
+      const list = getAt(dataOf(entry.source), listPath);
+      const listDef = schemaAt(entry.source, listPath);
+      invalidLists.set(key, fieldIssues(list, listDef, validateField, { includeEmpty: validatedPaths.has(fileOf(entry.source)) }).errors.length > 0);
+    }
+    if (!invalidLists.get(key)) continue;
+    const rect = rectOf([entry.el]);
+    if (rect) overlay.append(box(rect, 've-field-invalid'));
+  }
+
+  for (const [id, entries] of model.fields) {
+    const text = model.texts.get(id);
+    if (!text) continue;
+    const def = schemaAt(text.source, text.path);
+    const value = getAt(dataOf(text.source), text.path);
+    const { errors } = fieldIssues(value, def, validateField, { includeEmpty: validatedPaths.has(fileOf(text.source)) });
+    if (!errors.length) continue;
+    for (const entry of entries) {
+      if (!entry.el?.isConnected || entry.el === active?.el) continue;
+      const rect = rectOf([entry.el]);
+      if (rect) overlay.append(box(rect, 've-field-invalid'));
     }
   }
 
@@ -711,12 +750,19 @@ function paintNow() {
   if (active?.el.isConnected) {
     const rect = rectOf([active.el]);
     if (rect) {
-      overlay.append(box(rect, 've-active'));
       const def = schemaAt(active.source, active.path);
+      const value = getAt(dataOf(active.source), active.path);
+      const counter = lengthStatus(value, def, visibleLength);
+      const { errors, warnings } = fieldIssues(value, def, validateField, { includeEmpty: active.started || validatedPaths.has(fileOf(active.source)) });
+      const stateClass = errors.length ? ' ve-invalid' : (warnings.length || counter?.state === 'warning') ? ' ve-warning' : '';
+      overlay.append(box(rect, `ve-active${stateClass}`));
       const owner = ownerOf(active.source, active.path);
       // A text of a part within a section (a link, an entry) is named with that part.
       const inPart = owner && owner.path.length > (/^(page|pattern):/.test(active.source) ? 2 : 0);
       const bar = el('div', { className: 've-bar ve-field-bar' }, el('span', { className: 've-field-label' }, `${inPart ? `${owner.label} · ` : ''}${fieldText(def?.label) ?? t('text')}`));
+      if (counter) bar.append(el('span', { className: `ve-field-limit ve-limit-${counter.state}` }, counter.text));
+      if (errors.length && (errors[0].detail?.kind !== 'maxLength' || !counter)) bar.append(el('span', { className: 've-field-limit ve-limit-error' }, errors[0].message));
+      else if (warnings.length && !counter) bar.append(el('span', { className: 've-field-limit ve-limit-warning' }, warnings[0].message));
       if (active.mode === 'rich') {
         const { el: at, source } = active;
         bar.append(formatBar(doc, () => at.dispatchEvent(new Event('input', { bubbles: true })), (current, options) => pickLink(current, { ...options, source })));
@@ -768,12 +814,15 @@ function openPanel(title, source, path, { fields, extra } = {}) {
   const defs = fields ?? schemaAt(source, path)?.fields ?? [];
   const snapshotBefore = snapshot();
   let started = false;
-  const form = buildForm(defs, holder, formContext(() => {
-    if (!started) { undoStack.push(snapshotBefore); redoStack.length = 0; started = true; }
-    drawBar();
-    clearTimeout(drawSoon);
-    drawSoon = setTimeout(() => { const keep = panel.scrollTop; draw(); panel.scrollTop = keep; }, 300);
-  }, source));
+  const form = buildForm(defs, holder, {
+    ...formContext(() => {
+      if (!started) { undoStack.push(snapshotBefore); redoStack.length = 0; started = true; }
+      drawBar();
+      clearTimeout(drawSoon);
+      drawSoon = setTimeout(() => { const keep = panel.scrollTop; draw(); panel.scrollTop = keep; }, 300);
+    }, source),
+    showErrors: showErrorsFor(source),
+  }, path);
   const note = sharedNote(source);
   panel.replaceChildren(
     el('header', {}, el('h2', {}, title), button(t('done'), null, closePanel, 've-primary')),
@@ -794,9 +843,31 @@ function openTextDialog(text, node) {
   const rich = def?.widget === 'richtext' && editableAsRich(text.value);
   const snapshotBefore = snapshot();
   let started = false;
+  const msg = el('small', { className: 've-field-msg', hidden: true });
+  const count = el('small', { className: 've-field-count', hidden: true });
+  const meta = el('div', { className: 've-field-meta', hidden: true }, msg, count);
+  let editor;
+  const updateFeedback = (val, markTouched = false) => {
+    const counter = lengthStatus(val, def, visibleLength);
+    const { errors, warnings } = fieldIssues(val, def, validateField, { includeEmpty: markTouched || started || showErrorsFor(text.source) });
+    if (counter) {
+      count.textContent = counter.text;
+      count.className = `ve-field-count${counter.state === 'error' ? ' ve-invalid-text' : counter.state === 'warning' ? ' ve-warn-text' : ''}`;
+      count.hidden = false;
+    } else { count.textContent = ''; count.hidden = true; }
+    if (errors.length) { msg.textContent = errors[0].message; msg.className = 've-field-msg'; msg.hidden = false; }
+    else if (warnings.length && !counter) { msg.textContent = warnings[0].message; msg.className = 've-field-msg ve-warn-text'; msg.hidden = false; }
+    else { msg.textContent = ''; msg.hidden = true; }
+    meta.hidden = msg.hidden && count.hidden;
+    editor.classList.toggle('ve-invalid', errors.length > 0);
+    editor.classList.toggle('ve-warning', !errors.length && (warnings.length > 0 || counter?.state === 'warning'));
+    if (errors.length) editor.setAttribute('aria-invalid', 'true');
+    else editor.removeAttribute('aria-invalid');
+  };
   const save = (value) => {
     if (!started) { undoStack.push(snapshotBefore); redoStack.length = 0; started = true; }
     setAt(dataOf(text.source), text.path, value);
+    updateFeedback(value, true);
     clearTimeout(drawSoon);
     drawSoon = setTimeout(draw, 300);
     drawBar();
@@ -805,7 +876,6 @@ function openTextDialog(text, node) {
   const at = text.path.slice(0, -1);
   const holder = def?.link ? getAt(dataOf(text.source), at) : null;
   const windowChoice = !!holder && !!schemaAt(text.source, at)?.fields?.some((f) => f.name === NEW_WINDOW);
-  let editor;
   if (rich) {
     editor = el('div', { className: 've-rich', contentEditable: 'true' });
     editor.innerHTML = markdown(text.value);
@@ -818,13 +888,17 @@ function openTextDialog(text, node) {
       save(editor.value);
     });
   }
+  updateFeedback(text.value, false);
   const owner = ownerOf(text.source, text.path);
   const note = sharedNote(text.source);
+  const hintText = def?.hint ? fieldText(def.hint) : def?.patternHint ? fieldText(def.patternHint) : null;
   panel.replaceChildren(
     el('header', {}, el('h2', {}, fieldText(def?.label) ?? t('text')), button(t('done'), null, closePanel, 've-primary')),
     ...(note ? [el('p', { className: 've-note' }, note)] : []),
+    ...(hintText ? [el('p', { className: 've-hint' }, hintText)] : []),
     ...(rich ? [formatBar(document, () => editor.dispatchEvent(new Event('input')), (current, options) => pickLink(current, { ...options, source: text.source }))] : []),
     editor,
+    meta,
     ...(def?.link ? [el('p', {}, button(t('link.choose'), null, async () => {
       const picked = await pickLink(editor.value, { source: text.source, windowChoice, newWindow: !!holder?.[NEW_WINDOW] });
       if (picked) {
@@ -1175,15 +1249,89 @@ function drawBar() {
   bar.replaceChildren(left, center, right);
 }
 
+const showErrorsFor = (source) => validatedPaths.has(fileOf(source));
+function sourceOfPath(path) {
+  let rest = path.slice(contentDir.length + 1).replace(/\.json$/, '');
+  const l = languages.slice(1).find((code) => rest.startsWith(`${code}/`));
+  if (l) rest = rest.slice(l.length + 1);
+  const [folder, slug] = rest.split('/');
+  if (folder === 'settings') {
+    const kind = Object.keys(SETTINGS).find((k) => SETTINGS[k] === slug);
+    return kind ? { source: kind, lang: kind === 'redirects' ? lang : (l ?? defaultLang) } : null;
+  }
+  const kind = KIND[folder];
+  return kind ? { source: `${kind}:${slug}`, lang: l ?? defaultLang } : null;
+}
+
+function revealError(error) {
+  if (!error?.source) return;
+  if (languages.length && error.lang && error.lang !== lang) switchLanguage(error.lang, error.source);
+  if (view === 'form') {
+    if (selection !== error.source) open(error.source);
+    else drawForm();
+    formHandle?.revealField?.(error.fieldPath);
+    return;
+  }
+  if (error.source.startsWith('page:')) {
+    if (error.source !== `page:${current}`) openPage(error.source.slice(5));
+    const key = JSON.stringify(error.fieldPath);
+    const text = [...(model?.texts.values() ?? [])].find((item) => item.source === error.source && JSON.stringify(item.path) === key);
+    const editable = text && (model.fields.get(text.id) ?? []).find((e) => e.el?.isConnected && e.el.isContentEditable);
+    if (editable) {
+      startEditing();
+      editable.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      editable.el.focus();
+      paint();
+      return;
+    }
+    if (error.fieldPath[0] === 'sections' && typeof error.fieldPath[1] === 'number') openSectionPanel(error.fieldPath[1]);
+    else pageSettings();
+    revealField(panel, error.fieldPath);
+    paint();
+    return;
+  }
+  open(error.source);
+  if (view === 'form') formHandle?.revealField?.(error.fieldPath);
+  else if (!panel.hidden) revealField(panel, error.fieldPath);
+}
+
 let saving = null;
 async function save() {
   // One save at a time; a click during a save saves what changed meanwhile once it is done.
   if (saving) { await saving; return save(); }
   if (pendingMediaBytes() > MAX_MEDIA_BYTES) { toast(uploadLimitMessage(), true); return; }
+  const changed = changedPaths();
+  const toValidate = [];
+  for (const path of changed) {
+    const f = files.get(path);
+    if (!f || f.data === null) continue;
+    const resolved = resolveSchema(path);
+    if (!resolved?.fields) continue;
+    const meta = sourceOfPath(path);
+    toValidate.push({
+      path,
+      source: meta?.source ?? null,
+      lang: meta?.lang ?? defaultLang,
+      entryTitle: entryTitle(path, f.data) ?? path.split('/').pop(),
+      data: f.data,
+      fields: resolved.fields,
+      partial: resolved.partial,
+    });
+  }
+  const errors = collectSaveErrors(toValidate, validateFields);
+  if (errors.length) {
+    for (const error of errors) validatedPaths.add(error.path);
+    const shown = view === 'form' ? selection : current ? `page:${current}` : null;
+    const preferred = shown && !['media', 'submissions', 'users', 'account', 'deleted'].includes(shown) ? fileOf(shown) : null;
+    const { first, text } = saveBlockedMessage(errors, preferred);
+    toast(text, true, true);
+    revealError(first);
+    return;
+  }
   const changes = [];
   // What each file is saved as: edits made while the request runs stay unsaved.
   const sent = new Map();
-  for (const path of changedPaths()) {
+  for (const path of changed) {
     const f = files.get(path);
     sent.set(path, f.data === null ? null : canon(f.data));
     if (f.data === null) changes.push({ operation: 'delete', path, sha: f.sha });
@@ -1214,6 +1362,7 @@ async function save() {
         else Object.assign(f, { saved: null, sha: undefined });
       } else Object.assign(f, { saved: sent.get(c.path), sha: result.files?.[i]?.sha ?? f.sha });
     }
+    validatedPaths.clear();
     toast(t('saved'));
     watchLive(result.commit?.sha, changes.map((c) => c.path), named);
   } catch (error) {
@@ -1282,6 +1431,7 @@ async function finish() {
       for (const [path, u] of [...uploads]) if (!u.saved) { uploads.delete(path); delete media[path]; }
       removed.clear();
       views.clear();
+      validatedPaths.clear();
     }
   }
   undoStack.length = 0;
@@ -1966,7 +2116,7 @@ async function removeFile(path) {
 const app = {
   site, theme, me, can, schema, branch, REPO, api, el, button,
   get selection() { return selection; },
-  dataOf, describe, topFields, schemaAt, statusOf, sharedNote, fileOf,
+  dataOf, describe, topFields, schemaAt, statusOf, sharedNote, fileOf, showErrorsFor,
   savedText: (source) => files.get(fileOf(source))?.saved ?? null,
   // The file's content as it will be saved (for a language's settings: what differs).
   fileData: (source) => { syncViews(); return files.get(fileOf(source))?.data ?? null; },
