@@ -1503,8 +1503,8 @@ for each form that posts to the gateway. By default the gateway commits each sub
 `.werft/submissions/<form>/<time>-<random>.json` to the branch `werft-submissions`, which it creates
 with the first one; the site's own branch and history stay untouched. Administrators and editors
 read them in the editor under "Einsendungen" (shown when the site has a form), download them as
-CSV and delete them. In the CSV, a cell that starts with `=`,
-`+`, `-`, `@`, a tab or a line break gets a leading `'`, so a visitor's text never becomes a
+CSV and delete them. In the CSV, a cell that begins with a tab or line break, or whose
+first non-whitespace character is `=`, `+`, `-` or `@`, gets a leading `'`, so a visitor's text never becomes a
 spreadsheet formula. Submissions hold personal data: keep the
 repository private.
 
