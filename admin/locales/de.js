@@ -355,7 +355,9 @@ export default {
   'upload.notScaled': '„{name}“ ließ sich hier nicht verkleinern und wird so gespeichert, wie es ist.',
   'images.lead': 'Laden Sie hier Bilder und Dateien für Ihre Seiten hoch. „Ersetzen“ tauscht eine Datei überall aus, wo Sie sie ändern dürfen. Löschen können Sie Dateien, die nirgends verwendet werden.',
   'images.upload': 'Bilder und Dateien hochladen …',
-  'images.added': ({ count }) => `${count === 1 ? 'Datei hinzugefügt' : 'Dateien hinzugefügt'}. Mit „Speichern“ werden sie auf der Website verfügbar.`,
+  'images.added': ({ count }) => count === 1
+    ? 'Datei hinzugefügt. Mit „Speichern“ wird sie auf der Website verfügbar.'
+    : 'Dateien hinzugefügt. Mit „Speichern“ werden sie auf der Website verfügbar.',
   'images.uploadFailed': 'Hochladen fehlgeschlagen: {message}',
   'images.all': 'Alle Dateien',
   'images.unused': 'Nirgends verwendet',

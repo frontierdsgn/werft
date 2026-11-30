@@ -11,8 +11,12 @@ number of submissions this browser has not shown yet, users) and "Weitere Inhalt
 (settings, menus, images, submissions, users, the account) fill the panel's whole width
 (`#ve-app[data-canvas=false]`, `#ve-stage` hidden).
 
+The navigation landmark is named “Seiten”. Its footer has “Abmelden”, which asks before
+discarding a draft.
+
 Run `node journeys/sidebar.mjs "$RUN"`. It posts one submission to the form Anfrage over HTTP first.
 
 - **Proof.** `groups.json`, `counts.json` (files in `assets/img`, all submissions from
-  `/api/werft/submissions`, the numbers shown), `search.json`, a screenshot per step.
+  `/api/werft/submissions`, the numbers shown), `search.json`, a screenshot per step. The link step also checks scrolling to an anchor on a
+  `kontakt.html` preview while Kontakt stays open.
 - **Gotcha.** The drawer slides for 0.2 s: wait for the navigation to be hidden, do not read it once.
