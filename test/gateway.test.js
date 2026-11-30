@@ -148,6 +148,16 @@ test('requires a base SHA for updates and content deletions', async () => {
   assert.equal((await store.storage.head('main')).sha, head);
 });
 
+test('only direct JSON entries get post and collection write permissions', async () => {
+  for (const [role, folder] of [['author', 'events'], ['contrib', 'events'], ['editor', 'pages']]) {
+    const token = await signIn(role + '@test', role + '-password');
+    for (const name of ['file.txt', 'file.html', 'nested/file.json']) {
+      const file = { operation: 'create', path: `content/${folder}/${name}`, content: b64('{"status":"draft"}') };
+      assert.equal((await call('/contents', { token, method: 'POST', body: { files: [file] } })).status, 403, file.path);
+    }
+  }
+});
+
 test('bounds control bodies, password bytes and bulk reads', async () => {
   const token = await signIn('admin@test', 'admin-password');
   const endpoint = (p) => ORIGIN + '/api/werft' + p;
