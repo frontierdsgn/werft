@@ -29,7 +29,7 @@ export async function gitStorage(siteDir) {
   const top = (await git(dir, ['rev-parse', '--show-toplevel'])).trim();
   const prefix = path.relative(top, dir).split(path.sep).join('/');
   const repoPath = (p) => (prefix ? `${prefix}/${p}` : p);
-  const treeish = (sha) => (prefix ? `${sha}:${prefix}` : `${sha}^{tree}`);
+  const treeish = (sha) => (prefix ? `${sha}^{commit}:${prefix}` : `${sha}^{commit}^{tree}`);
   let queue = Promise.resolve();
 
   async function head(branch) {
@@ -40,7 +40,12 @@ export async function gitStorage(siteDir) {
   }
 
   async function tree(sha) {
-    const out = await git(top, ['ls-tree', '-r', '-l', '-z', treeish(sha)]).catch(() => '');
+    const out = await git(top, ['ls-tree', '-r', '-l', '-z', treeish(sha)]).catch(async (e) => {
+      const exists = await git(top, ['rev-parse', '--verify', `${sha}^{commit}`]).then(() => true, () => false);
+      if (!exists) throw Object.assign(new Error('Commit not found'), { status: 404 });
+      if (prefix && !(await git(top, ['cat-file', '-t', treeish(sha)]).catch(() => ''))) return '';
+      throw e;
+    });
     return out.split('\0').filter(Boolean).map((line) => {
       const [meta, p] = entry(line);
       const [mode, type, blob, size] = meta.split(/\s+/);

@@ -593,10 +593,15 @@ export function createGateway(options) {
     if (!match) return error(404, 'Not found');
     const sub = match[1];
     const q = url.searchParams;
+    if (sub === '/commits' || sub.startsWith('/git/trees/') || sub.startsWith('/raw/')) {
+      const raw = sub.startsWith('/raw/');
+      if (method !== 'GET' && !(raw && method === 'HEAD')) return methodNotAllowed(request, raw ? 'GET, HEAD' : 'GET');
+    }
     if (sub.startsWith('/git/trees/')) {
       const sha = await resolveRef(decodePath(sub.slice(11)));
       const page = queryInteger(q, 'page', 1, 1);
-      const tree = page > 1 ? [] : (await treeAt(sha)).map(({ path, mode, sha: s, size }) => ({ path, mode, type: 'blob', sha: s, size }));
+      const entries = await treeAt(sha);
+      const tree = page > 1 ? [] : entries.map(({ path, mode, sha: s, size }) => ({ path, mode, type: 'blob', sha: s, size }));
       return json({ sha, tree, truncated: false, page, total_count: tree.length });
     }
     if (sub === '/file-contents' && method === 'POST') {
@@ -619,6 +624,7 @@ export function createGateway(options) {
       const path = decodePath(sub.slice(5));
       if (!validPath(path)) return invalidPath(say(request), path);
       const bytes = visible(path) && await storage.read(await resolveRef(q.get('ref')), path);
+      if (method === 'HEAD') return new Response(null, bytes ? { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } } : { status: 404 });
       return bytes ? new Response(bytes, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }) : error(404, 'Not found');
     }
     if (sub === '/contents' && method === 'POST') {
@@ -1050,6 +1056,7 @@ export function createGateway(options) {
       if (path === '/tick' && options.tickKey && url.searchParams.get('key')
         && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url, origin);
       if (path.startsWith('/forms/')) return await forms.receive(request, url, decodePath(path.slice(7)));
+      if (['/status', '/live'].includes(path) && request.method !== 'GET') return methodNotAllowed(request, 'GET');
       if (path === '/status') return json({ ok: true, storage: storage.kind, branch, has_users: (await loadUsers()).users.length > 0, mail: !!mail });
       const user = await authenticate(request);
       if (!user) return error(401, say(request)('signIn.required'));

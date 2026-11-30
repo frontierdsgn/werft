@@ -159,6 +159,18 @@ test('only direct JSON entries get post and collection write permissions', async
   }
 });
 
+test('read routes refuse write methods and unknown trees return 404', async () => {
+  const token = await signIn('admin@example.test', 'admin-password');
+  const raw = '/raw/content/pages/index.json';
+  for (const url of ['/git/trees/main', raw, '/commits', ORIGIN + '/api/werft/status', ORIGIN + '/api/werft/live']) {
+    assert.equal((await call(url, { token, method: 'POST' })).status, 405);
+  }
+  for (const page of [1, 2]) {
+    assert.equal((await call('/git/trees/' + '0'.repeat(40) + '?page=' + page, { token })).status, 404);
+  }
+  assert.deepEqual(await call(raw, { token, method: 'HEAD' }), { status: 200, data: '' });
+});
+
 test('preview links require a canonical file path', async () => {
   const token = await signIn('admin@example.test', 'admin-password');
   const endpoint = ORIGIN + '/api/werft/previews';
