@@ -2387,8 +2387,10 @@ async function upload(file) {
   const dot = file.name.lastIndexOf('.');
   const ext = file.name.slice(dot).toLowerCase();
   const stem = file.name.slice(0, dot).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'file';
-  let path = `${mediaDir}/${stem}${ext}`;
-  for (let n = 2; path in media; n++) path = `${mediaDir}/${stem}-${n}${ext}`;
+  // The sanitized name is ASCII, so its character count is also its byte count.
+  const pathWith = (suffix) => `${mediaDir}/${stem.slice(0, 255 - ext.length - suffix.length)}${suffix}${ext}`;
+  let path = pathWith('');
+  for (let n = 2; path in media; n++) path = pathWith(`-${n}`);
   uploads.set(path, { base64: encodeBase64(bytes), url: URL.createObjectURL(new Blob([bytes], { type })), saved: false });
   media[path] = { size: bytes.byteLength, type, ...(isImage(path) && imageSize(bytes)) };
   drawBar();

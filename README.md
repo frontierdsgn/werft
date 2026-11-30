@@ -1133,7 +1133,8 @@ file field. Documents show their filename, format, size and where they are used.
 and editors can replace a document with another of the same format. "Ersetzen" updates references
 in the content they may change, and removes the old file on save once no content names it. They
 can also delete an unused file directly. Authors can upload files and contributors can choose
-existing files for their own posts. Uploads must start with the signature for their format. The
+existing files for their own posts. Uploads must start with the signature for their format. Long
+filenames are shortened to fit 255 bytes, including any number added to distinguish duplicates. The
 limit is 25 MiB for new files per save, measured after any image resizing. A site can set
 `mediaMaxBytes` in `werft.config.js` to a lower per-file limit in bytes. The gateway rejects save
 requests with a body over 36 MiB, including base64 and content overhead.
