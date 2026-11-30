@@ -23,7 +23,7 @@
 // and address hash on the same branch, outside the submission files.
 import { resolveFormFieldNames } from '../lib/forms.js';
 import { editable } from './roles.js';
-import { isAddress } from './mail.js';
+import { isAddress, MAX_RECIPIENTS } from './mail.js';
 import { say as messagesFor, messages } from './messages.js';
 import { readBody, readControlBody } from './body.js';
 
@@ -127,7 +127,8 @@ export function submissions({ storage, branch, site, now, secret, mail, turnstil
   };
   const readMany = (sha, paths) => (storage.readMany ? storage.readMany(sha, paths) : Promise.all(paths.map((p) => storage.read(sha, p))));
   const recipients = (form) => String(form.notify?.to ?? '').split(/[\s,;]+/).filter(isAddress);
-  const canSend = (to) => !!mail && to.length > 0 && (mail.kind !== 'log' || allowLogMail);
+  const canSend = (to) => !!mail && to.length > 0
+    && new Set(to.map((address) => address.toLowerCase())).size <= MAX_RECIPIENTS && (mail.kind !== 'log' || allowLogMail);
 
   async function validSettings(changes, paths, sha) {
     const dirs = formDirs();

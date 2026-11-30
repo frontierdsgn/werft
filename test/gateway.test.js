@@ -822,6 +822,27 @@ test('requires string JSON fields and inherits fields from the default form', as
   assert.equal((await send({})).status, 201);
 });
 
+test('mail-only form saves enforce the mail recipient limit', async () => {
+  const handler = createGateway({ storage: store.storage, secret: 'x'.repeat(32), mail: memoryMail(), site: { contentDir: 'content' } });
+  const signIn = await handler(new Request(ORIGIN + '/api/werft/session', {
+    method: 'POST', body: JSON.stringify({ email: 'admin@example.test', password: 'admin-password' }),
+  }));
+  const { access_token } = await signIn.json();
+  const save = (recipientCount) => {
+    const to = Array.from({ length: recipientCount }, (_, i) => `user-${i}@example.test`).join(', ');
+    const content = b64(JSON.stringify({ receive: true, store: false, notify: { to } }));
+    const files = [{ operation: 'create', path: 'content/forms/mail-limit.json', content }];
+    return handler(new Request(API + '/contents', {
+      method: 'POST', headers: { authorization: `token ${access_token}` }, body: JSON.stringify({ files }),
+    }));
+  };
+  assert.equal((await save(21)).status, 422);
+  assert.equal((await save(20)).status, 201);
+  const head = await store.storage.head('main');
+  await store.storage.commit({ branch: 'main', parent: head.sha, message: 'Remove mail fixture',
+    author: { name: 'Ada', email: 'admin@example.test' }, changes: [{ path: 'content/forms/mail-limit.json', data: null }] });
+});
+
 test('keeps form submissions where only administrators and editors read them', async () => {
   const send = (form, fields, headers = {}) => gateway(new Request(`${ORIGIN}/api/werft/forms/${form}`, { method: 'POST', headers: { referer: `${ORIGIN}/kontakt.html`, ...headers }, body: new URLSearchParams(fields) }));
   const built = commits.length;

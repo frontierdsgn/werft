@@ -1628,7 +1628,7 @@ In the editor, each form has "E-Mail bei neuer Einsendung" (the field `notify` o
 #### E-mail only
 
 Turn off "Einsendungen speichern" in the form or set `"store": false` in its JSON. Leave
-`"receive": true`, configure an e-mail driver and set at least one valid `notify.to` address.
+`"receive": true`, configure an e-mail driver and set 1 to 20 distinct, valid `notify.to` addresses.
 Deleting a form is refused if it would make a translation receive mail-only submissions without that setup.
 The same form stays on the site. The team gets the submitted fields by e-mail. The gateway
 writes no submission fields or submission file, and there is nothing new to read or export
