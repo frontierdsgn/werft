@@ -159,6 +159,16 @@ test('only direct JSON entries get post and collection write permissions', async
   }
 });
 
+test('preview links require a canonical file path', async () => {
+  const token = await signIn('admin@example.test', 'admin-password');
+  const endpoint = ORIGIN + '/api/werft/previews';
+  for (const path of ['/content/pages/index.json', 'content//pages/index.json', 'content/../index.json', 'content/pages/a\0.json']) {
+    assert.equal((await call(endpoint + '?path=' + encodeURIComponent(path), { token })).status, 422);
+    assert.equal((await call(endpoint, { token, method: 'POST', body: { path } })).status, 422);
+  }
+  assert.equal((await call(endpoint, { token, method: 'POST', body: { path: null } })).status, 422);
+});
+
 test('bounds control bodies, password bytes and bulk reads', async () => {
   const token = await signIn('admin@example.test', 'admin-password');
   const endpoint = (p) => ORIGIN + '/api/werft' + p;

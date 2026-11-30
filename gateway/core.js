@@ -794,7 +794,8 @@ export function createGateway(options) {
   async function previewsApi(request, url, user) {
     const t = say(request);
     const body = request.method === 'POST' ? await controlJson(request) : {};
-    const path = String(body.path ?? url.searchParams.get('path') ?? '').replace(/^\/+/, '');
+    const path = body.path === undefined ? url.searchParams.get('path') : body.path;
+    if (!validPath(path)) return invalidPath(t, path);
     if (!options.render) return error(501, t('preview.unavailable'));
     const reason = await mayChange(user, path);
     if (reason) return error(403, t(reason));
