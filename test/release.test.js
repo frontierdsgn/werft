@@ -1,5 +1,5 @@
 // `npm run update-sites` (scripts/release.js) against a site in a local bare repository. git and the
-// site's own gate run for real; npm install, the builds and gh are stand-ins, so no network is used.
+// site's own gate run for real; npm install, the builds, smoke check and gh are stand-ins.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -44,7 +44,7 @@ function fixtureSite(t, scripts, tag = 'v0.1.0', werft = `github:frontierdsgn/we
 // Clones from the bare repository instead of GitHub and runs `npm run` for real. gh answers with
 // `checks`, one list of `gate` check runs per poll (the last one repeats), and merges a pull request
 // by moving the bare repository's main to the pull request's head.
-function exec(root, { runs = [], checks = [[]], open = [], changelog, changeBuild = false } = {}) {
+function exec(root, { runs = [], checks = [[]], open = [], changelog, changeBuild = false, smokeFailure } = {}) {
   const calls = [];
   const remote = path.join(root, `${REPO}.git`);
   let poll = 0;
@@ -70,6 +70,9 @@ function exec(root, { runs = [], checks = [[]], open = [], changelog, changeBuil
       pkg.dependencies.werft = spec;
       fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
       fs.writeFileSync(path.join(opts.cwd, 'package-lock.json'), `${JSON.stringify({ werft: spec })}\n`);
+      const bin = path.join(opts.cwd, 'node_modules/werft/bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, 'werft.js'), smokeFailure ? `console.error(${JSON.stringify(smokeFailure)}); process.exit(1);\n` : '');
       return '';
     }
     if (cmd === 'npx' && args[1] === 'build') {
@@ -78,6 +81,7 @@ function exec(root, { runs = [], checks = [[]], open = [], changelog, changeBuil
       fs.writeFileSync(path.join(out, 'index.html'), changeBuild && path.basename(out) === 'new' ? '<title>Updated</title>\n' : '<title>Start</title>\n');
       return '';
     }
+    if (cmd === 'node' && args.join(' ') === 'node_modules/werft/bin/werft.js smoke') return run(process.execPath, args, opts);
     if (cmd === 'gh' && args[0] === 'api' && args[1] === '--paginate') return `${REPO}\nfrontierdsgn/other-site`;
     if (cmd === 'gh' && args[0] === 'api' && args[3] === `repos/${REPO}/contents/package.json`) {
       return run('git', ['-C', remote, 'show', 'main:package.json']);
@@ -109,6 +113,22 @@ const branchHead = (site) => run('git', ['-C', site.remote, 'rev-parse', BRANCH]
 const noWait = () => {};
 
 const output = (mock) => mock.mock.calls.map((c) => c.arguments.join(' ')).join('\n');
+
+test('update-sites refuses a failed smoke check on the new werft before committing or pushing', (t) => {
+  const site = fixtureSite(t, { build: 'werft build' });
+  const before = site.head();
+  const error = t.mock.method(console, 'error', () => {});
+  const smokeFailure = 'Smoke check failed: Submit form contact: HTTP 502: Delivery refused';
+  const fn = exec(site.root, { smokeFailure });
+  assert.equal(updateSites(['v0.1.1', '--repo', REPO, '--accept-changes'], { exec: fn, wait: noWait }), 1);
+  assert.ok(output(error).includes(smokeFailure));
+  assert.deepEqual(fn.calls.slice(-2), [
+    'npm install werft@github:frontierdsgn/werft#v0.1.1',
+    'node node_modules/werft/bin/werft.js smoke',
+  ]);
+  assert.equal(site.head(), before);
+  assert.equal(run('git', ['-C', site.remote, 'for-each-ref', '--format=%(refname)']), 'refs/heads/main');
+});
 
 test('update-sites reports a site whose gate fails as failed, with the gate output, and pushes nothing', (t) => {
   const site = fixtureSite(t, { build: 'werft build', gate: 'node -e "console.log(\'lint: 3 problems\'); process.exit(1)"' });

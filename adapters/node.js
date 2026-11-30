@@ -63,7 +63,7 @@ async function serveNotFound(res, outDir, pathname, inject) {
 // options: { dir, port, host, secret, branch, tickMinutes, mail (the e-mail driver when WERFT_MAIL
 // is unset: 'log' in werft dev, none in werft serve), dev (werft dev: links in e-mails lead to the
 // listening address and source edits rebuild and reload the page) }
-export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret, branch, tickMinutes = 0, mail, dev = false, log = console.log } = {}) {
+export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret, branch, tickMinutes = 0, mail, dev = false, log = console.log, out } = {}) {
   const root = path.resolve(dir);
   const render = dev ? { site: {}, theme: {} } : await loadSite(root);
   const gatewayConfig = gatewaySite(render.site, render.theme);
@@ -88,7 +88,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
         refreshAdmin = false;
         const started = Date.now();
         try {
-          const result = await buildToDisk(root, { importModule: live ? live.importer(reload) : undefined });
+          const result = await buildToDisk(root, { out, importModule: live ? live.importer(reload) : undefined });
           failed = false;
           if (live) {
             Object.assign(gatewayConfig, gatewaySite(result.site, result.theme));
@@ -174,5 +174,13 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   });
   await new Promise((resolve) => server.listen(port, host, resolve));
   const timer = tickMinutes > 0 && setInterval(() => gateway(new Request(`http://${host}:${port}/api/werft/tick?key=${tickKey}`), { origin: localOrigin() }).catch(() => {}), tickMinutes * 60000);
-  return { server, rebuild, close: () => { if (timer) clearInterval(timer); if (live) live.close(); server.close(); }, url: `http://${host}:${port}` };
+  return {
+    server, rebuild, url: `http://${host}:${server.address().port}`,
+    async close() {
+      if (timer) clearInterval(timer);
+      if (live) live.close();
+      await new Promise((resolve) => server.close(resolve));
+      await building;
+    },
+  };
 }

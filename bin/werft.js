@@ -104,6 +104,17 @@ const commands = {
       await fs.rm(tmp, { recursive: true, force: true });
     }
   },
+  async smoke() {
+    const { spawnSync } = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    // Run dev and git without the caller's mail, Turnstile, signing or checkout settings.
+    const env = Object.fromEntries(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP'].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
+    Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull });
+    const worker = fileURLToPath(new URL('./smoke.js', import.meta.url));
+    const result = spawnSync(process.execPath, [worker, positional[0] ?? '.'], { env, stdio: 'inherit' });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+  },
   dev: () => serveCommand(true),
   serve: () => serveCommand(false),
   // Sends the built site to werft-publish.php on PHP web space (WERFT_PUBLISH_URL, WERFT_PUBLISH_SECRET).
@@ -158,6 +169,7 @@ const commands = {
 
   build [dir] [--out dir] [--now iso-date]   Build the site
   check [dir] [--strict] [--now iso-date]     Check content, build and check links, media, alt texts (--strict: warnings fail)
+  smoke [dir]                                Check gateway sign-in, saving and form submissions on a temporary copy
   dev [dir] [--port 8787]                     Local server: site, /admin and gateway on this git checkout
   serve [dir] [--port] [--host]               Same for production; needs WERFT_SECRET, publishes scheduled entries
   user list|add|set|remove [email] [dir]      Manage .werft/users.json (--role, --name, --password)

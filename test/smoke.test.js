@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const werft = fileURLToPath(new URL('..', import.meta.url));
+
+function fixture(t) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-smoke-test-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const site = path.join(tmp, 'site');
+  const output = path.join(tmp, 'original-build');
+  const scratch = path.join(tmp, 'scratch');
+  fs.mkdirSync(scratch);
+  const put = (file, text) => {
+    const dest = path.join(site, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, text);
+  };
+  const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull };
+  const git = (...args) => execFileSync('git', args, { cwd: site, env: gitEnv, encoding: 'utf8' });
+  put('.gitignore', 'node_modules/\n');
+  put('package.json', '{"type":"module"}');
+  put('werft.config.js', `export default { theme: './theme/index.js', content: 'data', languages: ['de', 'en'], twoFactor: true, output: ${JSON.stringify(output)} };`);
+  put('theme/index.js', "import { html } from 'werft'; export default { renderPage: (page) => html\`<h1>\${page.title}</h1>\` };");
+  put('data/pages/index.json', '{"title":"Home","sections":[]}');
+  put('data/forms/contact.json', '{"receive":true}');
+  put('data/forms/external.json', '{"receive":false}');
+  put('data/en/forms/external.json', '{"receive":true}');
+  put('data/en/forms/only-english.json', '{"receive":true,"store":false,"notify":{"to":"team@example.test"}}');
+  put('.werft/users.json', '{"users":[]}');
+  fs.mkdirSync(path.join(site, 'node_modules/.cache'), { recursive: true });
+  fs.symlinkSync(werft, path.join(site, 'node_modules/werft'), 'junction');
+  fs.writeFileSync(path.join(site, 'node_modules/.cache/keep'), 'unchanged');
+  fs.mkdirSync(output);
+  fs.writeFileSync(path.join(output, 'keep'), 'unchanged');
+  git('init', '--quiet', '-b', 'main');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--quiet', '-m', 'Fixture');
+
+  function smoke(pkg = werft) {
+    const before = git('show-ref');
+    const status = git('status', '--porcelain');
+    const result = spawnSync(process.execPath, [path.join(pkg, 'bin/werft.js'), 'smoke', 'site'], {
+      cwd: tmp, encoding: 'utf8', timeout: 60_000,
+      env: { ...gitEnv, TMPDIR: scratch, WERFT_MAIL: 'resend', TURNSTILE_SECRET_KEY: 'unused-by-smoke' },
+    });
+    assert.ifError(result.error);
+    assert.equal(git('show-ref'), before);
+    assert.equal(git('status', '--porcelain'), status);
+    assert.equal(fs.readFileSync(path.join(site, '.werft/users.json'), 'utf8'), '{"users":[]}');
+    assert.deepEqual(fs.readdirSync(output), ['keep']);
+    assert.deepEqual(fs.readdirSync(path.join(site, 'node_modules/.cache')), ['keep']);
+    assert.deepEqual(fs.readdirSync(scratch), []);
+    return result;
+  }
+
+  function refuse(route, status, message) {
+    const copy = path.join(tmp, 'werft');
+    for (const dir of ['adapters', 'admin', 'bin', 'gateway', 'lib']) {
+      fs.cpSync(path.join(werft, dir), path.join(copy, dir), { recursive: true });
+    }
+    fs.copyFileSync(path.join(werft, 'package.json'), path.join(copy, 'package.json'));
+    fs.symlinkSync(path.join(werft, 'node_modules'), path.join(copy, 'node_modules'), 'junction');
+    const core = path.join(copy, 'gateway/core.js');
+    const original = fs.readFileSync(core, 'utf8');
+    const marker = 'const path = url.pathname.slice(PREFIX.length);';
+    assert.ok(original.includes(marker));
+    fs.writeFileSync(core, original.replace(marker, `${marker}\n    if (path === ${JSON.stringify(route)}) return error(${status}, ${JSON.stringify(message)});`));
+    return smoke(copy);
+  }
+
+  return { put, smoke, refuse };
+}
+
+test('werft smoke signs in, saves a draft and posts every receiving form on a temporary copy', (t) => {
+  const site = fixture(t);
+  // The installed version runs on the current files, including edits outside HEAD.
+  site.put('data/forms/uncommitted.json', '{"receive":true}');
+  const result = site.smoke();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Sign in: OK\s+List files: OK\s+Save draft: OK/);
+  for (const slug of ['contact', 'only-english', 'uncommitted']) assert.match(result.stdout, new RegExp(`Submit form ${slug}: OK`));
+  assert.doesNotMatch(result.stdout, /Submit form external/);
+  assert.match(result.stdout, /Smoke check passed \(3 receiving forms\)/);
+});
+
+test('werft smoke reports the gateway answer when sign-in fails', (t) => {
+  const result = fixture(t).refuse('/session', 401, 'Sign-in refused');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Sign in: HTTP 401: Sign-in refused/);
+  assert.doesNotMatch(result.stdout, /Save draft/);
+});
+
+test('werft smoke reports the gateway answer when saving fails', (t) => {
+  const result = fixture(t).refuse('/api/v1/repos/werft/site/contents', 409, 'Save refused');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Save draft: HTTP 409: Save refused/);
+  assert.doesNotMatch(result.stdout, /Submit form/);
+});
+
+test('werft smoke names the form and reports the gateway answer when a submission fails', (t) => {
+  const site = fixture(t);
+  site.put('data/forms/contact.json', '{"receive":true,"store":false}');
+  const result = site.smoke();
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /Save draft: OK/);
+  assert.match(result.stderr, /Submit form contact: HTTP 502: Ihre Nachricht konnte nicht per E-Mail gesendet werden/);
+});
