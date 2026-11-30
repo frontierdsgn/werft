@@ -10,7 +10,7 @@ import { validPath } from '../paths.js';
 
 function git(cwd, args, { env, buffer = false, input } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, { cwd, env: { ...process.env, ...env }, encoding: buffer ? 'buffer' : 'utf8', maxBuffer: 512 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile('git', args, { cwd, env: { ...process.env, GIT_LITERAL_PATHSPECS: '1', ...env }, encoding: buffer ? 'buffer' : 'utf8', maxBuffer: 512 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) reject(Object.assign(error, { stderr: String(stderr) }));
       else resolve(stdout);
     });

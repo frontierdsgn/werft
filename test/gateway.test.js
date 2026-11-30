@@ -264,6 +264,11 @@ test('accepts each path in one spelling only, on every file route', async () => 
     refused(await call('/file-contents?ref=main', { token: contrib, method: 'POST', body: { files: [path] } }), path);
   }
   assert.deepEqual((await call('/commits?sha=main&path=.werft/users.json', { token: contrib })).data, []);
+  // git reads the path literally: no wildcard or magic spelling reaches the private files.
+  for (const path of [':/.werft/users.json', '.werf?/users.json', '.werf[t]/users.json', '*users.json', ':(glob)**/users.json']) {
+    const response = await call(`/commits?sha=main&path=${encodeURIComponent(path)}`, { token: contrib });
+    assert.ok(response.status === 422 || (response.status === 200 && response.data.length === 0), `${path}: ${response.status} ${JSON.stringify(response.data)}`);
+  }
   // Nothing is written into git's own directory, under any spelling of it.
   const save = (file) => call('/contents', { token: admin, method: 'POST', body: { branch: 'main', message: 'x', files: [file] } });
   const text = b64('{"title":"X"}');
