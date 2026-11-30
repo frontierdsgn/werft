@@ -14,8 +14,9 @@ the save starts. Every save is one git commit by the signed-in user.
 
 ## How to get to it (user POV)
 
-- `/admin/`, sign in, sidebar "Seiten" → the page, view "Formular" (the default).
-- The same page in view "Auf der Seite" (editing on the page itself): not covered by the journey yet.
+- `/admin/`, sign in, "Seiten" in the top bar opens the sidebar (a drawer) → the page. The page
+  stands beside the content panel; there is no view to choose.
+- Editing a text on the page itself: [inline-editing.md](./inline-editing.md).
 - Saving: the toolbar's "Speichern" or Ctrl+S.
 
 ## Driving it with journeys/lib.mjs
@@ -24,7 +25,7 @@ Preconditions:
 
 - Doctor all `ok`; the page Start exists with a Text section (fixture).
 
-- **Open.** Choose Start in the sidebar. `page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click()`. The main area has `heading "Start…" [level=1]`.
+- **Open.** Choose Start in the sidebar. `(await sidebar(page)).getByRole('button', { name: /^Start/ }).click()` (`sidebar` from `lib.mjs` opens the drawer when it is closed). The panel (`main`) has `heading "Start…" [level=1]`.
 - **Edit.** Fill the title. `page.getByRole('textbox', { name: 'Titel', exact: true }).fill(title)`. "Speichern (Strg+S)" becomes enabled.
 - **Edit a section.** Open the section and fill its heading. `page.getByRole('group', { name: 'Abschnitte' }).getByText('Text', { exact: true }).first().click()`, then `getByRole('textbox', { name: 'Überschrift' }).fill(heading)`.
 - **Preview.** `page.frameLocator('#ve-frame').getByRole('heading', { name: heading })` appears before saving.

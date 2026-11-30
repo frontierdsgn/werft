@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'page-templates');
 const themeFile = path.join(j.run.site, 'theme/index.js');
@@ -12,7 +12,8 @@ const title = `Vorlagentest ${Date.now().toString(36)}`;
 const file = `content/pages/${title.toLowerCase().replace(' ', '-')}.json`;
 const dialog = j.page.getByRole('dialog');
 const frame = j.page.frameLocator('#ve-frame');
-const add = { name: '+ Abschnitt hinzufügen', exact: true };
+const add = { name: '+ Abschnitt', exact: true };
+const sectionMenu = { name: /^Abschnitt verschieben, duplizieren oder entfernen: / };
 const save = { name: 'Speichern (Strg+S)' };
 const wait = { timeout: 10000 };
 const check = (name) => {
@@ -60,7 +61,7 @@ export default theme;
   expect(ready, 'the subpath fixture did not rebuild');
   await j.signIn();
   await j.step('choose a template with a description and a theme thumbnail', async (page) => {
-    await page.getByRole('button', { name: '+ Neue Seite', exact: true }).click();
+    await (await sidebar(page)).getByRole('button', { name: '+ Neue Seite', exact: true }).click();
     await dialog.getByRole('heading', { name: 'Seitenvorlage wählen' }).waitFor(wait);
     await dialog.getByRole('button', { name: 'Leere Seite', exact: true }).waitFor(wait);
     await dialog.getByText('Ein Artikel mit festem Kopfbereich und Schluss.', { exact: true }).waitFor(wait);
@@ -76,14 +77,16 @@ export default theme;
     const fixed = page.getByRole('group', { name: 'Abschnitte' }).locator('details').filter({ hasText: 'Fester Abschnitt' });
     expect(await fixed.count() === 2, 'both fixed sections should be marked');
     await fixed.first().locator('summary').click();
-    expect(await fixed.getByRole('button', { name: /Nach oben|Nach unten|Entfernen/ }).count() === 0, 'the fixed section has move or remove controls');
+    // A section's move, duplicate and remove sit in its ⋯ menu; a fixed section has none.
+    expect(await fixed.getByRole('button', sectionMenu).count() === 0, 'the fixed section has a menu to move or remove it');
     expect(await page.getByRole('button', { name: 'Abschnitt vor „Titel als Beispiel“ hinzufügen' }).count() === 0, 'the form offers to insert above the fixed header');
     await fixed.first().getByLabel('Überschrift').fill('Eigener Kopfbereich');
-    expect(await page.getByRole('button', { name: /^Nach oben: Text/ }).isDisabled(), 'the next section can move across the fixed section');
+    await page.getByRole('group', { name: 'Abschnitte' }).getByRole('button', sectionMenu).first().click();
+    expect(await page.getByRole('menuitem', { name: /^Nach oben: Text/ }).isDisabled(), 'the next section can move across the fixed section');
   });
   await j.step('the form picker offers only an allowed section before the fixed closing section', async (page) => {
-    expect(await page.getByRole('button', { name: /^Entfernen: Text/ }).isEnabled(), 'the middle section cannot be removed');
-    expect(await page.getByRole('button', { name: /^Duplizieren: Text/ }).isEnabled(), 'the middle section cannot be duplicated');
+    expect(await page.getByRole('menuitem', { name: /^Entfernen: Text/ }).isEnabled(), 'the middle section cannot be removed');
+    expect(await page.getByRole('menuitem', { name: /^Duplizieren: Text/ }).isEnabled(), 'the middle section cannot be duplicated');
     await page.getByRole('button', { name: 'Abschnitt vor „Schluss“ hinzufügen' }).click();
     const cards = dialog.locator('.ve-section-card');
     expect((await cards.count()) === 1, 'the form picker offers a disallowed section');
@@ -94,12 +97,12 @@ export default theme;
     await page.getByRole('button', save).click();
     await page.getByText(/^Online seit/).waitFor(wait);
     await page.reload();
-    await page.getByRole('button', { name: 'Auf der Seite', exact: true }).click();
-    await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click();
-    await page.getByRole('button', { name: /^Entsperren, um Abschnitte/ }).click();
+    await frame.getByRole('heading', { name: 'Eigener Kopfbereich' }).waitFor(wait);
   });
-  await j.step('the unlocked page view keeps the fixed section in place', async (page) => {
-    await frame.getByRole('heading', { name: 'Eigener Kopfbereich' }).hover();
+  await j.step('on the page the selected fixed section stays in place', async (page) => {
+    // A click selects the section (and edits its heading in place); Escape ends the text, the section stays selected.
+    await frame.getByRole('heading', { name: 'Eigener Kopfbereich' }).click();
+    await page.keyboard.press('Escape');
     await page.getByText('Kopfbereich · Fester Abschnitt', { exact: true }).waitFor(wait);
     const tools = page.locator('.ve-section-bar');
     await tools.getByRole('button', { name: /Abschnitt bearbeiten/ }).waitFor(wait);
@@ -113,7 +116,6 @@ export default theme;
   });
   await j.step('publish with the fixed section and allowed sections', async (page) => {
     await dialog.getByRole('button', { name: 'Text', exact: true }).click();
-    await page.getByRole('button', { name: 'Formular', exact: true }).click();
     await page.getByRole('radio', { name: /^Veröffentlicht/ }).check();
     await page.getByRole('button', save).click();
     await page.getByText(/^Online seit/).waitFor(wait);

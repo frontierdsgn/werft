@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'form-email-only');
 const file = 'content/forms/anfrage.json';
@@ -52,7 +52,7 @@ try {
   });
   await j.signIn(j.run.editor);
   await j.step('the editor sees no submission and git holds a confirmation marker', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Einsendungen/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Einsendungen/ }).click();
     const { data } = await j.api('/api/werft/submissions');
     expect(data.forms.find((form) => form.slug === 'anfrage')?.submissions.length === 0, 'the editor received a submission record');
     const files = j.git('ls-tree', '-r', '--name-only', 'werft-submissions').trim();

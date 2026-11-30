@@ -1,0 +1,103 @@
+// Feature save-sequence: what a save tells. Two changed pages make a change pill ("2 Änderungen")
+// that lists them, and the button says "Speichern (2)". Saving goes "Wird gespeichert …" → "Wird
+// veröffentlicht …" → "Online seit HH:MM", and the message names both pages. A save whose build
+// fails is a banner above the page that stays, says what stays saved and which state the website
+// shows; once the cause is gone, "Noch einmal prüfen" finds the change online.
+//   node journeys/save-sequence.mjs <run-dir>
+// As in save-status, many small pages committed beside the editor make the build take long enough to
+// be seen, and a page with a block the theme lacks makes it fail; both are removed again.
+import fs from 'node:fs';
+import path from 'node:path';
+import { journey, expect, sidebar } from './lib.mjs';
+
+const j = await journey(process.argv[2], 'save-sequence');
+const stamp = Date.now().toString(36);
+const wait = { timeout: 15000 };
+const pagesDir = path.join(j.run.site, 'content/pages');
+const outside = (message, change) => { change(); j.git('add', '-A', 'content/pages'); j.git('-c', 'user.name=Outside', '-c', 'user.email=outside@verify.test', 'commit', '--quiet', '-m', message, '--', 'content/pages'); };
+const bulk = Array.from({ length: 3000 }, (_, i) => `seq-${stamp}-${i}.json`);
+const broken = `kaputt-${stamp}.json`;
+const built = () => JSON.parse(fs.readFileSync(path.join(j.run.site, '_site/_werft/build.json'), 'utf8'));
+const cleanUp = () => {
+  const left = [...bulk, broken].filter((file) => fs.existsSync(path.join(pagesDir, file)));
+  if (left.length) outside('Aufgeräumt', () => { for (const file of left) fs.rmSync(path.join(pagesDir, file)); });
+};
+const state = (page) => page.locator('#ve-top .ve-state');
+const saveButton = (page) => page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' });
+const open = async (page, name) => { await (await sidebar(page)).getByRole('button', { name: new RegExp(`^${name}`) }).click(); await page.getByRole('heading', { name: new RegExp(`^${name}`), level: 1 }).waitFor(wait); };
+// Every text the state beside "Speichern" shows, in order, from now on.
+const recordStates = (page) => page.evaluate(() => {
+  window.__states = [];
+  const note = () => { const text = document.querySelector('#ve-top .ve-state')?.textContent; if (text && text !== window.__states.at(-1)) window.__states.push(text); };
+  new MutationObserver(note).observe(document.querySelector('#ve-top'), { childList: true, subtree: true, characterData: true });
+  note();
+});
+
+try {
+  await j.signIn();
+  await j.step('change the titles of Start and Kontakt: the pill counts and lists them, the button says "Speichern (2)"', async (page) => {
+    await open(page, 'Start');
+    await page.getByRole('textbox', { name: 'Titel', exact: true }).fill(`Start ${stamp}`);
+    await open(page, 'Kontakt');
+    await page.getByRole('textbox', { name: 'Titel', exact: true }).fill(`Kontakt ${stamp}`);
+    const pill = page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: '2 Änderungen' });
+    await pill.click();
+    const listed = await page.locator('#ve-changes li').allTextContents();
+    const label = await saveButton(page).textContent();
+    j.record('changes.json', { pill: await pill.textContent(), listed, button: label });
+    expect(JSON.stringify(listed.sort()) === JSON.stringify([`Seite „Kontakt ${stamp}“`, `Seite „Start ${stamp}“`]), `listed: ${JSON.stringify(listed)}`);
+    expect(label === 'Speichern (2)', `the button says ${label}`);
+    await pill.click();
+  });
+  outside('Viele Seiten', () => { for (const file of bulk) fs.writeFileSync(path.join(pagesDir, file), '{"title":"Seite","status":"published"}\n'); });
+  await j.step('save: "Wird gespeichert …" → "Wird veröffentlicht …" → "Online seit …", the message names both pages', async (page) => {
+    await recordStates(page);
+    await saveButton(page).click();
+    await state(page).getByText(/^Online seit \d{1,2}:\d{2}$/).waitFor({ timeout: 90000 });
+    const states = await page.evaluate(() => window.__states);
+    const message = await page.getByRole('status').textContent();
+    j.record('states.json', { states, message });
+    const at = (text) => states.findIndex((s) => s.includes(text));
+    expect(at('Wird gespeichert …') > -1 && at('Wird gespeichert …') < at('Wird veröffentlicht …') && at('Wird veröffentlicht …') < at('Online seit'), `states: ${JSON.stringify(states)}`);
+    expect(new RegExp(`^Gespeichert und online seit \\d{1,2}:\\d{2}: (Start ${stamp}, Kontakt ${stamp}|Kontakt ${stamp}, Start ${stamp})\\.$`).test(message), `message: ${message}`);
+    const head = j.git('rev-parse', 'HEAD').trim();
+    expect(built().commit === head, `_werft/build.json names ${built().commit}, HEAD is ${head}`);
+  });
+  cleanUp();
+
+  outside('Kaputte Seite', () => fs.writeFileSync(path.join(pagesDir, broken), '{"title":"Kaputt","status":"published","sections":[{"type":"gibt-es-nicht"}]}\n'));
+  const online = built();
+  await j.step('a save whose build fails: a banner says what stays saved and what the website shows', async (page) => {
+    await page.getByRole('textbox', { name: 'Titel', exact: true }).fill(`Kontakt ${stamp} 2`);
+    await saveButton(page).click();
+    const banner = page.locator('#ve-banner');
+    await banner.waitFor({ state: 'visible', timeout: 90000 });
+    const text = await banner.textContent();
+    j.record('banner.txt', `${text}\n`);
+    expect(text.includes(`Nicht veröffentlicht (Kontakt ${stamp} 2): Die Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert.`), `banner: ${text}`);
+    expect(/Die Website zeigt weiter den Stand von \d{1,2}:\d{2}\./.test(text), `the banner does not say what the website shows: ${text}`);
+    expect(await banner.getAttribute('role') === 'alert', 'the banner is not announced');
+    const { data } = await j.api(`/api/werft/live?commit=${j.git('rev-parse', 'HEAD').trim()}`);
+    j.record('live-stopped.json', data);
+    expect(data.state === 'stopped' && data.live.commit === online.commit, `live: ${JSON.stringify(data)}`);
+  });
+  await j.step('the banner stays (a message would be gone after 8 seconds)', async (page) => {
+    await page.waitForTimeout(10000);
+    expect(await page.locator('#ve-banner').isVisible(), 'the banner went away');
+    expect(await state(page).textContent() === 'Alles gespeichert · Nicht veröffentlicht', `state: ${await state(page).textContent()}`);
+  });
+  await j.step('the cause is removed; "Noch einmal prüfen" finds the change online', async (page) => {
+    cleanUp();
+    const head = j.git('rev-parse', 'HEAD').trim();
+    for (const deadline = Date.now() + 60000; Date.now() < deadline && built().commit !== head;) await new Promise((r) => setTimeout(r, 300));
+    expect(built().commit === head, 'the site was not built again');
+    await page.locator('#ve-banner').getByRole('button', { name: 'Noch einmal prüfen' }).click();
+    await state(page).getByText(/^Online seit/).waitFor({ timeout: 30000 });
+    expect(await page.locator('#ve-banner').isHidden(), 'the banner stayed after the change went online');
+  });
+  j.record('git-log.txt', j.git('log', '-6', '--format=%h %an %s'));
+  expect(j.errors.length === 0, `browser errors: ${j.errors.join(' | ')}`);
+} finally {
+  cleanUp();
+  await j.done();
+}

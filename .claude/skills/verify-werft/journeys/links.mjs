@@ -5,7 +5,7 @@
 // drops its new window, and the page is chosen. On the page, an edit keeps the stored addresses
 // and a link reopens as its page; a word on Danke is linked there. After saving, the content stores what the build resolves and the pages link there.
 //   node journeys/links.mjs <run-dir>
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'links');
 const stamp = Date.now().toString(36);
@@ -48,12 +48,12 @@ const richHTML = (page) => page.getByRole('textbox', { name: 'Text', exact: true
 try {
   await j.signIn();
   await j.step('upload a PDF in the library', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Bilder und Dateien/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Bilder und Dateien/ }).click();
     await page.getByLabel('Bilder und Dateien hochladen …').setInputFiles([pdf]);
     await page.getByText(pdfName, { exact: true }).waitFor();
   });
   await j.step('open the text of the page Start', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await page.getByRole('group', { name: 'Abschnitte' }).getByText('Text', { exact: true }).first().click();
     await page.getByRole('textbox', { name: 'Text', exact: true }).waitFor();
   });
@@ -114,7 +114,7 @@ try {
     expect((await richHTML(page)).includes(`<a href="assets/img/${pdfName}">Preisliste</a>`), await richHTML(page));
   });
   await j.step('the menu item Start: a javascript: address typed there is refused, then a website in a new window', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Menüs/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Menüs/ }).click();
     await page.locator('summary').filter({ hasText: 'Start' }).first().click();
     const address = page.getByRole('combobox', { name: 'Adresse', exact: true }).first();
     await address.fill('javascript:alert(1)');
@@ -134,7 +134,7 @@ try {
     expect(await address.inputValue() === 'https://www.beispiel.de/start', `menu item address is ${await address.inputValue()}`);
   });
   await j.step('the menu item Kontakt: its old address stays on Escape and on Enter', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Menüs/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Menüs/ }).click();
     await page.locator('summary').filter({ hasText: 'Kontakt' }).first().click();
     const address = page.getByRole('combobox', { name: 'Adresse', exact: true }).last();
     expect(await address.inputValue() === 'kontakt/', `menu item address is ${await address.inputValue()}`);
@@ -171,12 +171,13 @@ try {
     await page.keyboard.type('Kontakt');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
+    // The chosen address is written once the dialog has closed.
+    await address.evaluate((n) => new Promise((resolve) => { const ok = () => n.value === 'kontakt.html'; if (ok()) resolve(); else { const t = setInterval(() => { if (ok()) { clearInterval(t); resolve(); } }, 50); setTimeout(() => { clearInterval(t); resolve(); }, 3000); } }));
     expect(await address.inputValue() === 'kontakt.html', `menu item address is ${await address.inputValue()}`);
     expect((await active(page)).text === 'Link auswählen …', 'the focus goes back to the button');
   });
   await j.step('on the page Start: an edit keeps the stored addresses, and a link reopens as its page', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
-    await page.getByRole('button', { name: 'Auf der Seite' }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     const frame = page.frameLocator('#ve-frame');
     await frame.getByText('Das ist die', { exact: false }).click();
     await page.keyboard.press('Home');
@@ -191,8 +192,7 @@ try {
     await dialog(page).waitFor({ state: 'hidden' });
   });
   await j.step('on the page Danke: select a word of the text and link it to the page Kontakt', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Danke/ }).click();
-    await page.getByRole('button', { name: 'Auf der Seite' }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Danke/ }).click();
     await page.frameLocator('#ve-frame').getByText('Ihre Nachricht ist angekommen.').click();
     await page.keyboard.press('End');
     await page.keyboard.type(' Kontakt');

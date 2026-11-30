@@ -17,7 +17,11 @@ evidence and cleanup.
 ## Driving conventions
 
 - Admin in headless Chromium through `journeys/lib.mjs` (`j.step`, `j.signIn`), with ARIA roles and
-  accessible names; the admin is German.
+  accessible names; the admin is German. One surface: the page (`#ve-frame`) beside the content
+  panel (`main`); the sidebar is a drawer behind "Seiten" in `toolbar "Editor"`, opened by
+  `sidebar(page)` from `lib.mjs`; on a phone it is the first screen.
+- Order: `page-templates` serves the fixture under `/website/` and `phone-editing` extends it; run
+  them last, or on a run of their own.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
 - CLI through `node <checkout>/bin/werft.js …` in the run's site, as a site's `npx werft …` would.
 - Journeys may run again on the same run: they use fresh values (a timestamp) and restore what they
@@ -40,10 +44,21 @@ evidence and cleanup.
   Journey `journeys/edit-page.mjs`.
 - [Page templates](./page-templates.md): create from a template, keep its fixed sections in both
   views and check the saved page. Journey `journeys/page-templates.mjs`.
-- [Edit the site on a phone](./phone-editing.md): 390 × 844 touch layout (full-screen list, single-column
-  form, "Vorschau" toggle, >= 44 px touch targets, camera capture, desktop-only on-page notice, five
+- [Edit texts on the page](./inline-editing.md): a click edits in place with a bar of the field's name
+  (plain: "Fertig" only; rich: Fett, Kursiv, Link …), the field's maximum length holds, a long word
+  stays inside the page, an emptied label keeps its place and name; save → public page; discard all.
+  Journey `journeys/inline-editing.mjs`.
+- [Sections and visibility](./sections.md): add, move, duplicate, remove (asks, "Rückgängig", Strg Z /
+  Strg Umschalt Z) from the page's tool bar and the panel's ⋯ menu; Entwurf / Zur Prüfung /
+  Veröffentlicht with the ribbon and "Zeitplan"; save → commit → online. Journey `journeys/sections.mjs`.
+- [The sidebar](./sidebar.md): a drawer behind "Seiten" (groups, number of files and new submissions,
+  account at the bottom), closes after a choice and on Escape, Strg K searches; sheets without a page.
+  Journey `journeys/sidebar.mjs`.
+- [Edit the site on a phone](./phone-editing.md): 390 × 844 touch layout (full-screen list, the entry's
+  panel with Inhalt / Vorschau / Speichern below, >= 44 px touch targets, camera capture, five
   frequent tasks within two taps) and 1440 × 900 desktop regression check. Journey
-  `journeys/phone-editing.mjs`.
+  `journeys/phone-editing.mjs`; the layout alone: [phone-layout.md](./phone-layout.md), journey
+  `journeys/phone-layout.mjs`.
 - [Menu sub-items](./menu-sub-items.md): add and reorder sub-items, save → commit → rebuilt navigation.
   Journey `journeys/menu-sub-items.mjs`.
 - [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.
@@ -52,6 +67,9 @@ evidence and cleanup.
 - [Form submissions](./form-submission.md): visitor form, redirect, `werft-submissions`, "Einsendungen",
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
 - [Email-only forms](./form-email-only.md). Journey `journeys/form-email-only.mjs`.
+- [What a save tells](./save-sequence.md): the change pill and "Speichern (2)", "Wird gespeichert …" →
+  "Wird veröffentlicht …" → "Online seit", the message naming the entries; a failed publish as a
+  banner that stays, "Noch einmal prüfen". Journey `journeys/save-sequence.mjs`.
 - [Whether a save is online](./save-status.md): after a save "Wird veröffentlicht …", "Online seit
   …", "Nicht veröffentlicht" when the build fails; no requests while merely open. Journey
   `journeys/save-status.mjs`.

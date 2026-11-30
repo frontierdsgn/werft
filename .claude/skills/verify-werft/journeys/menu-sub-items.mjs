@@ -1,4 +1,4 @@
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'menu-sub-items');
 const menuPath = 'content/settings/menus.json';
@@ -9,12 +9,12 @@ const children = [
   { label: 'Anfrage', url: 'kontakt.html' },
   { label: 'Bestätigung', url: 'danke.html' },
 ];
-const sidebarMenus = (page) => page.getByRole('navigation').getByRole('button', { name: /^Menüs/ });
+const sidebarMenus = async (page) => (await sidebar(page)).getByRole('button', { name: /^Menüs/ });
 const subItems = (page) => page.getByRole('group', { name: 'Unterpunkte', exact: true });
 try {
   await j.signIn();
   await j.step('open Start in the menu and add two sub-items', async (page) => {
-    await sidebarMenus(page).click();
+    await (await sidebarMenus(page)).click();
     await page.getByRole('group', { name: 'Einträge', exact: true }).getByText('Start', { exact: true }).click();
     for (const child of children) {
       await subItems(page).getByRole('button', { name: '+ Eintrag hinzufügen', exact: true }).click();
