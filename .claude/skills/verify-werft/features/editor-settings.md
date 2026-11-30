@@ -15,7 +15,8 @@ menu opened, and a footer that shows the phone number. Then:
   code is saved (commit by the administrator).
 - **Editor.** "Website-Einstellungen" shows only "Telefon"; "Benutzer" is missing. The phone number
   and a menu entry are saved (commits by the editor, every other key unchanged in `site.json`).
-  "Auf der Seite" marks the phone number and the menu entries as editable.
+  Settings and menus have no page of their own (the panel fills the width); on the page Start the
+  phone number and the menu entries are editable in place (`[data-werft-field][contenteditable]`).
 - **Public page.** Shows the new phone number and menu entry.
 - **Refused.** As the editor, `j.api` saves of the tracking code and of `redirects.json` answer 403
   (`Nur Administratoren dürfen „Statistik-Code“ ändern.`); no commit.

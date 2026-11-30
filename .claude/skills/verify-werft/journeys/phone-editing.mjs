@@ -1,6 +1,7 @@
 // Feature phone-editing (#119): verifies editing on a 390x844 phone viewport with touch emulation
-// (Chromium and WebKit), and repeats a 1440x900 desktop verification to prove nothing changes or is
-// lost on desktop.
+// (Chromium and WebKit): the list, then the entry's panel with Inhalt / Vorschau / Speichern in the
+// bottom bar; and repeats a 1440x900 desktop verification (the page beside the panel, the sidebar
+// as a drawer) to prove nothing is lost on desktop.
 //   node journeys/phone-editing.mjs [--engine chromium|webkit|all] <run-dir>
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -136,7 +137,7 @@ async function prepareFixture() {
 async function measureScreen(page, label, { checkTouchTargets = false, extraSelectors = [] } = {}) {
   const m = await page.evaluate(({ doTouch, extra }) => {
     const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
-    const selectors = ['#ve-side', '#ve-form', '#ve-top', '#ve-visual-desktop', ...extra];
+    const selectors = ['#ve-side', '#ve-form', '#ve-top', '#ve-phonebar', '#ve-stage', ...extra];
     const containers = selectors
       .map((sel) => document.querySelector(sel))
       .filter((el) => el && el.offsetParent !== null)
@@ -217,9 +218,11 @@ async function runPhoneSuite(engineName, browser) {
     await page.screenshot({ path: path.join(dir, `${file}.png`) });
     return m;
   };
+  // "Speichern" sits in the bottom bar on a phone, beside "Inhalt" and "Vorschau".
+  const bottomBar = () => page.getByRole('toolbar', { name: 'Inhalt, Vorschau und Speichern' });
   const saveAndWait = async () => {
     const before = Number(git('rev-list', '--count', 'HEAD').trim());
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
+    await bottomBar().getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
     await page.getByRole('status').filter({ hasText: 'Gespeichert' }).waitFor(wait);
     for (let i = 0; i < 50 && Number(git('rev-list', '--count', 'HEAD').trim()) === before; i++) {
       await new Promise((r) => setTimeout(r, 200));
@@ -261,24 +264,23 @@ async function runPhoneSuite(engineName, browser) {
 
     // Blocked save (field limit > 80 chars) must keep the toolbar visible at y=0 (no document scroll)
     await headingInput.fill('X'.repeat(90));
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
+    await bottomBar().getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
     await page.getByRole('status').filter({ hasText: 'Nicht gespeichert' }).waitFor(wait);
     const topBoxAfterBlocked = await page.locator('#ve-top').boundingBox();
     const docScrollAfterBlocked = await page.evaluate(() => ({ scrollY: window.scrollY, appScrollTop: document.querySelector('#ve-app').scrollTop }));
     expect(Math.round(topBoxAfterBlocked.y) === 0 && docScrollAfterBlocked.scrollY === 0 && docScrollAfterBlocked.appScrollTop === 0,
       `${engineName}: blocked save shifted toolbar: top.y=${topBoxAfterBlocked.y}, scroll=${JSON.stringify(docScrollAfterBlocked)}`);
 
-    // Saving the invalid edit from the "Auf der Seite" notice must switch back to form view and reveal the field.
-    await backToList();
-    await page.getByRole('button', { name: 'Auf der Seite' }).tap();
-    await page.locator('#ve-visual-desktop').waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
-    await page.locator('#ve-visual-desktop').waitFor({ state: 'hidden', timeout: 10000 });
+    // Saving the invalid edit from "Vorschau" must switch back to "Inhalt" and reveal the field.
+    await bottomBar().getByRole('button', { name: 'Vorschau' }).tap();
+    await page.locator('#ve-stage').waitFor({ state: 'visible', timeout: 10000 });
+    await bottomBar().getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
+    await page.locator('#ve-stage').waitFor({ state: 'hidden', timeout: 10000 });
     await page.locator('#ve-form').waitFor({ state: 'visible', timeout: 10000 });
     await headingInput.waitFor({ state: 'visible', timeout: 10000 });
-    expect(await headingInput.evaluate((n) => document.activeElement === n), `${engineName}: invalid heading not focused after saving from visual notice`);
+    expect(await headingInput.evaluate((n) => document.activeElement === n), `${engineName}: invalid heading not focused after saving from the preview`);
     const topBoxFromVisual = await page.locator('#ve-top').boundingBox();
-    expect(Math.round(topBoxFromVisual.y) === 0, `${engineName}: toolbar shifted after saving from visual notice: y=${topBoxFromVisual.y}`);
+    expect(Math.round(topBoxFromVisual.y) === 0, `${engineName}: toolbar shifted after saving from the preview: y=${topBoxFromVisual.y}`);
 
     const newHeading = `Tagesgericht ${stamp}`;
     await headingInput.fill(newHeading);
@@ -294,13 +296,15 @@ async function runPhoneSuite(engineName, browser) {
     await page.locator('#ve-link header button').tap();
     await page.locator('#ve-link[open]').waitFor({ state: 'hidden', timeout: 10000 });
 
-    // Preview behind "Vorschau" button
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Vorschau' }).tap();
+    // The page behind "Vorschau" in the bottom bar
+    await bottomBar().getByRole('button', { name: 'Vorschau' }).tap();
     await page.locator('#ve-stage').waitFor({ state: 'visible', timeout: 10000 });
     await page.frameLocator('#ve-frame').getByRole('heading', { name: newHeading }).waitFor(wait);
     await snap('page-preview', { checkTouchTargets: true });
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Bearbeiten' }).tap();
+    // A tapped section in the preview opens in "Inhalt".
+    await page.frameLocator('#ve-frame').getByRole('heading', { name: newHeading }).tap();
     await page.locator('#ve-form').waitFor({ state: 'visible', timeout: 10000 });
+    expect(await bottomBar().getByRole('button', { name: 'Inhalt' }).getAttribute('aria-pressed') === 'true', `${engineName}: a tapped section did not open "Inhalt"`);
     await saveAndWait();
     expect(JSON.parse(git('show', 'HEAD:content/pages/index.json')).sections[0].heading === newHeading, `${engineName}: heading not saved`);
 
@@ -398,15 +402,8 @@ async function runPhoneSuite(engineName, browser) {
     const savedSettings = JSON.parse(git('show', 'HEAD:content/settings/site.json'));
     expect(savedSettings.organization.hours[0].closes === newCloses, `${engineName}: opening hours not saved`);
 
-    // On-page view ("Auf der Seite") stays desktop-only; returning to Inhalte hides settings gears
-    // and routes adding a post to the form view (never opening the desktop side panel).
-    await backToList();
-    await page.getByRole('button', { name: 'Auf der Seite' }).tap();
-    await page.locator('#ve-visual-desktop').waitFor({ state: 'visible', timeout: 10000 });
-    const noticeText = await page.locator('#ve-visual-desktop').textContent();
-    expect(noticeText.includes('größeren Bildschirmen') && noticeText.includes('Formular'), `${engineName}: missing desktop-only message`);
-    await snap('visual-desktop-only', { checkTouchTargets: true });
-
+    // The list has no desktop tools, and a post added from it opens in its panel (never the
+    // desktop sheet over the panel).
     await backToList();
     expect(await page.locator('#ve-pages .ve-icon').count() === 0, `${engineName}: desktop settings gears should stay hidden on phone`);
     const postsSummary = page.getByRole('navigation').locator('summary').filter({ hasText: /^Aktuelles/ });
@@ -455,40 +452,41 @@ async function runDesktopCheck(browser) {
     await page.getByRole('button', { name: 'Anmelden' }).click();
     await page.locator('#ve-app:not([hidden])').waitFor(wait);
 
+    // The sidebar is a drawer behind "Seiten"; the page stands beside the panel.
+    expect(await page.locator('#ve-side').isHidden(), 'desktop sidebar should be a closed drawer at the start');
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true }).click();
+    await page.locator('#ve-side').waitFor({ state: 'visible', timeout: 10000 });
     const sideBox = await page.locator('#ve-side').boundingBox();
-    expect(Math.round(sideBox.width) === 248, `desktop sidebar width expected 248, got ${sideBox.width}`);
-    expect(await page.locator('#ve-form').isVisible(), 'desktop form should be visible');
-    expect(await page.locator('#ve-stage').isVisible(), 'desktop side-by-side preview should be visible at 1440px');
+    expect(Math.round(sideBox.width) === 304, `desktop drawer width expected 304, got ${sideBox.width}`);
+    await page.screenshot({ path: path.join(dir, '01-desktop-drawer.png') });
+    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await page.locator('#ve-side').waitFor({ state: 'hidden', timeout: 10000 });
+    expect(await page.locator('#ve-form').isVisible(), 'desktop panel should be visible');
+    expect(await page.locator('#ve-stage').isVisible(), 'desktop page should be visible beside the panel');
     expect(await page.locator('.ve-top-back').count() === 0, 'desktop should not show phone back button');
-    expect(await page.locator('#ve-visual-desktop').isHidden(), 'desktop should hide phone-only visual notice');
+    expect(await page.locator('#ve-phonebar').isHidden(), 'desktop should hide the phone bottom bar');
     const mForm = await measureScreen(page, 'desktop-1440/form');
-    await page.screenshot({ path: path.join(dir, '01-desktop-form.png') });
+    await page.screenshot({ path: path.join(dir, '02-desktop-panel.png') });
 
-    // Resizing across 700 px preserves the user's desktop preview toggle.
-    await page.getByRole('button', { name: 'Vorschau ausblenden' }).click();
-    expect(await page.locator('#ve-stage').isHidden(), 'desktop preview should hide on toggle');
+    // Resizing across 700 px and back keeps the page beside the panel.
     await page.setViewportSize({ width: 500, height: 844 });
     await page.setViewportSize({ width: 1440, height: 900 });
-    expect(await page.locator('#ve-stage').isHidden(), 'desktop hidden preview should stay hidden after crossing 700 px');
-    await page.getByRole('button', { name: 'Vorschau zeigen' }).click();
-    expect(await page.locator('#ve-stage').isVisible(), 'desktop preview should show again');
+    expect(await page.locator('#ve-stage').isVisible() && await page.locator('#ve-form').isVisible(), 'desktop page and panel after crossing 700 px');
+    expect(await page.locator('#ve-phonebar').isHidden(), 'desktop bottom bar after crossing 700 px');
 
     // Image field and picker on desktop hide phone camera buttons.
     await page.getByRole('group', { name: 'Abschnitte' }).locator('summary').filter({ hasText: 'Bild' }).first().click();
     expect(await page.getByRole('group', { name: 'Abschnitte' }).locator('.ve-camera').first().isHidden(), 'desktop image field should hide camera button');
-    await page.getByRole('button', { name: 'Bild ändern' }).click();
+    await page.getByRole('group', { name: 'Abschnitte' }).getByRole('button', { name: 'Bild ändern' }).click();
     await page.locator('#ve-media[open]').waitFor(wait);
     expect(await page.locator('#ve-media .ve-camera').isHidden(), 'desktop media dialog should hide camera button');
     await page.locator('#ve-media .ve-cancel').click();
 
-    // On-page view ("Auf der Seite") works normally on desktop.
-    await page.getByRole('button', { name: 'Auf der Seite' }).click();
-    await page.locator('#ve-stage').waitFor({ state: 'visible', timeout: 10000 });
-    expect(await page.locator('#ve-visual-desktop').isHidden(), 'desktop on-page view should not show phone notice');
-    await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click();
-    await page.locator('button.ve-lock', { hasText: 'Layout gesperrt' }).waitFor(wait);
-    const mVisual = await measureScreen(page, 'desktop-1440/visual');
-    await page.screenshot({ path: path.join(dir, '02-desktop-visual.png') });
+    // A click on a section of the page selects it with its tools.
+    await page.frameLocator('#ve-frame').locator('[data-werft-section="0"]').first().click({ position: { x: 4, y: 4 } });
+    await page.locator('.ve-section-bar').waitFor(wait);
+    const mVisual = await measureScreen(page, 'desktop-1440/page');
+    await page.screenshot({ path: path.join(dir, '03-desktop-section.png') });
 
     expect(errors.length === 0, `desktop browser errors: ${errors.join(' | ')}`);
     return { ok: true, sidebarWidth: Math.round(sideBox.width), measurements: [mForm, mVisual], errors };

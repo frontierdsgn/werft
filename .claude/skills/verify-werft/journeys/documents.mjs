@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { journey } from './lib.mjs';
+import { journey, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'documents');
 const stamp = Date.now().toString(36);
@@ -27,7 +27,7 @@ const save = async (page) => {
   await page.getByRole('button', { name: 'Speichern (Strg+S)' }).click();
   await page.getByText('Alles gespeichert').waitFor({ timeout: 15000 });
 };
-const library = (page) => page.getByRole('navigation').getByRole('button', { name: /^Bilder und Dateien/ }).click();
+const library = async (page) => (await sidebar(page)).getByRole('button', { name: /^Bilder und Dateien/ }).click();
 const entry = (page, file) => page.getByRole('listitem').filter({ has: page.getByText(file.name, { exact: true }) });
 function verifyCommit(file) {
   const json = JSON.parse(j.git('show', 'HEAD:content/pages/danke.json'));
@@ -64,7 +64,7 @@ try {
     await entry(page, original).getByText(`PDF · ${original.buffer.length} B`).waitFor();
   });
   await j.step('choose the PDF in the document field', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Danke/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Danke/ }).click();
     await page.getByRole('group', { name: 'Abschnitte' }).getByText('Download', { exact: true }).click();
     await page.getByRole('group', { name: 'Dokument' }).getByRole('button', { name: 'Datei wählen' }).click();
     const picker = page.getByRole('dialog', { name: 'Datei wählen' });

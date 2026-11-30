@@ -62,7 +62,15 @@ node .claude/skills/verify-werft/journeys/form-submission.mjs "$RUN"  # visitor 
 node .claude/skills/verify-werft/journeys/save-status.mjs "$RUN"      # save → "Wird veröffentlicht …" → "Online seit …"; stopped
 node .claude/skills/verify-werft/journeys/cli-check.mjs "$RUN"        # werft check: pass, broken link, restore
 node .claude/skills/verify-werft/journeys/publish-php.mjs "$RUN"      # werft publish → werft-publish.php (exit 3 without PHP)
+node .claude/skills/verify-werft/journeys/inline-editing.mjs "$RUN"   # texts edited on the page: limit, long word, empty label, save
+node .claude/skills/verify-werft/journeys/sections.mjs "$RUN"         # add, move, duplicate, remove, undo; visibility and ribbon
+node .claude/skills/verify-werft/journeys/save-sequence.mjs "$RUN"    # change pill, saving → publishing → online, failed-publish banner
+node .claude/skills/verify-werft/journeys/sidebar.mjs "$RUN"          # the drawer, counts, Strg K, sheets without a page
+node .claude/skills/verify-werft/journeys/phone-layout.mjs "$RUN"     # list → panel → preview with the bottom bar
 ```
+
+The other journeys in `journeys/` cover the features in [features/README.md](features/README.md);
+run `page-templates` and `phone-editing` last (they change how the fixture is served).
 
 Exit 0 means every step passed; 1 a step failed (the message names it); 3 the journey could not run
 here (a missing tool) and proves nothing. A new journey:
@@ -81,12 +89,17 @@ try {
 } finally { await j.done(); }                             // steps.json, closes the browser
 ```
 
-Handles in the admin (German UI, `locale: de-DE`): the sidebar is `getByRole('navigation')` with one
-button per entry, named by its title and its subtitle (`/^Start/`, `/^Einsendungen/`,
-`/^Benutzer/`); the toolbar is `toolbar "Editor"` with `Speichern (Strg+S)`; the entry's form is
-`main` with textboxes by label (`Titel`, `Überschrift`); sections are in `group "Abschnitte"` and
-open on a click on their type (`Text`); the preview is the iframe `#ve-frame`; messages appear in
-`role=status` (`Gespeichert. …`) and the toolbar's text `Alles gespeichert`. A button's name is its
+Handles in the admin (German UI, `locale: de-DE`): one surface, the page (the iframe `#ve-frame`)
+beside the content panel. The sidebar is a drawer behind `Seiten` in the toolbar (the first screen
+on a phone): `await sidebar(page)` from `lib.mjs` opens it and returns `getByRole('navigation')`,
+with one button per entry, named by its title and its subtitle (`/^Start/`, `/^Einsendungen/`,
+`/^Benutzer/`); a choice closes it. The toolbar is `toolbar "Editor"` with `Speichern (Strg+S)` (on
+a phone in `toolbar "Inhalt, Vorschau und Speichern"`); the panel is `main` with textboxes by label
+(`Titel`, `Überschrift`); sections are in `group "Abschnitte"`, open on a click on their type
+(`Text`), with their tools in a ⋯ menu; on the page a click selects a section (`.ve-section-bar`)
+and edits a text in place (`#ve-overlay .ve-field-bar`); messages appear in `role=status`
+(`Gespeichert. …`), the save's state in `#ve-top .ve-state` (`Alles gespeichert · Online seit …`),
+a failed publish in `#ve-banner`. A button's name is its
 `aria-label`/title where it has one (`Einsendungen „Anfrage“ als CSV herunterladen`), not its visible
 text: read the step's `.aria.txt` when a locator does not match. Public pages: `getByRole('form', {
 name: <form title> })`, `getByLabel('E-Mail')`.
@@ -129,6 +142,7 @@ name: other runs and other people's servers may be running.
 - [scripts/werft-verify](scripts/werft-verify) (`up [id]`, `doctor <run>`, `browser <run>`,
   `down <run>`; without arguments it prints its usage).
 - [journeys/lib.mjs](journeys/lib.mjs): `journey(run, name)` → `{ run, page, step, signIn, api, record,
-  git, done, dir, errors, failed }`; `expect(cond, message)`.
+  git, done, dir, errors, failed }`; `expect(cond, message)`; `sidebar(page)` opens the drawer and
+  returns the navigation.
 - [features/](features/README.md): the map; add a feature file and a journey when werft gains a
   user-facing feature, and keep handles there up to date.

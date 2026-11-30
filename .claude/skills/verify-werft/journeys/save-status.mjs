@@ -8,7 +8,7 @@
 // removes both again in a last commit, also when a step fails.
 import fs from 'node:fs';
 import path from 'node:path';
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'save-status');
 const stamp = Date.now().toString(36);
@@ -30,7 +30,7 @@ const bar = (page) => page.locator('#ve-top .ve-state');
 try {
   await j.signIn();
   await j.step('open the page Start', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await page.getByRole('heading', { name: 'Start', level: 1 }).waitFor();
   });
   outside('Viele Seiten', () => { for (const file of bulk) fs.writeFileSync(path.join(pagesDir, file), '{"title":"Seite","status":"published"}\n'); });
@@ -46,10 +46,10 @@ try {
   });
 
   await j.step('another entry does not claim the save', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Kontakt/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Kontakt/ }).click();
     await page.getByRole('heading', { name: 'Kontakt', level: 1 }).waitFor();
     expect(!(await bar(page).textContent()).includes('Online'), `Kontakt's bar: ${await bar(page).textContent()}`);
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await bar(page).getByText(/^Online seit/).waitFor({ timeout: 5000 });
   });
   await j.step('nothing is asked while the editor is merely open', async (page) => {
@@ -77,7 +77,8 @@ try {
   await j.step('a save whose build fails: Nicht veröffentlicht', async (page) => {
     await saveTitle(page, `Start ${stamp} 2`);
     await bar(page).getByText('Nicht veröffentlicht').waitFor({ timeout: 60000 });
-    await page.getByRole('status').filter({ hasText: `Nicht veröffentlicht (Start ${stamp} 2): Die Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert.` }).waitFor({ timeout: 5000 });
+    // The failure stays in view as a banner above the page, not as a passing message.
+    await page.locator('#ve-banner').getByText(`Nicht veröffentlicht (Start ${stamp} 2): Die Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert.`).waitFor({ timeout: 5000 });
     const { data } = await j.api(`/api/werft/live?commit=${j.git('rev-parse', 'HEAD').trim()}`);
     j.record('live-stopped.json', data);
     expect(data.state === 'stopped' && data.reason?.kind === 'build' && data.live.commit === online, `live: ${JSON.stringify(data)}`);

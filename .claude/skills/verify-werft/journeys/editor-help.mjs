@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'editor-help');
 const config = path.join(j.run.site, 'werft.config.js');
@@ -10,24 +10,28 @@ const [originalConfig, originalTheme] = await Promise.all([readFile(config, 'utf
 
 try {
   await j.signIn(j.run.editor);
-  await j.step('First sign-in offers help without a configured contact', async (page) => {
-    await page.getByText('Neu hier? In der Hilfe finden Sie kurze Anleitungen.').waitFor();
+  await j.step('First sign-in shows the three steps and help without a configured contact', async (page) => {
+    const card = page.getByRole('region', { name: 'So bearbeiten Sie Ihre Website' });
+    await card.waitFor();
+    expect(await card.getByRole('listitem').count() === 3, 'three steps');
     await page.getByRole('button', { name: 'Hilfe', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Hilfe' });
     expect(await help.locator('summary').count() === 6, 'six built-in guides');
     expect(await help.getByText('Ansprechperson für Ihre Website').isHidden(), 'empty contact stays hidden');
     await help.getByText('Einen Text ändern').click();
-    await help.getByText(/Klappen Sie den Abschnitt/).waitFor();
+    await help.getByText(/Klicken Sie auf der Seite auf den Text/).waitFor();
   });
-  await j.step('Help opens in both views with no second offer after reload', async (page) => {
-    await page.keyboard.press('Escape');
+  await j.step('"Verstanden" is remembered after a reload; help opens as a drawer beside the work', async (page) => {
+    await page.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page.getByRole('region', { name: 'So bearbeiten Sie Ihre Website' }).getByRole('button', { name: 'Verstanden' }).click();
     await page.reload();
-    await page.getByRole('button', { name: 'Auf der Seite', exact: true }).click();
-    expect(await page.getByText('Neu hier? In der Hilfe finden Sie kurze Anleitungen.').isHidden(), 'offer already seen');
+    await page.getByRole('textbox', { name: 'Titel', exact: true }).waitFor();
+    expect(await page.getByRole('region', { name: 'So bearbeiten Sie Ihre Website' }).count() === 0, 'the steps were already understood');
     await page.getByRole('button', { name: 'Hilfe', exact: true }).click();
     await page.getByRole('dialog', { name: 'Hilfe' }).waitFor();
+    // A drawer, not a modal dialog: the content panel stays usable beside it.
+    expect(await page.getByRole('textbox', { name: 'Titel', exact: true }).isEditable(), 'the panel stays usable with help open');
     await page.getByRole('button', { name: 'Schließen', exact: true }).click();
-    await page.getByRole('button', { name: 'Formular', exact: true }).click();
   });
 
   await j.page.goto('about:blank');
@@ -53,8 +57,10 @@ try {
     await help.getByText('Geben Sie eine kurze Überschrift ein.').waitFor();
   });
   await j.step('Help preserves an unsaved page edit', async (page) => {
-    await page.getByRole('button', { name: 'Schließen', exact: true }).click();
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    // werft dev may have reloaded the editor after the changed theme and config was built a second time.
+    const open = page.getByRole('dialog', { name: 'Hilfe' });
+    if (await open.isVisible()) await open.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     const title = page.getByRole('textbox', { name: 'Titel', exact: true });
     const original = await title.inputValue();
     const head = j.git('rev-parse', 'HEAD');
@@ -67,14 +73,18 @@ try {
     await title.fill(original);
   });
   await j.step('The account language changes the help to English', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Mein Konto/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Mein Konto/ }).click();
     await page.getByLabel('Sprache der Redaktion').selectOption('en');
     await page.getByRole('button', { name: 'Sprache speichern' }).click();
+    await page.getByRole('status').filter({ hasText: /Language saved|Sprache gespeichert/ }).waitFor();
+    // Storing the language is a commit, which werft dev builds and then reloads the editor for.
+    await page.waitForTimeout(2000);
+    await page.locator('#ve-app:not([hidden])').waitFor();
     await page.getByRole('button', { name: 'Help', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Help' });
     await help.getByRole('heading', { name: 'Your website contact' }).waitFor();
     await help.getByText('Change text', { exact: true }).click();
-    await help.getByText(/Choose “Form” and open the page/).waitFor();
+    await help.getByText(/Click the text on the page and type/).waitFor();
     await help.getByText('Den Textabschnitt nutzen').waitFor();
     await help.getByRole('link', { name: 'help@example.test' }).waitFor();
   });
@@ -83,4 +93,6 @@ try {
 } finally {
   await j.done();
   await Promise.all([writeFile(config, originalConfig), writeFile(theme, originalTheme)]);
+  // The editor's language goes back to the browser's, so later journeys find the German admin.
+  await j.api('/api/werft/me', { method: 'POST', as: j.run.editor, body: { locale: null } }).catch(() => {});
 }

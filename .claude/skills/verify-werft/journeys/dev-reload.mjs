@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'dev-reload');
 const theme = 'theme/index.js';
@@ -60,7 +60,7 @@ try {
   });
   const draftTitle = 'Titel mit ungespeicherter Änderung';
   await j.step('keep the unsaved title during a theme change', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     const title = page.getByRole('textbox', { name: 'Titel', exact: true });
     await title.fill(draftTitle);
     await page.evaluate(() => document.addEventListener('werft:reload', (event) => {
