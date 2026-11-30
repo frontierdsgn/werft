@@ -1,6 +1,7 @@
-// The form view: one entry at a time as a large, plain form with a short explanation of what it is
-// and what each part does, its earlier versions, and the image library and user list. Changes go
-// into the editor's unsaved changes like those made on the page; "Speichern" stores both.
+// The content panel: one entry at a time as a plain form with a short explanation of what it is and
+// what each part does, its visibility, its earlier versions; and the sheets without a page (the
+// image library, submissions, users, the account). Changes go into the editor's unsaved changes
+// like those made on the page; "Speichern" stores both.
 import { isImage, mediaAccept } from 'werft/media';
 import { buildForm, revealField } from './visual-form.js';
 import { versionDiff, diffHTML } from './diff.js';
@@ -16,9 +17,10 @@ const el = (tag, props = {}, ...children) => {
 const dateTime = (iso) => new Date(iso).toLocaleString(intlLocale(), { dateStyle: 'long', timeStyle: 'short' });
 
 // What a kind of entry is, in a sentence, above its form.
-const lead = (kind) => ({
-  page: t('lead.page'),
-  post: t('lead.post'),
+// phone: the page is behind "Vorschau" below, not beside the panel.
+const lead = (kind, phone) => ({
+  page: phone ? t('lead.pagePhone') : t('lead.page'),
+  post: phone ? t('lead.postPhone') : t('lead.post'),
   term: t('lead.term'),
   pattern: t('lead.pattern'),
   form: t('lead.form'),
@@ -92,35 +94,57 @@ export function formView(app, root) {
     openItems: openByEntry.get(source),
     showErrors: app.showErrorsFor(source),
     radios: true,
-    confirmRemove: (label) => app.confirmDialog(t('remove.title'), t('remove.text', { label }), t('remove')),
+    // Every removal asks first; the message after it offers to take it back.
+    confirmRemove: async (label) => {
+      const yes = await app.confirmDialog(t('remove.title'), t('remove.text', { label }), t('remove'));
+      if (yes) setTimeout(() => app.toast(t('removed', { label }), false, true, { label: t('undo'), run: app.undo }));
+      return yes;
+    },
   };
   const page = el('div', { className: 've-form-page' });
   page.addEventListener('focusin', (event) => { if (event.target.closest('input, textarea, select, [contenteditable]')) { last = app.snapshot(); started = false; } });
   page.addEventListener('click', (event) => { if (event.target.closest('button')) { last = app.snapshot(); started = false; } }, true);
+  // A section opened here is selected on the page too.
+  page.addEventListener('click', (event) => {
+    const summary = event.target.closest('summary');
+    const path = summary?.parentElement?.dataset.path;
+    if (!path || event.target.closest('button')) return;
+    const [list, index, more] = JSON.parse(path);
+    if (list === 'sections' && more === undefined) setTimeout(() => { if (summary.parentElement.open) app.showSection(index); });
+  });
 
   const named = (...names) => fields.filter((f) => names.includes(f.name));
   const rest = fields.filter((f) => !['status', 'publish_date', 'unpublish_date', 'seo', 'sections'].includes(f.name));
-  page.append(head(app, kind, title, lead(type), app.sharedNote(source)));
+  page.append(head(app, kind, title, lead(type, app.isPhone()), app.sharedNote(source)));
   page.append(card(null, null, buildForm(rest, data, ctx)));
   if (type === 'page') page.append(card(null, null, app.addressCard(slug)));
 
   if (named('sections').length) {
-    page.append(card(t('sections'), type === 'pattern' ? t('sections.patternLead') : type === 'post' ? t('sections.postLead') : t('sections.pageLead'),
+    page.append(card(t('sections'), type === 'pattern' ? t('sections.patternLead') : type === 'post' ? t('sections.postLead') : (app.isPhone() ? t('sections.pageLeadPhone') : t('sections.pageLead')),
     buildForm(named('sections'), data, ctx)));
   }
 
+  // Visibility as one choice with one sentence under it; dates fold under "Zeitplan".
   const status = named('status')[0];
-  if (status || named('unpublish_date').length) {
-    const group = status && el('div', { className: 've-choices', role: 'radiogroup', 'aria-label': t('visibility') });
+  const schedule = named('publish_date', 'unpublish_date');
+  if (status || schedule.length) {
+    const help = el('p', { className: 've-hint ve-status-help' });
+    const group = status && el('div', { className: 've-seg ve-status', role: 'radiogroup', ariaLabel: t('visibility') });
     if (status) {
       const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
+      const shown = () => { help.textContent = statusHelp(data.status ?? 'published') ?? ''; };
       for (const o of options) {
         const input = el('input', { type: 'radio', name: 've-status', checked: (data.status ?? 'published') === o.value });
-        input.addEventListener('change', () => { last = app.snapshot(); started = false; data.status = o.value; ctx.onChange(); });
-        group.append(el('label', { className: 've-choice' }, input, el('span', {}, el('strong', {}, fieldText(o.label)), el('small', {}, statusHelp(o.value) ?? ''))));
+        input.addEventListener('change', () => { last = app.snapshot(); started = false; data.status = o.value; shown(); ctx.onChange(); });
+        group.append(el('label', { className: 've-seg-option' }, input, el('span', {}, fieldText(o.label))));
       }
+      shown();
     }
-    page.append(card(t('visibility'), null, group, buildForm(named('publish_date', 'unpublish_date'), data, ctx)));
+    const dated = schedule.some((f) => data[f.name]);
+    const plan = schedule.length && el('details', { className: 've-fold ve-schedule', open: dated },
+      el('summary', {}, t('schedule'), el('small', { className: 've-hint' }, dated ? t('schedule.set') : t('schedule.none'))),
+      buildForm(schedule, data, ctx));
+    page.append(card(t('visibility'), null, group, status ? help : null, plan));
   }
   if (named('seo').length) page.append(buildForm(named('seo'), data, ctx));
 
@@ -134,14 +158,20 @@ export function formView(app, root) {
   root.replaceChildren(page);
 
   return {
+    // Opens and shows a list entry, e.g. the section clicked on the page.
     reveal(path) {
       const item = page.querySelector(`[data-path='${JSON.stringify(path)}']`);
       if (!item) return;
       item.open = true;
-      item.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       item.classList.remove('ve-flash');
       void item.offsetWidth;
       item.classList.add('ve-flash');
+    },
+    // Marks the section selected on the page (null: none).
+    select(index) {
+      const key = index == null ? null : JSON.stringify(['sections', index]);
+      for (const item of page.querySelectorAll('[data-path^=\'["sections",\']')) item.classList.toggle('ve-selected', item.dataset.path === key);
     },
     revealField(fieldPath) {
       return revealField(page, fieldPath, openByEntry.get(source));
@@ -440,7 +470,7 @@ export function usersView(app, root) {
     const name = el('input', { id: 've-user-name', type: 'text', value: user?.name ?? '', required: true, autocomplete: 'off' });
     const email = el('input', { id: 've-user-email', type: 'email', value: user?.email ?? '', required: true, readOnly: !!user, autocomplete: 'off' });
     const password = el('input', { id: 've-user-password', type: 'password', minLength: 10, required: !user, autocomplete: 'new-password' });
-    const choices = el('div', { className: 've-choices', role: 'radiogroup', 'aria-label': t('users.role') }, ...Object.keys(roles).map((id) => el('label', { className: 've-choice' },
+    const choices = el('div', { className: 've-choices', role: 'radiogroup', ariaLabel: t('users.role') }, ...Object.keys(roles).map((id) => el('label', { className: 've-choice' },
       el('input', { type: 'radio', name: 've-role', value: id, checked: (user?.role ?? 'editor') === id }),
       el('span', {}, el('strong', {}, roleName(id, roles)), el('small', {}, roleHelp(id) ?? '')))));
     form.append(field(t('name'), name), field(t('users.email'), email, user ? t('users.emailFixed') : t('users.emailNew')),

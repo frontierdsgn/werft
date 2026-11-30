@@ -3,7 +3,7 @@
 // reads it under "Einsendungen" and downloads it as CSV; a form without `receive` takes nothing.
 //   node journeys/form-submission.mjs <run-dir>
 import fs from 'node:fs';
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'form-submission');
 const email = `besuch-${Date.now().toString(36)}@verify.test`;
@@ -37,7 +37,7 @@ try {
   });
   await j.signIn(j.run.editor);
   await j.step('the editor opens Einsendungen', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Einsendungen/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Einsendungen/ }).click();
     await page.getByText(email).first().waitFor({ timeout: 10000 });
   });
   await j.step('downloads the CSV', async (page) => {

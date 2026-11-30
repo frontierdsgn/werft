@@ -6,7 +6,7 @@ import { t, intlLocale, fieldText } from './i18n.js';
 export const LIMIT_KINDS = new Set([
   'required', 'maxLength', 'recommendedLength', 'pattern',
   'min', 'max', 'minDate', 'maxDate', 'date', 'minItems', 'maxItems',
-  'duplicateFieldName',
+  'duplicateFieldName', 'reservedFieldName', 'scheduleOrder', 'embed',
 ]);
 
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -31,9 +31,11 @@ export function limitMessage(detail, fallback = '') {
     case 'max': return t('limit.max', { max: detail.max });
     case 'minDate': return t('limit.minDate', { date: formatDateLocal(detail) });
     case 'maxDate': return t('limit.maxDate', { date: formatDateLocal(detail) });
+    case 'scheduleOrder': return t('limit.scheduleOrder');
     case 'date': return t('limit.date');
     case 'minItems': return t('limit.minItems', { min: detail.min });
     case 'maxItems': return t('limit.maxItems', { max: detail.max, count: detail.count });
+    case 'reservedFieldName': return t('limit.reservedFieldName');
     case 'duplicateFieldName': return t('limit.duplicateFieldName', { name: detail.name });
     default: return fallback;
   }
@@ -92,12 +94,12 @@ export function collectSaveErrors(entries, validateFields) {
         source: entry.source,
         lang: entry.lang,
         entry: entry.entryTitle,
-        fieldPath,
+        fieldPath: detail.controlPath ?? fieldPath,
         fieldLabel: fieldText(detail.field?.label) || String(fieldPath.at(-1) ?? ''),
         message: limitMessage(detail, message),
         detail,
       });
-    }, { partial: !!entry.partial });
+    }, { partial: !!entry.partial, embeds: entry.embeds });
   }
   return errors;
 }

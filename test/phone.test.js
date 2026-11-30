@@ -5,9 +5,7 @@ import {
   PHONE_BREAKPOINT,
   isPhoneViewport,
   initialPhoneState,
-  transitionViewport,
-  previewMetrics,
-  desktopOnlyVisual,
+  frameMetrics,
   cameraUploadAvailable,
   autoOpenListCount,
   resolveImageTarget,
@@ -21,100 +19,23 @@ test('phone breakpoint classifies narrow viewports and keeps desktop unchanged',
   assert.equal(isPhoneViewport(1440), false);
 });
 
-test('phone starts on the full-screen list in form view, ignoring a saved desktop visual view', () => {
-  assert.deepEqual(initialPhoneState({ width: 390, savedView: 'visual' }), {
-    view: 'form',
-    phoneScreen: 'list',
-    showPreview: false,
-    desktopPreview: null,
-  });
-  assert.deepEqual(initialPhoneState({ width: 390, hashOpen: 'page:kontakt' }), {
-    view: 'form',
-    phoneScreen: 'edit',
-    showPreview: false,
-    desktopPreview: null,
-  });
-  assert.deepEqual(initialPhoneState({ width: 390, hashView: 'visual' }), {
-    view: 'visual',
-    phoneScreen: 'edit',
-    showPreview: false,
-    desktopPreview: null,
-  });
+test('a phone starts on the full-screen list unless the address names an entry; a larger screen on the entry', () => {
+  assert.deepEqual(initialPhoneState({ width: 390 }), { phoneScreen: 'list', showPreview: false });
+  assert.deepEqual(initialPhoneState({ width: 390, hashOpen: 'page:kontakt' }), { phoneScreen: 'edit', showPreview: false });
+  assert.deepEqual(initialPhoneState({ width: 700 }), { phoneScreen: 'list', showPreview: false });
+  assert.deepEqual(initialPhoneState({ width: 701 }), { phoneScreen: 'edit', showPreview: false });
+  assert.deepEqual(initialPhoneState({ width: 1440, hashOpen: 'settings' }), { phoneScreen: 'edit', showPreview: false });
 });
 
-test('desktop keeps the saved view, hash view and side-by-side preview threshold', () => {
-  assert.deepEqual(initialPhoneState({ width: 1440, savedView: 'visual' }), {
-    view: 'visual',
-    phoneScreen: 'edit',
-    showPreview: true,
-    desktopPreview: true,
-  });
-  assert.deepEqual(initialPhoneState({ width: 1440, hashView: 'form', savedView: 'visual' }), {
-    view: 'form',
-    phoneScreen: 'edit',
-    showPreview: true,
-    desktopPreview: true,
-  });
-  assert.deepEqual(initialPhoneState({ width: 1024, savedView: 'form' }), {
-    view: 'form',
-    phoneScreen: 'edit',
-    showPreview: false,
-    desktopPreview: false,
-  });
+test('"Desktop" draws the page 1200 px wide, scaled down to the room; mobile and a phone at their own width', () => {
+  assert.deepEqual(frameMetrics({ width: 600, height: 700 }), { width: 1200, height: 1400, scale: 0.5 });
+  assert.deepEqual(frameMetrics({ width: 1300, height: 700 }), { width: 1300, height: 700, scale: 1 });
+  assert.deepEqual(frameMetrics({ width: 390, height: 700, mobile: true }), { width: 390, height: 700, scale: 1 });
+  assert.deepEqual(frameMetrics({ width: 390, height: 700, phone: true }), { width: 390, height: 700, scale: 1 });
+  assert.equal(frameMetrics({ width: 0, height: 700 }), null);
 });
 
-test('crossing the 700 px breakpoint preserves the user’s desktop preview setting', () => {
-  // Desktop at 1440 with preview manually hidden → resize to phone → resize back to 1440.
-  const toPhoneHidden = transitionViewport({ toPhone: true, width: 500, showPreview: false, desktopPreview: false });
-  assert.deepEqual(toPhoneHidden, { showPreview: false, desktopPreview: false });
-  assert.deepEqual(
-    transitionViewport({ toPhone: false, width: 1440, showPreview: true, desktopPreview: toPhoneHidden.desktopPreview }),
-    { showPreview: false, desktopPreview: false },
-  );
-
-  // Desktop at 1100 with preview manually shown → resize to phone → resize back to 1100.
-  const toPhoneShown = transitionViewport({ toPhone: true, width: 500, showPreview: true, desktopPreview: true });
-  assert.deepEqual(toPhoneShown, { showPreview: false, desktopPreview: true });
-  assert.deepEqual(
-    transitionViewport({ toPhone: false, width: 1100, showPreview: false, desktopPreview: toPhoneShown.desktopPreview }),
-    { showPreview: true, desktopPreview: true },
-  );
-
-  // Started on phone (no desktop preference yet) → resize to desktop uses width >= 1200.
-  assert.deepEqual(
-    transitionViewport({ toPhone: false, width: 1440, showPreview: false, desktopPreview: null }),
-    { showPreview: true, desktopPreview: null },
-  );
-  assert.deepEqual(
-    transitionViewport({ toPhone: false, width: 1024, showPreview: false, desktopPreview: null }),
-    { showPreview: false, desktopPreview: null },
-  );
-});
-
-test('preview renders 1:1 at mobile width on a phone and scaled from 1200px on desktop', () => {
-  assert.deepEqual(previewMetrics({ phone: true, stageWidth: 390, stageHeight: 740 }), {
-    width: 390,
-    height: 740,
-    scale: 1,
-  });
-  assert.deepEqual(previewMetrics({ phone: false, stageWidth: 600, stageHeight: 800 }), {
-    width: 1200,
-    height: 1600,
-    scale: 0.5,
-  });
-  assert.deepEqual(previewMetrics({ phone: false, stageWidth: 1400, stageHeight: 800 }), {
-    width: 1400,
-    height: 800,
-    scale: 1,
-  });
-  assert.equal(previewMetrics({ phone: true, stageWidth: 0, stageHeight: 740 }), null);
-});
-
-test('on-page view is desktop-only on a phone and camera capture is offered for image pickers only', () => {
-  assert.equal(desktopOnlyVisual({ phone: true, view: 'visual' }), true);
-  assert.equal(desktopOnlyVisual({ phone: true, view: 'form' }), false);
-  assert.equal(desktopOnlyVisual({ phone: false, view: 'visual' }), false);
-
+test('camera capture is offered for image pickers only', () => {
   assert.equal(cameraUploadAvailable({ image: true, canMedia: true, accept: ['.jpg', '.png'] }), true);
   assert.equal(cameraUploadAvailable({ image: false, canMedia: true, accept: ['.pdf'] }), false);
   assert.equal(cameraUploadAvailable({ image: true, canMedia: false, accept: ['.jpg'] }), false);

@@ -607,3 +607,30 @@ test('werft check accepts names from icons inside links and buttons', (t) => {
   const result = werft('check', root, '--strict');
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test('content check warns when a page ends at or before publication', () => {
+  const publish_date = '2028-06-01T12:00:00Z';
+  const findings = (unpublish_date) => checkContent({
+    site: {}, theme: { blocks: {} },
+    sources: [{
+      path: 'content/pages/index.json',
+      text: JSON.stringify({ title: 'Start', status: 'published', publish_date, unpublish_date }),
+    }],
+  }).map(({ field, severity }) => [field, severity]);
+  for (const end of ['2028-05-01T12:00:00Z', publish_date]) {
+    assert.deepEqual(findings(end), [['unpublish_date', 'warning']]);
+  }
+  assert.deepEqual(findings('2028-07-01T12:00:00Z'), []);
+});
+
+test('content check rejects names reserved by form processing', () => {
+  const names = ['_redirect', ' _gotcha ', '_x', 'cf-turnstile-response', '', 'user_name'];
+  const findings = checkContent({
+    site: {}, theme: { blocks: {}, formFields: [] },
+    sources: [{
+      path: 'content/forms/contact.json',
+      text: JSON.stringify({ title: 'Contact', fields: names.map((name) => ({ type: 'text', label: 'Text', name, required: false })) }),
+    }],
+  });
+  assert.deepEqual(findings.map(({ severity, field }) => [severity, field]), names.slice(0, 4).map((_, i) => ['error', `fields[${i}].name`]));
+});

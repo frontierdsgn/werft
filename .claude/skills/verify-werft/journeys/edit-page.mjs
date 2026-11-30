@@ -1,7 +1,7 @@
 // Feature edit-page: an administrator changes a page's title and a section's heading in the admin,
 // saves, and the change is a commit in the site's git and on the rebuilt public page.
 //   node journeys/edit-page.mjs <run-dir>
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'edit-page');
 const stamp = Date.now().toString(36);
@@ -11,7 +11,7 @@ const commitsBefore = Number(j.git('rev-list', '--count', 'HEAD').trim());
 try {
   await j.signIn();
   await j.step('open the page Start', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await page.getByRole('heading', { name: 'Start', level: 1 }).waitFor();
   });
   await j.step('change the title', async (page) => {

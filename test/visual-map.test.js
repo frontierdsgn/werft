@@ -90,3 +90,18 @@ test('the editor renders placeholders for removed sections on a page and in a sh
   assert.match(result.html, /<!--werft-section:2--><section id="willkommen">/);
   assert.deepEqual(data.pages[0].sections[0], { type: 'removed', text: 'Keep this text' });
 });
+
+test('an emptied text stays marked where the theme still renders its element, and only there', () => {
+  const blank = {
+    renderPage: (page, ctx) => html`<!doctype html><html><body><main><h1>${page.title}</h1>${page.subtitle ? html`<p class="sub">${page.subtitle}</p>` : ''}<a class="button">${page.button}</a></main></body></html>`,
+  };
+  const data = { pages: [{ slug: 'index', title: '', subtitle: '', button: '' }], posts: [], patterns: [], forms: [], settings: {}, menus: {}, redirects: [] };
+  const result = pageRenderer({ site: {}, theme: blank })(data, 'index');
+  const marked = new Set(result.texts.map((t) => t.path.join('.')));
+  // The heading and the button keep their element when empty, so they stay editable on the page.
+  assert.ok(marked.has('title'));
+  assert.ok(marked.has('button'));
+  // The theme leaves the subtitle out when it is empty: marking it would add an element.
+  assert.ok(!marked.has('subtitle'));
+  assert.equal(unmark(result.html), '<!doctype html><html><body><main><h1></h1><a class="button"></a></main></body></html>');
+});

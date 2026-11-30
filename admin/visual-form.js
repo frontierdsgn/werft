@@ -4,7 +4,7 @@
 import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
-import { validateField, visibleLength, fieldLimits, allowsSection, canShiftSections, isFixedSection, freezeFormFieldNames } from 'werft/schema';
+import { validateSchedule, validateField, visibleLength, fieldLimits, allowsSection, canShiftSections, isFixedSection, freezeFormFieldNames } from 'werft/schema';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
@@ -84,7 +84,7 @@ function dateInputValue(value, dateOnly) {
   return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur = true } = {}) {
+function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur = true, validate = validateField } = {}) {
   wrapper.dataset.fieldPath = JSON.stringify(path);
   const msg = el('small', { className: 've-field-msg', id: uid(), hidden: true });
   const count = el('small', { className: 've-field-count', hidden: true });
@@ -96,9 +96,10 @@ function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur 
   let touched = !!ctx.showErrors;
   const update = (markTouched = false) => {
     if (markTouched) touched = true;
+    delete wrapper.dataset.dupError;
     const val = getValue();
     const counter = lengthStatus(val, field, visibleLength);
-    const { errors, warnings } = fieldIssues(val, field, validateField, { includeEmpty: touched || !!ctx.showErrors });
+    const { errors, warnings } = fieldIssues(val, field, validate, { includeEmpty: touched || !!ctx.showErrors });
     if (counter) {
       count.textContent = counter.text;
       count.className = `ve-field-count${counter.state === 'error' ? ' ve-invalid-text' : counter.state === 'warning' ? ' ve-warn-text' : ''}`;
@@ -132,7 +133,9 @@ function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur 
       }
     }
   };
-  if (watchBlur && input) input.addEventListener('blur', () => update(true));
+  if (watchBlur && input) input.addEventListener('blur', () => {
+    if (!wrapper.dataset.dupError) update(true);
+  });
   update(false);
   return update;
 }
@@ -241,10 +244,31 @@ function control(field, holder, ctx, path, siblings = []) {
       if (minDate) input.min = dateInputValue(minDate.iso, dateOnly);
       if (maxDate) input.max = dateInputValue(maxDate.iso, dateOnly);
       // Times are entered in the editor's time zone and stored in UTC.
-      const apply = () => set(!input.value ? undefined : dateOnly ? input.value : new Date(input.value).toISOString());
+      let invalid = false;
+      const apply = () => {
+        const value = input.value;
+        const date = value && !dateOnly ? new Date(value) : null;
+        invalid = input.validity?.badInput || (date !== null && Number.isNaN(date.getTime()));
+        if (invalid) {
+          update(true);
+          return;
+        }
+        set(date ? date.toISOString() : value || undefined);
+        if (name === 'publish_date') changedIn(holder);
+      };
       input.addEventListener('change', apply);
       input.addEventListener('input', apply);
-      return wrap(labelled(field, input), input);
+      const scheduleEnd = name === 'unpublish_date' && siblings.some((f) => f.name === 'publish_date');
+      const node = wrap(labelled(field, input), input, { validate: (value, definition, report, options) => {
+        if (invalid) {
+          report(options.path, '', { kind: 'date', severity: 'error', field });
+          return;
+        }
+        validateField(value, definition, report, options);
+        if (scheduleEnd) validateSchedule(holder, field, report, options.path);
+      } });
+      if (scheduleEnd) watch(holder, node, () => update());
+      return node;
     }
     case 'image': {
       const preview = el('img', { className: 've-thumb', alt: '' });
@@ -262,8 +286,7 @@ function control(field, holder, ctx, path, siblings = []) {
           button.disabled = true;
           cameraText.textContent = t('image.preparing');
           try {
-            const picked = await ctx.uploadImage(file, holder[name], { path, isConnected: () => cameraInput.isConnected });
-            if (picked && cameraInput.isConnected) { set(picked); show(); changedIn(holder); }
+            await ctx.uploadImage(file, holder[name], path);
           } finally {
             cameraInput.value = '';
             cameraInput.disabled = false;
@@ -286,7 +309,7 @@ function control(field, holder, ctx, path, siblings = []) {
         if (picked) { set(picked); show(); changedIn(holder); }
       });
       if (clear) clear.onclick = () => { set(undefined); show(); changedIn(holder); button.focus(); };
-      return wrap(labelled(field, el('div', { className: 've-image-field' }, preview, button, camera, clear)), button, { watchBlur: false });
+      return wrap(labelled(field, el('div', { className: 've-image-field', role: 'group' }, preview, button, camera, clear)), button, { watchBlur: false });
     }
     case 'file': {
       const group = el('div', { role: 'group' });
@@ -321,48 +344,22 @@ function control(field, holder, ctx, path, siblings = []) {
       const badge = el('small', { className: 've-hint' });
       const clear = el('button', { type: 'button', className: 've-tool' }, t('embed.clear'));
       const status = el('div', { className: 've-actions-row', hidden: true }, badge, clear);
-      const error = el('p', { className: 've-error', role: 'alert' });
       const showResolved = (resolved) => {
         badge.textContent = resolved ? t('embed.recognized', { provider: resolved.label }) : '';
         status.hidden = !resolved;
       };
-      const setError = (message) => {
-        error.textContent = message;
-        if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
-      };
+      const invalidMessage = (parsed) => !allowed.length ? t('embed.noProviders')
+        : parsed.reason === 'https' ? t('embed.httpsOnly')
+        : parsed.reason === 'notEmbeddable' ? t('embed.notEmbeddable', { provider: parsed.provider })
+        : t('embed.unsupported', { providers: names });
       const apply = (rawText) => {
         const trimmed = rawText.trim();
-        if (!trimmed) {
-          set(undefined);
-          showResolved(null);
-          setError('');
-          return;
-        }
-        if (!allowed.length) {
-          showResolved(null);
-          setError(t('embed.noProviders'));
-          return;
-        }
-        const parsed = parseEmbed(trimmed, ctx.embeds, field.providers);
-        if (parsed.ok) {
-          if (trimmed.includes('<')) input.value = parsed.value.url;
-          set(parsed.value);
-          showResolved(parsed.resolved);
-          setError('');
-        } else {
-          showResolved(null);
-          setError(parsed.reason === 'https'
-            ? t('embed.httpsOnly')
-            : parsed.reason === 'notEmbeddable'
-              ? t('embed.notEmbeddable', { provider: parsed.provider })
-              : t('embed.unsupported', { providers: names }));
-        }
+        const parsed = trimmed ? parseEmbed(trimmed, ctx.embeds, field.providers) : null;
+        if (parsed?.ok && trimmed.includes('<')) input.value = parsed.value.url;
+        showResolved(parsed?.resolved);
+        set(parsed ? parsed.ok ? parsed.value : { url: rawText } : undefined);
       };
-      if (current && typeof current === 'object' && (current.provider || current.url)) {
-        const resolved = resolveEmbed(current, ctx.embeds, field.providers);
-        if (resolved) showResolved(resolved);
-        else setError(allowed.length ? t('embed.unsupported', { providers: names }) : t('embed.noProviders'));
-      }
+      showResolved(resolveEmbed(current, ctx.embeds, field.providers));
       input.addEventListener('input', () => apply(input.value));
       clear.addEventListener('click', () => {
         input.value = '';
@@ -370,9 +367,16 @@ function control(field, holder, ctx, path, siblings = []) {
         input.focus();
       });
       const hint = field.hint ?? (allowed.length ? t('embed.hint', { providers: names }) : t('embed.noProviders'));
-      const wrap = labelled({ ...field, hint }, input);
-      wrap.append(status, error);
-      return wrap;
+      const node = labelled({ ...field, hint }, input);
+      node.append(status);
+      return wrap(node, input, { validate: (value, definition, report, options) => {
+        validateField(value, definition, (at, message, detail) => {
+          if (detail.kind === 'embed' && value?.url) {
+            message = invalidMessage(parseEmbed(value.url, ctx.embeds, field.providers));
+          }
+          report(detail.controlPath ?? at, message, detail);
+        }, { ...options, embeds: ctx.embeds });
+      } });
     }
     case 'focus': {
       // The point of the image that stays visible when the theme crops it: a click on the image
@@ -495,6 +499,42 @@ function summaryOf(def, item, ctx) {
   return first(def?.fields, item);
 }
 
+// The ⋯ button of a section and the menu it opens with the section's tools (move, duplicate,
+// remove), each named in words. Clicks stay in the summary, so the section does not open or close.
+function sectionMenu(tools, name) {
+  const items = [...tools.children];
+  for (const item of items) item.setAttribute('role', 'menuitem');
+  const list = el('div', { className: 've-menu', role: 'menu', hidden: true }, ...items);
+  const more = el('button', { type: 'button', className: 've-icon ve-more', title: t('section.menu') }, el('span', { 'aria-hidden': 'true' }, '⋯'));
+  more.setAttribute('aria-label', `${t('section.menu')}: ${name}`);
+  more.setAttribute('aria-haspopup', 'menu');
+  more.setAttribute('aria-expanded', 'false');
+  const close = () => { list.hidden = true; more.setAttribute('aria-expanded', 'false'); };
+  more.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const opening = list.hidden;
+    document.querySelectorAll('.ve-menu:not([hidden])').forEach((m) => { m.hidden = true; m.previousElementSibling?.setAttribute('aria-expanded', 'false'); });
+    list.hidden = !opening;
+    more.setAttribute('aria-expanded', String(opening));
+    if (opening) {
+      list.querySelector('button:not(:disabled)')?.focus();
+      setTimeout(() => document.addEventListener('click', close, { once: true }));
+    }
+  });
+  // The keys of a menu: arrows and Home / End move between its items, Escape closes it.
+  list.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); more.focus(); return; }
+    const enabled = items.filter((item) => !item.disabled);
+    const at = enabled.indexOf(document.activeElement);
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: enabled.length - 1 }[event.key];
+    if (next === undefined || !enabled.length) return;
+    event.preventDefault();
+    enabled[(next + enabled.length) % enabled.length].focus();
+  });
+  return el('span', { className: 've-menu-wrap' }, more, list);
+}
+
 function listControl(field, holder, ctx, path) {
   const typed = !!field.types;
   const typeOf = (item) => (typed ? field.types.find((t) => t.name === item?.[field.typeKey ?? 'type']) : null);
@@ -601,6 +641,7 @@ function listControl(field, holder, ctx, path) {
     add.hidden = !canPick;
     add.disabled = atMax(list);
   };
+  const rowAt = (index) => [...body.children].find((child) => child.dataset.path === key(index));
   const draw = () => {
     const list = holder[field.name] ?? [];
     body.replaceChildren(...list.flatMap((item, i) => {
@@ -611,7 +652,7 @@ function listControl(field, holder, ctx, path) {
       const isSectionExpired = (entry) => typed && field.name === 'sections' && (isExpired(entry) || (entry?.type === 'pattern' && !!ctx.isPatternExpired?.(entry.pattern)));
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));
       const badge = typed && field.name === 'sections' ? el('span', { className: 've-badge', hidden: !isSectionExpired(item) }, t('status.expired')) : null;
-      const tool = (glyph, words, fn, { disabled = false, danger = false } = {}) => {
+      const tool = (glyph, words, fn, { disabled = false, danger = false, focusAt } = {}) => {
         const b = el('button', { type: 'button', className: `ve-icon${danger ? ' ve-danger' : ''}`, title: words, disabled }, el('span', { 'aria-hidden': 'true' }, glyph), el('span', { className: 've-btn-text' }, words));
         b.setAttribute('aria-label', `${words}: ${kind ?? ''} ${text}`.trim());
         b.addEventListener('click', async (e) => {
@@ -621,10 +662,16 @@ function listControl(field, holder, ctx, path) {
           touched = true;
           ctx.onChange();
           draw();
+          if (focusAt !== undefined && field.name === 'sections') {
+            const row = rowAt(Math.min(focusAt, list.length - 1));
+            const target = row?.querySelector('summary .ve-more')
+              ?? row?.querySelector('summary') ?? add;
+            target.focus();
+          }
         });
         return b;
       };
-      const mayDuplicate = !fixed && (unknown ? field.allowed === undefined : field.fixed?.size && allowsSection(field, type?.name));
+      const mayDuplicate = !fixed && !unknown && (field.name === 'sections' || field.fixed?.size) && allowsSection(field, type?.name);
       const tools = el('span', { className: 've-list-tools' },
         mayDuplicate ? tool('⧉', t('duplicate'), () => {
           for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
@@ -632,17 +679,19 @@ function listControl(field, holder, ctx, path) {
           if (copy != null) delete copy.template_slot;
           list.splice(i + 1, 0, copy);
         }, { disabled: atMax(list) }) : null,
-        !fixed && tool('↑', t('moveUp'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1) }),
-        !fixed && tool('↓', t('moveDown'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1) }),
+        !fixed && tool('↑', t('moveUp'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1), focusAt: i - 1 }),
+        !fixed && tool('↓', t('moveDown'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1), focusAt: i + 1 }),
         !fixed && tool('✕', t('remove'), async () => {
           if (ctx.confirmRemove && !(await ctx.confirmRemove(`${kind ? `${kind}: ` : ''}${text}`))) return false;
           if (field.formFieldsList) freezeFormFieldNames(list);
           for (let j = i; j < list.length - 1; j++) swapOpen(j, j + 1);
           openItems.delete(key(list.length - 1));
           list.splice(i, 1);
-        }, { danger: true }));
+        }, { danger: true, focusAt: i }));
       const fixedBadge = fixed && el('span', { className: 've-badge' }, t('section.fixed'));
-      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, fixedBadge, tools));
+      // A page's sections keep their tools in one menu (⋯), with the words visible.
+      const menu = typed && field.name === 'sections' && tools.childElementCount ? sectionMenu(tools, `${kind ?? ''} ${text}`.trim()) : null;
+      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, fixedBadge, menu ?? tools));
       details.dataset.path = key(i);
       details.addEventListener('toggle', () => openItems[details.open ? 'add' : 'delete'](key(i)));
       const retitle = () => {
@@ -690,9 +739,16 @@ function listControl(field, holder, ctx, path) {
     touched = true;
     ctx.onChange();
     draw();
-    const row = [...body.children].find((child) => child.dataset.path === key(index));
+    const row = rowAt(index);
     row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    row?.querySelector('input, textarea, select, [contenteditable]')?.focus({ preventScroll: true });
+    const first = row?.querySelector('input, textarea, select, [contenteditable]');
+    if (first && field.name === 'sections' && first.closest('#ve-form')) {
+      first.dataset.undoAddition = '';
+      const edited = () => { delete first.dataset.undoAddition; };
+      first.addEventListener('input', edited, { once: true });
+      first.addEventListener('blur', edited, { once: true });
+    }
+    first?.focus({ preventScroll: true });
   }
   add.addEventListener('click', () => addAt(holder[field.name]?.length ?? 0));
   box.append(add);

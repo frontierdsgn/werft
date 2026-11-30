@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { journey, expect } from './lib.mjs';
+import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'form-email-only');
 const file = 'content/forms/anfrage.json';
@@ -26,7 +26,17 @@ async function submit(page) {
   await form.getByRole('button', { name: 'Anfrage senden' }).click();
 }
 try {
+  const { data: before } = await j.api('/api/werft/submissions');
+  const submissions = before.forms.find((form) => form.slug === 'anfrage')?.submissions;
+  const branchFiles = () => j.git('ls-tree', '-r', '--name-only', 'werft-submissions').trim().split('\n').filter(Boolean);
+  const existing = new Set(j.git('branch', '--list', 'werft-submissions').trim() ? branchFiles() : []);
   update(tooMany);
+  const head = j.git('rev-parse', 'HEAD').trim();
+  for (const deadline = Date.now() + 15000; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
+    const response = await fetch(`${j.run.url}/_werft/build.json`);
+    if (response.ok && (await response.json()).commit === head) break;
+    expect(Date.now() < deadline, 'the site did not rebuild with the form fixture');
+  }
   await j.step('delivery rejection keeps the visitor’s fields', async (page) => {
     const rejected = page.waitForResponse((r) => r.url().endsWith('/api/werft/forms/anfrage') && r.status() === 502);
     await submit(page);
@@ -52,10 +62,10 @@ try {
   });
   await j.signIn(j.run.editor);
   await j.step('the editor sees no submission and git holds a confirmation marker', async (page) => {
-    await page.getByRole('navigation').getByRole('button', { name: /^Einsendungen/ }).click();
+    await (await sidebar(page)).getByRole('button', { name: /^Einsendungen/ }).click();
     const { data } = await j.api('/api/werft/submissions');
-    expect(data.forms.find((form) => form.slug === 'anfrage')?.submissions.length === 0, 'the editor received a submission record');
-    const files = j.git('ls-tree', '-r', '--name-only', 'werft-submissions').trim();
+    expect(JSON.stringify(data.forms.find((form) => form.slug === 'anfrage')?.submissions) === JSON.stringify(submissions), 'the editor received a submission record');
+    const files = branchFiles().filter((file) => !existing.has(file)).join('\n');
     expect(/^\.werft\/confirmations\/\d{4}-\d{2}-\d{2}\/[a-f0-9]{64}$/.test(files), 'files other than the confirmation marker exist');
     expect(j.git('show', `werft-submissions:${files}`) === '', 'the marker contains text');
     expect(j.git('rev-parse', 'main') === main, 'the submission changed the site');

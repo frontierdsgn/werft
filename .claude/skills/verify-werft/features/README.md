@@ -17,7 +17,23 @@ evidence and cleanup.
 ## Driving conventions
 
 - Admin in headless Chromium through `journeys/lib.mjs` (`j.step`, `j.signIn`), with ARIA roles and
-  accessible names; the admin is German.
+  accessible names; the admin is German. One surface: the page (`#ve-frame`) beside the content
+  panel (`main`); the sidebar is a drawer behind "Seiten" in `toolbar "Editor"`, opened by
+  `sidebar(page)` from `lib.mjs`; on a phone it is the first screen.
+- Order on one run: `form-email-only` first (it expects no stored submission yet), then the others
+  (`languages` among them),
+  `dev-reload` (expects a Start heading beginning with "Willkommen" and leaves Start renamed) after
+  every journey that opens `/^Start/`. `page-templates` serves the fixture under `/website/`, where
+  media paths stored from `/` (documents) no longer resolve, and `phone-editing` changes the Start
+  heading and gives the theme a `hero` block that `page-templates` replaces: run `phone-editing` and
+  then `links` on a second run, and `page-templates` on a third.
+- For the editor fixes, drive these journeys in sequence on each fixture:
+  1. `form-email-only`, `edit-page`, `sidebar`, `inline-editing`, `sections`, `schedule-validation`,
+     `embed-validation`, `form-field-names`, `missing-preview`, `languages`, `editor-controls`,
+     `editor-accessible-labels`, `editor-keyboard`, `upload-name-length`, `upload-undo`,
+     `editor-save-errors`.
+  2. `phone-layout`, `phone-editing`, `links`, `signout-draft`.
+  3. `save-status`, `save-sequence`, `page-templates`.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
 - CLI through `node <checkout>/bin/werft.js …` in the run's site, as a site's `npx werft …` would.
 - Journeys may run again on the same run: they use fresh values (a timestamp) and restore what they
@@ -40,10 +56,24 @@ evidence and cleanup.
   Journey `journeys/edit-page.mjs`.
 - [Page templates](./page-templates.md): create from a template, keep its fixed sections in both
   views and check the saved page. Journey `journeys/page-templates.mjs`.
-- [Edit the site on a phone](./phone-editing.md): 390 × 844 touch layout (full-screen list, single-column
-  form, "Vorschau" toggle, >= 44 px touch targets, camera capture, desktop-only on-page notice, five
+- [Edit texts on the page](./inline-editing.md): a click edits in place with a bar of the field's name
+  (plain: "Fertig" only; rich: Fett, Kursiv, Link …), the field's maximum length holds, a long word
+  stays inside the page, an emptied label keeps its place and name; save → public page; discard all.
+  Journey `journeys/inline-editing.mjs`.
+- [Sections and visibility](./sections.md): add, move, duplicate, remove (asks, "Rückgängig", Strg Z /
+  Strg Umschalt Z) from the page's tool bar and the panel's ⋯ menu; Entwurf / Zur Prüfung /
+  Veröffentlicht with the ribbon and "Zeitplan"; save → commit → online. Journey `journeys/sections.mjs`.
+- [Languages](./languages.md): switching to a language that lacks the open page offers
+  "Übersetzen", also from the address; a translation saves into the language's own file. Journey
+  `journeys/languages.mjs`.
+- [The sidebar](./sidebar.md): a drawer behind "Seiten" (groups, number of files and new submissions,
+  account at the bottom), closes after a choice and on Escape, Strg K searches; sheets without a page.
+  Journey `journeys/sidebar.mjs`.
+- [Edit the site on a phone](./phone-editing.md): 390 × 844 touch layout (full-screen list, the entry's
+  panel with Inhalt / Vorschau / Speichern below, >= 44 px touch targets, camera capture, five
   frequent tasks within two taps) and 1440 × 900 desktop regression check. Journey
-  `journeys/phone-editing.mjs`.
+  `journeys/phone-editing.mjs`; the layout alone: [phone-layout.md](./phone-layout.md), journey
+  `journeys/phone-layout.mjs`.
 - [Menu sub-items](./menu-sub-items.md): add and reorder sub-items, save → commit → rebuilt navigation.
   Journey `journeys/menu-sub-items.mjs`.
 - [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.
@@ -52,6 +82,9 @@ evidence and cleanup.
 - [Form submissions](./form-submission.md): visitor form, redirect, `werft-submissions`, "Einsendungen",
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
 - [Email-only forms](./form-email-only.md). Journey `journeys/form-email-only.mjs`.
+- [What a save tells](./save-sequence.md): the change pill and "Speichern (2)", "Wird gespeichert …" →
+  "Wird veröffentlicht …" → "Online seit", the message naming the entries; a failed publish as a
+  banner that stays, "Noch einmal prüfen". Journey `journeys/save-sequence.mjs`.
 - [Whether a save is online](./save-status.md): after a save "Wird veröffentlicht …", "Online seit
   …", "Nicht veröffentlicht" when the build fails; no requests while merely open. Journey
   `journeys/save-status.mjs`.
@@ -66,3 +99,22 @@ evidence and cleanup.
   `journeys/editor-settings.mjs`.
 - [Users and roles](./users-roles.md): sign-in per role, what an editor and an author may change. No
   journey yet: drive it from the file's recipe.
+
+
+## Editor fixes
+
+- `editor-save-errors`, `save-status`, `save-sequence`: save with `Speichern (Strg+S)`. Check
+  German messages in `status`, the state in `#ve-top .ve-state`, and the restored draft after a
+  conflict and reload.
+- `upload-name-length`, `upload-undo`, `editor-accessible-labels`: open `Bilder und Dateien` in
+  the `Seiten` navigation. Check the file names in Git and the upload message in `status`.
+  For a photo attached to a section, use the labelled image group and the ⋯ menu to reorder.
+- `schedule-validation`, `embed-validation`, `form-field-names`: find dates under `Zeitplan`,
+  start with the video section closed, and open the form from `Weitere Inhalte` in the drawer.
+  Check the field feedback and whether saving moves focus to the invalid field.
+- `missing-preview`, `signout-draft`: use the language buttons, `+ Neue Seite` and `Abmelden`
+  in the drawer. Undo and redo from the floating toolbar. Check the empty preview and the
+  draft on cancel, then confirm sign-out.
+- `editor-controls`, `editor-keyboard`: check the ⋯ menu in the panel and the selected section's
+  toolbar on the page. Check focus after move or remove, undo after adding or typing, and the
+  panels opened by Enter and Space on a section or image in the preview.

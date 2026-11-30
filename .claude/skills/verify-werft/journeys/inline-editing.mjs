@@ -1,0 +1,173 @@
+// Feature inline-editing: texts are edited where they appear on the page. A click on a heading
+// selects its section, opens it in the panel and edits the heading in place with a bar that names
+// the field (a plain field: its name and "Fertig"; a rich text: Fett, Kursiv, Link …). The field's
+// maximum length holds on the page as in the panel; a 200-character word neither widens the page
+// nor shifts the overlay; an emptied button label keeps its place, its look and the field's name.
+// The heading is saved and shown on the public page; the rest is discarded with "Alle Änderungen
+// verwerfen …".
+//   node journeys/inline-editing.mjs <run-dir>
+// The fixture's text heading gets a maximum length of 80 (as phone-editing gives it), committed once.
+import fs from 'node:fs';
+import path from 'node:path';
+import { journey, expect, sidebar } from './lib.mjs';
+
+const j = await journey(process.argv[2], 'inline-editing');
+const stamp = Date.now().toString(36);
+const heading = `Willkommen ${stamp}`;
+const wait = { timeout: 15000 };
+const frame = j.page.frameLocator('#ve-frame');
+const themeFile = path.join(j.run.site, 'theme/index.js');
+const barButtons = (page) => page.locator('#ve-overlay .ve-field-bar button').evaluateAll((nodes) => nodes.map((n) => n.textContent.trim()));
+
+try {
+  await j.step('the fixture heading has a maximum length of 80', async () => {
+    const theme = fs.readFileSync(themeFile, 'utf8');
+    const limited = "string('heading', 'Überschrift', { maxLength: 80 })";
+    if (!theme.includes(limited)) {
+      fs.writeFileSync(themeFile, theme.replace("string('heading', 'Überschrift')", limited));
+      j.git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-q', '-m', 'Limit the text heading', '--', 'theme/index.js');
+    }
+    let served = '';
+    for (const deadline = Date.now() + 20000; Date.now() < deadline && !served.includes('maxLength: 80'); await new Promise((r) => setTimeout(r, 250))) {
+      served = await (await fetch(`${j.run.url}/admin/site/theme/index.js`)).text();
+    }
+    expect(served.includes('maxLength: 80'), 'the editor does not serve the limited theme');
+  });
+  await j.signIn();
+  await j.step('open the page Start: "Desktop" draws it 1200 px wide, scaled to the room beside the panel', async (page) => {
+    await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
+    await frame.getByRole('heading', { name: /^Willkommen/ }).waitFor(wait);
+    const m = await page.evaluate(() => { const f = document.querySelector('#ve-frame'); return { width: f.offsetWidth, shown: Math.round(f.getBoundingClientRect().width), room: document.querySelector('#ve-canvas').clientWidth, inner: f.contentWindow.innerWidth }; });
+    j.record('frame.json', m);
+    expect(m.width === 1200 && m.inner === 1200 && Math.abs(m.shown - m.room) <= 1, `frame: ${JSON.stringify(m)}`);
+  });
+  await j.step('a click on the heading selects its section and edits it in place: the bar names the field and offers "Fertig" only', async (page) => {
+    await frame.getByRole('heading', { name: /^Willkommen/ }).click();
+    await page.locator('#ve-overlay .ve-field-bar').waitFor(wait);
+    // The section is outlined; its tools wait until the text is done.
+    await page.locator('#ve-overlay .ve-section').waitFor(wait);
+    expect(await page.locator('.ve-section-bar').count() === 0, 'the section tools cover the text bar');
+    const editable = await frame.getByRole('heading', { name: /^Willkommen/ }).evaluate((n) => n.isContentEditable && n.ownerDocument.activeElement === n);
+    expect(editable, 'the heading is not edited in place');
+    const label = await page.locator('#ve-overlay .ve-field-label').textContent();
+    const buttons = await barButtons(page);
+    j.record('plain-bar.json', { label, buttons });
+    expect(label === 'Überschrift' && JSON.stringify(buttons) === '["Fertig"]', `plain bar: ${label} ${JSON.stringify(buttons)}`);
+    expect(await page.locator('details[data-path=\'["sections",0]\']').evaluate((d) => d.open && d.classList.contains('ve-selected')), 'the section is not open and selected in the panel');
+  });
+  await j.step('typing over the limit on the page stops at 80 characters, as in the panel', async (page) => {
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('Ü'.repeat(100));
+    await page.getByRole('status').filter({ hasText: 'Höchstens 80 Zeichen.' }).waitFor(wait);
+    const onPage = await frame.getByRole('heading', { name: /^Ü+$/ }).textContent();
+    const panel = page.getByRole('group', { name: 'Abschnitte' }).getByRole('textbox', { name: 'Überschrift' });
+    await page.waitForFunction(() => document.querySelector('#ve-form [data-field-path=\'["sections",0,"heading"]\'] input')?.value.length === 80, null, wait);
+    const counter = await page.locator('#ve-form [data-field-path=\'["sections",0,"heading"]\'] .ve-field-count').textContent();
+    const caretAtEnd = await frame.getByRole('heading', { name: /^Ü+$/ }).evaluate((n) => { const s = n.ownerDocument.getSelection(); return s.isCollapsed && s.focusOffset === (s.focusNode.nodeType === 3 ? s.focusNode.length : s.focusNode.childNodes.length); });
+    j.record('limit.json', { typed: 100, onPage: onPage.length, panel: (await panel.inputValue()).length, counter, caretAtEnd });
+    expect(onPage.length === 80 && (await panel.inputValue()).length === 80, `page ${onPage.length}, panel ${(await panel.inputValue()).length}`);
+    expect(counter === 'noch 0 Zeichen', `the panel's counter says ${counter}`);
+    expect(caretAtEnd, 'the caret is not at the end');
+  });
+  await j.step('type the new heading and finish with "Fertig"', async (page) => {
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type(heading);
+    await page.locator('#ve-overlay').getByRole('button', { name: 'Fertig' }).click();
+    await page.locator('#ve-overlay .ve-field-bar').waitFor({ state: 'hidden', ...wait });
+    await page.waitForFunction((h) => document.querySelector('#ve-form [data-field-path=\'["sections",0,"heading"]\'] input')?.value === h, heading, wait);
+  });
+  await j.step('save: one commit, the public page shows the heading', async (page) => {
+    const before = Number(j.git('rev-list', '--count', 'HEAD').trim());
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' }).click();
+    await page.locator('#ve-top .ve-state').getByText(/^Online seit/).waitFor({ timeout: 60000 });
+    expect(Number(j.git('rev-list', '--count', 'HEAD').trim()) === before + 1, 'expected one new commit');
+    const file = JSON.parse(j.git('show', 'HEAD:content/pages/index.json'));
+    j.record('index.json', file);
+    expect(file.sections[0].heading === heading, `stored heading ${file.sections[0].heading}`);
+    const html = await (await fetch(`${j.run.url}/`)).text();
+    j.record('public-index.html', html);
+    expect(html.includes(`<h2>${heading}</h2>`), 'the public page lacks the heading');
+  });
+  await j.step('a rich text edits in place with Fett, Kursiv and Link in its bar', async (page) => {
+    // At the text's start: "+ Abschnitt" sits on the middle of the selected section's lower edge.
+    await frame.getByText('Das ist die', { exact: false }).click({ position: { x: 20, y: 8 } });
+    await page.locator('#ve-overlay .ve-field-bar').waitFor(wait);
+    const label = await page.locator('#ve-overlay .ve-field-label').textContent();
+    const buttons = await barButtons(page);
+    j.record('rich-bar.json', { label, buttons });
+    expect(label === 'Text' && ['Fett', 'Kursiv', 'Link', 'Fertig'].every((b) => buttons.includes(b)), `rich bar: ${label} ${JSON.stringify(buttons)}`);
+  });
+  await j.step('a 200-character word neither widens the page nor shifts the overlay', async (page) => {
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(` ${'Holzbearbeitungsmaschine'.repeat(9).slice(0, 200)}`);
+    await page.waitForTimeout(300);
+    const m = await page.evaluate(() => {
+      const doc = document.querySelector('#ve-frame').contentDocument;
+      const field = doc.activeElement;
+      const frameBox = document.querySelector('#ve-frame').getBoundingClientRect();
+      // The frame is drawn 1200 px wide and scaled to the room: the text's place on screen.
+      const k = frameBox.width / document.querySelector('#ve-frame').offsetWidth;
+      const r = field.getBoundingClientRect();
+      const box = document.querySelector('#ve-overlay .ve-active').getBoundingClientRect();
+      return {
+        scrollWidth: doc.documentElement.scrollWidth, clientWidth: doc.documentElement.clientWidth, scrollX: doc.defaultView.scrollX, scale: k,
+        field: { left: Math.round(frameBox.left + r.left * k), right: Math.round(frameBox.left + r.right * k) }, overlay: { left: Math.round(box.left), right: Math.round(box.right) },
+        frameRight: Math.round(frameBox.right), editorScroll: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    j.record('long-word.json', m);
+    expect(m.scrollWidth <= m.clientWidth && m.scrollX === 0, `the page scrolls sideways: ${m.scrollWidth} > ${m.clientWidth}`);
+    expect(m.field.right <= m.frameRight, `the text runs out of the page: ${m.field.right} > ${m.frameRight}`);
+    expect(Math.abs(m.overlay.left - m.field.left) <= 4 && Math.abs(m.overlay.right - m.field.right) <= 4, `the overlay is off the text: ${JSON.stringify(m)}`);
+    expect(m.editorScroll <= 0, 'the editor scrolls sideways');
+    await page.keyboard.press('Escape');
+  });
+  await j.step('an emptied button label keeps its place and look and shows the field\'s name', async (page) => {
+    await (await sidebar(page)).getByRole('button', { name: /^Kontakt/ }).click();
+    const label = frame.getByRole('button', { name: 'Anfrage senden' });
+    await label.waitFor(wait);
+    const before = await label.evaluate((n) => { const s = getComputedStyle(n); return { height: n.getBoundingClientRect().height, background: s.backgroundColor, border: s.borderStyle }; });
+    await label.click();
+    await page.locator('#ve-overlay .ve-field-bar').waitFor(wait);
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await page.waitForTimeout(300);
+    const field = frame.locator('form button[data-werft-field]');
+    const emptied = await field.evaluate((n) => { const s = getComputedStyle(n); const r = n.getBoundingClientRect(); return { text: n.textContent, placeholder: getComputedStyle(n, '::before').content, width: r.width, height: r.height, background: s.backgroundColor, border: s.borderStyle }; });
+    const buttons = await barButtons(page);
+    const name = await page.locator('#ve-overlay .ve-field-label').textContent();
+    j.record('empty-label.json', { before, emptied, bar: { name, buttons } });
+    expect(emptied.text === '' && emptied.placeholder === '"Text der Schaltfläche"', `while editing: ${JSON.stringify(emptied)}`);
+    expect(emptied.width > 20 && emptied.height >= before.height - 1, `the label lost its place: ${JSON.stringify(emptied)}`);
+    expect(emptied.background === before.background && emptied.border === before.border, 'the button lost its look while edited');
+    expect(name === 'Formular „Anfrage“ · Text der Schaltfläche' || name.endsWith('Text der Schaltfläche'), `bar names ${name}`);
+    expect(JSON.stringify(buttons) === '["Fertig"]', `a plain field's bar: ${JSON.stringify(buttons)}`);
+  });
+  await j.step('after "Fertig" the empty label is still on the page with the field\'s name', async (page) => {
+    await page.locator('#ve-overlay').getByRole('button', { name: 'Fertig' }).click();
+    await page.locator('#ve-overlay .ve-field-bar').waitFor({ state: 'hidden', ...wait });
+    await page.locator('.ve-section-bar').waitFor(wait);
+    await page.waitForTimeout(500);
+    const field = frame.locator('form button[data-werft-field]');
+    const after = await field.evaluate((n) => ({ text: n.textContent, editable: n.isContentEditable, placeholder: getComputedStyle(n, '::before').content, height: n.getBoundingClientRect().height }));
+    j.record('empty-label-after.json', after);
+    expect(after.text === '' && after.editable && after.placeholder === '"Text der Schaltfläche"' && after.height > 10, `after: ${JSON.stringify(after)}`);
+  });
+  await j.step('"Alle Änderungen verwerfen …" brings the label and the text back, nothing is saved', async (page) => {
+    const head = j.git('rev-parse', 'HEAD').trim();
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: /Änderung/ }).click();
+    const list = await page.locator('#ve-changes li').allTextContents();
+    j.record('changes.json', list);
+    expect(list.length === 2 && list.some((c) => /^Seite „Start.*“$/.test(c)) && list.includes('Formular „Anfrage“'), `the list of changes: ${JSON.stringify(list)}`);
+    await page.getByRole('button', { name: 'Alle Änderungen verwerfen …' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Verwerfen' }).click();
+    await frame.getByRole('button', { name: 'Anfrage senden' }).waitFor(wait);
+    await page.locator('#ve-top .ve-state').getByText('Alles gespeichert').waitFor(wait);
+    expect(j.git('rev-parse', 'HEAD').trim() === head, 'something was saved');
+  });
+  expect(j.errors.length === 0, `browser errors: ${j.errors.join(' | ')}`);
+  const unexpected = j.failed.filter((response) => !/^(401 GET .*\/api\/werft\/me|400 POST .*\/api\/werft\/login\/oauth\/access_token)$/.test(response));
+  expect(unexpected.length === 0, `unexpected responses: ${unexpected.join(' | ')}`);
+} finally {
+  await j.done();
+}

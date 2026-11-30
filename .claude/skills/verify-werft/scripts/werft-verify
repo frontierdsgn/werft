@@ -40,6 +40,12 @@ export default {
   formFields: [string('title', 'Titel'), string('button', 'Text der Schaltfläche')],
   blocks: {
     text: { label: 'Text', fields: [string('heading', 'Überschrift'), markdown('body', 'Text')], render: (s, ctx) => ctx.html`<section class="text"><h2>${s.heading}</h2>${ctx.md(s.body)}</section>` },
+    video: {
+      label: 'Video',
+      fields: [fields.embed('required_video', 'Hauptvideo', { providers: ['youtube'], required: true }),
+        fields.optional(fields.embed('optional_video', 'Weiteres Video', { providers: ['youtube'] }))],
+      render: (s, ctx) => ctx.embed(s.required_video),
+    },
     download: {
       label: 'Download', fields: [fields.file('file', 'Dokument', { accept: '.pdf' })],
       render: (s, ctx) => {
@@ -66,6 +72,7 @@ EOF
   printf '{"title":"Danke","status":"published","sections":[{"type":"text","heading":"Danke","body":"Ihre Nachricht ist angekommen."},{"type":"download"}]}\n' > "$site/content/pages/danke.json"
   printf '{"title":"Nicht gefunden","status":"published","sections":[]}\n' > "$site/content/pages/404.json"
   printf '{"title":"Anfrage","button":"Anfrage senden","receive":true}\n' > "$site/content/forms/anfrage.json"
+  printf '{"title":"Feldnamen prüfen","fields":[{"type":"text","label":"Erstes Feld","name":"eins","required":false},{"type":"text","label":"Zweites Feld","name":"zwei","required":false}]}\n' > "$site/content/forms/feldnamen.json"
   printf '{"title":"Newsletter","button":"Abonnieren"}\n' > "$site/content/forms/newsletter.json"
   printf '{"title":"Verify Site","lang":"de","url":"http://127.0.0.1:%s/","search_visibility":"noindex"}\n' "$port" > "$site/content/settings/site.json"
   printf '{"main":{"label":"Hauptmenü","items":[{"label":"Start","url":"index.html"},{"label":"Kontakt","url":"kontakt/"}]}}\n' > "$site/content/settings/menus.json"

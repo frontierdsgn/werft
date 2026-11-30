@@ -13,8 +13,10 @@ when the tab comes back into view; never while the editor is merely open.
 - `status-entry` only an entry of that save shows it; another entry's bar does not.
 - `status-quiet` no status requests while the editor is open and nothing was saved.
 - `status-focus` one request when the tab comes back into view.
-- `status-stopped` the build fails: "Nicht veröffentlicht" and the message "Nicht veröffentlicht
-  (<what was saved>): Die Website konnte nicht erstellt werden. Ihre Änderung bleibt gespeichert."
+- `status-stopped` the build fails: "Nicht veröffentlicht" and a banner (`#ve-banner`, `role=alert`)
+  "Nicht veröffentlicht (<what was saved>): Die Website konnte nicht erstellt werden. Ihre Änderung
+  bleibt gespeichert." The banner, "Noch einmal prüfen" and the whole save sequence:
+  [save-sequence.md](./save-sequence.md).
 
 ## How to get to it (user POV)
 
