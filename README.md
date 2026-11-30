@@ -870,17 +870,18 @@ patterns: { allowed: ['text', 'gallery'] },
   for all section types, or use `[]` for no additions. Include `'pattern'` to allow references to
   saved patterns alongside blocks. A pattern's own sections follow `patterns.allowed`, with no
   nested pattern references.
-- `fixed` lists zero-based positions in `sections`. The editor keeps those sections at their
-  positions and lets editors change their fields. An insertion or removal before a fixed position
-  would shift it, so those actions are unavailable. Fixed sections can use types outside
-  `allowed`. werft stores their position in the section's `template_slot` field. Keep template
-  names and fixed positions stable for pages already using them.
+- `fixed` lists zero-based positions in the starting `sections`. werft stores those positions as
+  `template_slot` identifiers on the fixed sections. They must appear once each, in order.
+  Editors can change their fields and add, duplicate or remove other sections between them.
+  Moving a section across a fixed section is unavailable. Fixed sections can use types outside
+  `allowed`.
 - A `postType` or member of `postTypes` with `allowed` gets the standard `sections` list for those
   types, which the theme can render with `ctx.blocks(post.sections)`. With `allowed` omitted, the
   post type uses its own fields as before.
 
 Both editor views apply these rules. `werft check` reports unknown templates, disallowed sections,
-and missing or moved fixed sections as schema errors, including in drafts.
+and invalid fixed sections as schema errors, including in drafts. If a change to the theme makes
+an existing page break those rules, editors can still save it.
 
 ### Post types, taxonomies and pages of listings
 

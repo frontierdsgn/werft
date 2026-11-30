@@ -4,7 +4,7 @@
 import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
-import { validateField, visibleLength, fieldLimits, canShiftSections } from 'werft/schema';
+import { validateField, visibleLength, fieldLimits, allowsSection, canShiftSections, isFixedSection } from 'werft/schema';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
@@ -497,6 +497,7 @@ function listControl(field, holder, ctx, path) {
     openItems[a ? 'add' : 'delete'](key(j));
   };
   let touched = !!ctx.showErrors;
+  const canPick = ctx.canPickItem?.(field, path) !== false;
   const add = el('button', { type: 'button', className: 've-button ve-add-item' }, typed && field.name === 'sections' ? t('section.addPlus') : t('item.addPlus'));
   const updateListMeta = (markTouched = false) => {
     if (markTouched) touched = true;
@@ -520,16 +521,16 @@ function listControl(field, holder, ctx, path) {
     }
     listMeta.hidden = listMsg.hidden && listCount.hidden;
     box.classList.toggle('ve-invalid', errors.length > 0);
-    add.hidden = ctx.canPickItem?.(field, path) === false || !canShiftSections(field, list.length);
+    add.hidden = !canPick;
     add.disabled = hasMaxItems && list.length >= field.maxItems;
   };
   const draw = () => {
     const list = holder[field.name] ?? [];
-    body.replaceChildren(...list.map((item, i) => {
+    body.replaceChildren(...list.flatMap((item, i) => {
       const { kind, text } = label(item, i);
       const type = typeOf(item);
       const unknown = typed && !type;
-      const fixed = field.fixed?.has(i);
+      const fixed = isFixedSection(field, item);
       const isSectionExpired = (entry) => typed && field.name === 'sections' && (isExpired(entry) || (entry?.type === 'pattern' && !!ctx.isPatternExpired?.(entry.pattern)));
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));
       const badge = typed && field.name === 'sections' ? el('span', { className: 've-badge', hidden: !isSectionExpired(item) }, t('status.expired')) : null;
@@ -546,14 +547,17 @@ function listControl(field, holder, ctx, path) {
         });
         return b;
       };
+      const mayDuplicate = !fixed && (unknown ? field.allowed === undefined : field.fixed?.size && allowsSection(field, type?.name));
       const tools = el('span', { className: 've-list-tools' },
-        unknown && !fixed && field.allowed === undefined && canShiftSections(field, i + 1) ? tool('⧉', t('duplicate'), () => {
+        mayDuplicate ? tool('⧉', t('duplicate'), () => {
           for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
-          list.splice(i + 1, 0, structuredClone(item));
+          const copy = structuredClone(item);
+          if (field.fixed && copy) delete copy.template_slot;
+          list.splice(i + 1, 0, copy);
         }, { disabled: hasMaxItems && list.length >= field.maxItems }) : null,
-        !fixed && tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || field.fixed?.has(i - 1) }),
-        !fixed && tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || field.fixed?.has(i + 1) }),
-        canShiftSections(field, i) && tool('✕', t('remove'), async () => {
+        !fixed && tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1) }),
+        !fixed && tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1) }),
+        !fixed && tool('✕', t('remove'), async () => {
           if (ctx.confirmRemove && !(await ctx.confirmRemove(`${kind ? `${kind}: ` : ''}${text}`))) return false;
           for (let j = i; j < list.length - 1; j++) swapOpen(j, j + 1);
           openItems.delete(key(list.length - 1));
@@ -568,7 +572,13 @@ function listControl(field, holder, ctx, path) {
         title.lastChild.textContent = next.text;
         if (badge) badge.hidden = !isSectionExpired(list[i]);
       };
-      if (unknown) return details;
+      const insert = fixed && canPick && el('button', { type: 'button', className: 've-button ve-add-item' }, t('section.addPlus'));
+      if (insert) {
+        insert.setAttribute('aria-label', t('section.insertBefore', { section: text || kind }));
+        insert.addEventListener('click', () => addAt(i));
+      }
+      const row = insert ? [insert, details] : [details];
+      if (unknown) return row;
       if (single) {
         const wrapper = { value: item };
         const singleForm = el('div', { className: 've-form' },
@@ -580,12 +590,12 @@ function listControl(field, holder, ctx, path) {
         const inner = buildForm(fields, item, { ...ctx, onChange: () => { retitle(); ctx.onChange(); } }, [...path, i]);
         details.append(fields.length ? inner : el('p', { className: 've-hint' }, t('section.nothingToSet')));
       }
-      return details;
+      return row;
     }));
     updateListMeta(false);
   };
-  add.addEventListener('click', async () => {
-    if (add.hidden) return;
+  async function addAt(index) {
+    if (!canPick) return;
     if (hasMaxItems && (holder[field.name]?.length ?? 0) >= field.maxItems) return;
     let item;
     if (typed) {
@@ -593,16 +603,18 @@ function listControl(field, holder, ctx, path) {
       item = picking ? await picking : { [field.typeKey ?? 'type']: field.types[0].name, ...emptyValue({ widget: 'object', fields: field.types[0].fields }) };
       if (!item) return;
     } else item = single ? (emptyValue(single) ?? '') : emptyValue({ widget: 'object', fields: field.fields });
-    holder[field.name] ??= [];
-    holder[field.name].push(item);
-    openItems.add(key(holder[field.name].length - 1));
+    const list = holder[field.name] ??= [];
+    for (let i = list.length; i > index; i--) swapOpen(i, i - 1);
+    list.splice(index, 0, item);
+    openItems.add(key(index));
     touched = true;
     ctx.onChange();
     draw();
-    const last = body.lastElementChild;
-    last?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    last?.querySelector('input, textarea, select, [contenteditable]')?.focus({ preventScroll: true });
-  });
+    const row = [...body.children].find((child) => child.dataset.path === key(index));
+    row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    row?.querySelector('input, textarea, select, [contenteditable]')?.focus({ preventScroll: true });
+  }
+  add.addEventListener('click', () => addAt(holder[field.name]?.length ?? 0));
   box.append(add);
   draw();
   return box;

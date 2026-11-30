@@ -4,7 +4,7 @@
 // list entries added, moved and removed once the layout is unlocked. "Formular" shows the same
 // content as large, plain forms beside a live preview (form-view.js). Changes stay in the browser
 // until "Speichern", which stores every changed file in one commit through the gateway.
-import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections } from 'werft/schema';
+import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isScheduled, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
@@ -644,7 +644,7 @@ function paintNow() {
     const rect = rectOf([main]);
     const empty = box(rect, 've-empty');
     empty.append(el('p', {}, t('page.noSections')));
-    if (canAdd && canShiftSections(field, 0)) empty.append(button(t('section.addPlus'), null, () => addSection(0), 've-primary'));
+    if (canAdd) empty.append(button(t('section.addPlus'), null, () => addSection(0), 've-primary'));
     overlay.append(empty);
   }
   if (!onPage()) return;
@@ -658,7 +658,7 @@ function paintNow() {
     overlay.append(box(sectionRect, 've-section'));
     const label = section.type === 'pattern' ? sourceLabel(`pattern:${section.pattern}`) : (fieldText(def?.label) ?? section.type);
     const chip = el('div', { className: 've-chip' }, expired ? `${label} · ${t('status.expired')}` : label);
-    const fixed = field?.fixed?.has(index);
+    const fixed = isFixedSection(field, section);
     if (fixed) chip.append(` · ${t('section.fixed')}`);
     overlay.append(chip);
     place(chip, sectionRect.left + 8, sectionRect.top + 8);
@@ -666,24 +666,28 @@ function paintNow() {
     if (def) bar.append(button(`✎ ${t('section.edit')}`, null, () => openSectionPanel(index), 've-tool ve-wide'));
     if (!locked) {
       const row = el('div', { className: 've-row' });
-      if (!fixed && field && canShiftSections(field, index + 1) && allowsSection(field, section.type)) {
-        row.append(button('⧉', t('duplicate'), () => sectionTo(index + 1, () => page.sections.splice(index + 1, 0, structuredClone(section)))));
+      if (!fixed && field && allowsSection(field, section.type)) {
+        row.append(button('⧉', t('duplicate'), () => sectionTo(index + 1, () => {
+          const copy = structuredClone(section);
+          delete copy.template_slot;
+          page.sections.splice(index + 1, 0, copy);
+        })));
       }
       if (!fixed && field) {
         for (const [offset, arrow, label] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
           const at = index + offset;
           const move = button(arrow, label, () => sectionTo(at, () => page.sections.splice(at, 0, ...page.sections.splice(index, 1))));
-          move.disabled = at < 0 || at >= page.sections.length || field.fixed?.has(at);
+          move.disabled = at < 0 || at >= page.sections.length || !canShiftSections(field, page.sections, index, at);
           row.append(move);
         }
       }
       if (row.childElementCount) bar.append(row);
-      if (field && canShiftSections(field, index)) {
+      if (field && !fixed) {
         bar.append(button(t('remove'), null, () => confirmDialog(t('section.removeTitle'), t('section.removeText'), t('remove'))
           .then((ok) => ok && change(() => { page.sections.splice(index, 1); selected = null; })), 've-tool ve-wide ve-danger'));
       }
       for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
-        if (!canAdd || !canShiftSections(field, at)) continue;
+        if (!canAdd) continue;
         const add = button(t('section.addPlus'), null, () => addSection(at), 've-add');
         overlay.append(add);
         place(add, sectionRect.left + sectionRect.width / 2 - add.offsetWidth / 2, (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - add.offsetHeight / 2);
@@ -1079,7 +1083,7 @@ function examples() {
     if (!f.data?.sections || !(path.includes('/pages/') || path.includes('/patterns/'))) continue;
     for (const s of f.data.sections) if (s.type !== 'pattern' && !found.has(s.type)) {
       const { unpublish_date: _, ...clean } = s;
-      if (f.data.template) delete clean.template_slot;
+      delete clean.template_slot;
       found.set(s.type, clean);
     }
   }
@@ -1097,16 +1101,19 @@ function pickerHTML(entry, onlySections = false) {
   const out = new DOMParser().parseFromString(theme.renderPage(page, ctx).value, 'text/html');
   out.querySelectorAll('script').forEach((n) => n.remove());
   disarm(out);
-  const base = `<base href="${escape(new URL(langPrefix(), siteURL).href)}">`;
+  const { file } = siteAddresses({ site, theme, content: data, preview: true }).page(page.slug, lang);
+  const base = `<base href="${escape(new URL(file.replace(/[^/]*$/, ''), siteURL).href)}">`;
+  const thumbnailStyle = '<style>html,body{overflow:hidden;pointer-events:none}</style>';
   if (!onlySections) {
     out.querySelectorAll('base, meta[http-equiv], iframe, object, embed').forEach((node) => node.remove());
     out.head.insertAdjacentHTML('afterbegin', base);
+    out.head.insertAdjacentHTML('beforeend', thumbnailStyle);
     return `<!doctype html>${out.documentElement.outerHTML}`;
   }
   const body = out.body.innerHTML;
   const inner = body.slice(body.indexOf('<!--ve-->') + 9, body.indexOf('<!--/ve-->'));
   const styles = [...out.head.querySelectorAll('link[rel~="stylesheet"], style')].map((n) => n.outerHTML).join('');
-  return `<!doctype html><html lang="${escape(out.documentElement.lang)}"><head>${base}${styles}<style>html,body{overflow:hidden;pointer-events:none}</style></head><body class="${escape(out.body.className)}"><main>${inner}</main></body></html>`;
+  return `<!doctype html><html lang="${escape(out.documentElement.lang)}"><head>${base}${styles}${thumbnailStyle}</head><body class="${escape(out.body.className)}"><main>${inner}</main></body></html>`;
 }
 function addSection(at) {
   pickSection(pageSections()).then((section) => section && sectionTo(at, () => (pageData().sections ??= []).splice(at, 0, section)));

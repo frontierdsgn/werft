@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerHooks } from 'node:module';
 import { fields } from '../lib/index.js';
-import { validateField, validateFields, schemaForContent, visibleLength, fieldLimits } from '../lib/schema.js';
+import { validateField, validateFields, schemaForContent, visibleLength, fieldLimits, allowsSection, canShiftSections } from '../lib/schema.js';
 import { checkContent } from '../lib/check.js';
 import { setLocale } from '../admin/i18n.js';
 import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from '../admin/limits.js';
@@ -496,4 +496,33 @@ test('buildForm leaves a legacy non-string date blank without throwing and keeps
   dateInput.dispatch('change');
   assert.equal(holder.day, '2026-06-15');
   assert.equal(changes, 1);
+});
+
+
+test('editor section tools use fixed slots and allow edits to pages with outdated templates', () => {
+  const hero = { type: 'hero' };
+  const text = { type: 'text' };
+  const header = { ...hero, template_slot: 0 };
+  const footer = { ...hero, template_slot: 2 };
+  const path = 'content/pages/article.json';
+  const theme = { blocks: { hero: {}, text: {} }, templates: {
+    article: { sections: [hero, text, hero], fixed: [0, 2], allowed: ['text'] },
+  } };
+  const resolve = schemaForContent({ site: {}, theme });
+  const page = { title: 'Article', template: 'article', sections: [header, text, text, footer, text] };
+  const list = resolve(path, page).fields.find((field) => field.name === 'sections');
+  assert.equal(allowsSection(list, 'text'), true);
+  assert.equal(allowsSection(list, 'hero'), false);
+  assert.equal(canShiftSections(list, page.sections, 1, 2), true);
+  assert.equal(canShiftSections(list, page.sections, 1, 0), false);
+  assert.equal(canShiftSections(list, page.sections, 4, 2), false);
+  assert.equal(canShiftSections(list, page.sections, 3), false);
+  assert.equal(canShiftSections(list, page.sections, 2), true);
+
+  const changed = { ...page, sections: [header, hero] };
+  const removed = { ...page, template: 'removed' };
+  const entries = [changed, removed].map((data) => ({ path, data, fields: resolve(path, data).fields }));
+  assert.deepEqual(validate(changed, entries[0].fields).map(({ kind }) => kind), ['fixedSection', 'disallowedSection']);
+  assert.deepEqual(validate(removed, entries[1].fields).map(({ kind }) => kind), ['unknownTemplate']);
+  assert.deepEqual(collectSaveErrors(entries, validateFields), []);
 });

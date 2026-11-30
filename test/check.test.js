@@ -24,10 +24,11 @@ test('schema checks template slots and allowed sections in pages, posts and patt
   const text = { type: 'text' };
   const hero = { type: 'hero' };
   const fixed = { ...text, template_slot: 1 };
+  const closing = { ...hero, template_slot: 3 };
   const postFields = [fields.string('title', 'Title')];
   const theme = {
     blocks: { text: {}, hero: {} },
-    templates: { article: { sections: [text, text], fixed: [1], allowed: ['text'] } },
+    templates: { article: { sections: [text, text, text, hero], fixed: [1, 3], allowed: ['text'] } },
     patterns: { allowed: ['text'] },
     postTypes: [
       { name: 'news', fields: postFields, allowed: ['hero'] },
@@ -40,14 +41,17 @@ test('schema checks template slots and allowed sections in pages, posts and patt
   }).map(({ field, message }) => [field, message]);
   const disallowed = 'Dieser Abschnitt ist hier nicht erlaubt.';
   const checkPage = (sections, template = 'article') => findings('pages', { template, sections });
-  assert.deepEqual(checkPage([text, fixed, text]), []);
-  assert.deepEqual(checkPage([text, fixed, hero]), [['sections[2].type', disallowed]]);
-  assert.deepEqual(checkPage([text, fixed, { type: 'pattern', pattern: 'reuse' }]), [['sections[2].type', disallowed]]);
-  for (const sections of [undefined, [text], [text, text], [text, { ...hero, template_slot: 1 }], [fixed, text]]) {
-    assert.match(checkPage(sections)[0][1], /feste Abschnitt an Stelle 2/);
+  assert.deepEqual(checkPage([fixed, text, closing, text]), []);
+  assert.deepEqual(checkPage([text, fixed, text, text, closing]), []);
+  assert.deepEqual(checkPage([text, fixed, closing, hero]), [['sections[3].type', disallowed]]);
+  assert.deepEqual(checkPage([text, fixed, { type: 'pattern', pattern: 'reuse' }, closing]), [['sections[2].type', disallowed]]);
+  for (const sections of [undefined, [closing], [text, text, closing]]) {
+    assert.match(checkPage(sections)[0][1], /feste Abschnitt aus der Vorlage fehlt/);
   }
-  assert.deepEqual(checkPage([text, fixed, fixed]), [['sections[2]', 'Hier darf kein fester Abschnitt stehen.']]);
-  assert.equal(checkPage([hero], 'missing')[0][0], 'template');
+  assert.match(checkPage([closing, fixed])[0][1], /falschen Reihenfolge/);
+  assert.match(checkPage([fixed, fixed, closing])[0][1], /nur einmal/);
+  assert.match(checkPage([{ ...hero, template_slot: 1 }, closing])[0][1], /passt nicht/);
+  assert.deepEqual(checkPage([fixed, closing], 'missing'), [['template', 'Diese Seitenvorlage gibt es in diesem Design nicht.']]);
   assert.deepEqual(findings('pages', { sections: [hero, text] }), []);
   assert.deepEqual(findings('news', { sections: [hero] }), []);
   assert.deepEqual(findings('news', { sections: [text] }), [['sections[0].type', disallowed]]);
