@@ -7,6 +7,7 @@ export const LIMIT_KINDS = new Set([
   'required', 'maxLength', 'recommendedLength', 'pattern',
   'min', 'max', 'minDate', 'maxDate', 'date', 'minItems', 'maxItems',
   'duplicateFieldName',
+  'reservedFieldName',
 ]);
 
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -34,6 +35,7 @@ export function limitMessage(detail, fallback = '') {
     case 'date': return t('limit.date');
     case 'minItems': return t('limit.minItems', { min: detail.min });
     case 'maxItems': return t('limit.maxItems', { max: detail.max, count: detail.count });
+    case 'reservedFieldName': return t('limit.reservedFieldName');
     case 'duplicateFieldName': return t('limit.duplicateFieldName', { name: detail.name });
     default: return fallback;
   }

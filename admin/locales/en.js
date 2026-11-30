@@ -276,6 +276,7 @@ export default {
   'limit.date': 'Please enter a valid date.',
   'limit.minItems': ({ min }) => (min === 1 ? 'At least 1 entry.' : `At least ${min} entries.`),
   'limit.maxItems': ({ max, count }) => (max === 1 ? `At most 1 entry (currently ${count}).` : `At most ${max} entries (currently ${count}).`),
+  'limit.reservedFieldName': 'Field names cannot start with “_” or be “cf-turnstile-response”.',
   'limit.duplicateFieldName': 'The field name “{name}” is used more than once. Please choose a unique field name.',
   'limit.itemsRange': '{count} of {min}–{max} entries',
   'limit.itemsMax': ({ count, max }) => (max === 1 ? `${count} of at most 1 entry` : `${count} of at most ${max} entries`),
@@ -560,7 +561,6 @@ export default {
 // werft's own field labels, hints and choices (lib/schema.js, lib/fields.js) in English, by their
 // German text. A theme's labels are the theme's and stay as written, unless they are one of these.
 export const fields = {
-  'Feldnamen dürfen nicht mit „_“ beginnen oder „cf-turnstile-response“ lauten.': 'Field names cannot start with “_” or be “cf-turnstile-response”.',
   'Name der Website': 'Name of the website',
   Beschreibung: 'Description',
   'Anhang an jeden Seitentitel': 'Added to every page title',
