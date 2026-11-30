@@ -122,8 +122,8 @@ export async function gitStorage(siteDir) {
   }
 
   async function creator(branch, p) {
-    const out = await git(top, ['log', '--diff-filter=A', '--format=%ae', `refs/heads/${branch}`, '--', repoPath(p)]);
-    return out.trim().split('\n').filter(Boolean).pop() ?? null;
+    const out = await git(top, ['log', '--diff-filter=A', '-n', '1', '--format=%ae', `refs/heads/${branch}`, '--', repoPath(p)]);
+    return out.trim() || null;
   }
 
   // Whether commit a is b or one of its ancestors.

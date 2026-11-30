@@ -88,6 +88,17 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     return blobs.get(entry.sha);
   }
 
+  async function objectsAt(expressions, selection) {
+    const aliases = expressions.map((_, i) => `e${i}`);
+    const variables = { owner, name: repo, ...Object.fromEntries(aliases.map((key, i) => [key, expressions[i]])) };
+    const argumentsOf = ['$owner: String!', '$name: String!', ...aliases.map((key) => `$${key}: String!`)].join(', ');
+    const fields = aliases.map((key, i) => `f${i}: object(expression: $${key}) { ${selection} }`).join(' ');
+    const query = `query(${argumentsOf}) { repository(owner: $owner, name: $name) { ${fields} } }`;
+    const { data } = await gh('/graphql', { method: 'POST', body: { query, variables }, root: '' });
+    if (data.errors) throw new Error(`GitHub GraphQL: ${data.errors[0].message}`);
+    return aliases.map((_, i) => data.data.repository[`f${i}`]);
+  }
+
   // Many files in one GraphQL request (Cloudflare's free plan allows 50 outgoing requests per
   // invocation, and the admin loads up to 50 files at once). Binary or very large files fall back
   // to one REST request each.
@@ -97,12 +108,9 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     const missing = [...new Set(entries.filter((e) => e && !blobs.has(e.sha)).map((e) => e.path))];
     for (let i = 0; i < missing.length; i += 100) {
       const chunk = missing.slice(i, i + 100);
-      const variables = { owner, name: repo, ...Object.fromEntries(chunk.map((p, j) => [`e${j}`, `${sha}:${full(p)}`])) };
-      const query = `query(${['$owner: String!', '$name: String!', ...chunk.map((_, j) => `$e${j}: String!`)].join(', ')}) { repository(owner: $owner, name: $name) { ${chunk.map((_, j) => `f${j}: object(expression: $e${j}) { ... on Blob { text isBinary isTruncated } }`).join(' ')} } }`;
-      const { data } = await gh('/graphql', { method: 'POST', body: { query, variables }, root: '' });
-      if (data.errors) throw new Error(`GitHub GraphQL: ${data.errors[0].message}`);
+      const objects = await objectsAt(chunk.map((p) => `${sha}:${full(p)}`), '... on Blob { text isBinary isTruncated }');
       chunk.forEach((p, j) => {
-        const blob = data.data.repository[`f${j}`];
+        const blob = objects[j];
         if (blob && blob.text != null && !blob.isBinary && !blob.isTruncated) blobs.set(entries.find((e) => e?.path === p).sha, new TextEncoder().encode(blob.text));
       });
     }
@@ -204,13 +212,22 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     return (await gh(`/commits?${query}`)).data.map(toEntry);
   }
 
-  // Whoever added the file: the oldest commit touching it (last page of its history).
+  // The current file was added just after the most recent deletion, or at the start of its history.
   async function creator(branch, path) {
-    const query = new URLSearchParams({ sha: branch, path: full(path), per_page: '100' });
-    let page = await gh(`/commits?${query}`);
-    const last = page.link?.match(/<([^>]+)>;\s*rel="last"/)?.[1];
-    if (last) page = await gh(last.slice(last.indexOf(`/repos/${owner}/${repo}`) + `/repos/${owner}/${repo}`.length));
-    return page.data.at(-1)?.commit.author.email ?? null;
+    const file = full(path);
+    const query = new URLSearchParams({ sha: branch, path: file, per_page: '100' });
+    let author = null;
+    for (let page = 1; ; page++) {
+      query.set('page', String(page));
+      const { data: history } = await gh(`/commits?${query}`);
+      if (history.length === 0) return author;
+      const objects = await objectsAt(history.map(({ sha }) => `${sha}:${file}`), '__typename');
+      for (const [i, commit] of history.entries()) {
+        if (objects[i]?.__typename !== 'Blob') return author;
+        author = commit.commit.author.email;
+      }
+      if (history.length < 100) return author;
+    }
   }
 
   return { kind: 'github', head, tree, read, readMany, commit, removeBranch, log, creator, dispatch, contains, runs, failure };
