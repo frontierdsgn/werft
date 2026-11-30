@@ -203,3 +203,16 @@ test('encoded entry addresses agree across the public site and reach the Node se
   assert.equal((await fetch(server.url + '/a%2Ab.html', { redirect: 'manual' })).headers.get('location'), '/a%2Ab/');
   assert.equal((await fetch(server.url + '/a%25b.html', { redirect: 'manual' })).headers.get('location'), '/a%25b/');
 });
+
+test('build and check report an unresolved pattern reference', async (t) => {
+  const { root, run } = await makeSite(t);
+  await fs.writeFile(path.join(root, 'content/pages/index.json'), JSON.stringify({
+    title: 'Start', status: 'published', sections: [{ type: 'pattern', pattern: 'missing' }],
+  }));
+  for (const command of ['build', 'check']) {
+    const result = run(command);
+    assert.equal(result.status, 1, result.stdout || result.stderr);
+    assert.match(result.stderr, /werft: unresolved pattern reference "missing" in "index"/);
+    if (command === 'check') assert.match(result.stdout, /^1 error, 0 warnings/m);
+  }
+});

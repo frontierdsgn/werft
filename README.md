@@ -534,6 +534,9 @@ next successful build refreshes the page.
 
 ### Checking a site
 
+A published entry with an active section that references a missing pattern fails the build and
+`werft check`.
+
 `werft check` builds the site into a temporary directory (the output directory stays as it is) and
 checks every page and stylesheet of the build, without network access. Each problem is printed once
 with its places (`file:line:column` in the build) and, where its address is written in the content
