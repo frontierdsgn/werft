@@ -142,6 +142,7 @@ export default {
   redo: 'Redo',
   'redo.shortcut': 'Redo (Ctrl+Shift+Z)',
   finish: 'Finish',
+  'signOut.unsavedTitle': 'Sign out without saving?',
   'finish.title': 'Finish without saving?',
   'finish.text': 'All unsaved changes will be discarded.',
   'state.saved': 'All saved',

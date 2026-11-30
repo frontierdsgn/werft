@@ -142,6 +142,7 @@ export default {
   redo: 'Wiederholen',
   'redo.shortcut': 'Wiederholen (Strg+Umschalt+Z)',
   finish: 'Beenden',
+  'signOut.unsavedTitle': 'Ohne Speichern abmelden?',
   'finish.title': 'Ohne Speichern beenden?',
   'finish.text': 'Alle nicht gespeicherten Änderungen werden verworfen.',
   'state.saved': 'Alles gespeichert',
