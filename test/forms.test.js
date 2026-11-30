@@ -12,9 +12,16 @@ import { schema, nextFormFieldName, validateField, validateFields } from '../lib
 import { check, checkContent } from '../lib/check.js';
 import { fieldIssues, collectSaveErrors } from '../admin/limits.js';
 
-const lib = new URL('../lib/index.js', import.meta.url).href;
-registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
+const libDir = new URL('../lib/', import.meta.url);
+registerHooks({
+  resolve: (specifier, context, next) => {
+    if (specifier === 'werft') return next(new URL('index.js', libDir).href, context);
+    if (specifier.startsWith('werft/')) return next(new URL(`${specifier.slice(6)}.js`, libDir).href, context);
+    return next(specifier, context);
+  },
+});
 const { pageRenderer } = await import('../admin/visual-map.js');
+const { buildForm } = await import('../admin/visual-form.js');
 
 const json = (data) => `${JSON.stringify(data)}\n`;
 
@@ -430,17 +437,19 @@ test('adding a field freezes existing unnamed field names, duplicate explicit na
     sources: [{ path: 'content/forms/dup.json', text: json(dupForm) }],
   });
   assert.equal(checkFindings.length, 1);
+  assert.equal(checkFindings[0].severity, 'warning');
   assert.equal(checkFindings[0].field, 'fields[1].name');
   assert.match(checkFindings[0].message, /„same“.*doppelt/);
 
-  // Editor fieldIssues and collectSaveErrors both report the duplicate field name.
-  const editorIssues = fieldIssues(dupForm.fields, formFieldsDef, validateField);
-  assert.equal(editorIssues.errors.length, 1);
-  assert.equal(editorIssues.errors[0].detail.kind, 'duplicateFieldName');
-  assert.deepEqual(editorIssues.errors[0].path, ['fields', 1, 'name']);
-  const saveErrors = collectSaveErrors([{ path: 'content/forms/dup.json', source: 'form:dup', entryTitle: 'Kontakt', fields: formsCollection.fields, data: dupForm }], validateFields);
-  assert.equal(saveErrors.length, 1);
-  assert.deepEqual(saveErrors[0].fieldPath, ['fields', 1, 'name']);
+  // Duplicate field names are reported as warnings and do not block saving a title-only edit.
+  const editedDupForm = { ...dupForm, title: 'Geänderter Titel' };
+  const editorIssues = fieldIssues(editedDupForm.fields, formFieldsDef, validateField);
+  assert.equal(editorIssues.errors.length, 0);
+  assert.equal(editorIssues.warnings.length, 1);
+  assert.equal(editorIssues.warnings[0].detail.kind, 'duplicateFieldName');
+  assert.deepEqual(editorIssues.warnings[0].path, ['fields', 1, 'name']);
+  const saveErrors = collectSaveErrors([{ path: 'content/forms/dup.json', source: 'form:dup', entryTitle: 'Geänderter Titel', fields: formsCollection.fields, data: editedDupForm }], validateFields);
+  assert.equal(saveErrors.length, 0);
 
   // Renderer does not silently rename explicit duplicate names, and base context deduplicates IDs across calls.
   const dupWithSlug = { slug: 'dup', ...dupForm };
@@ -458,4 +467,144 @@ test('adding a field freezes existing unnamed field names, duplicate explicit na
   const pageA = baseCtx.for({ slug: 'a', title: 'A' }).formFields(dupWithSlug).value;
   const pageB = baseCtx.for({ slug: 'b', title: 'B' }).formFields(dupWithSlug).value;
   assert.equal(pageA.match(/\bid="([^"]+)"/)[1], pageB.match(/\bid="([^"]+)"/)[1]);
+});
+
+test('consent privacy check is limited to werft formFieldsList, not theme-defined fields lists', () => {
+  const customFieldsList = {
+    name: 'fields',
+    label: 'Felder',
+    widget: 'list',
+    typeKey: 'type',
+    types: [{ name: 'consent', label: 'Zustimmung', widget: 'object', fields: [fields.string('label', 'Text')] }],
+  };
+  const customTheme = {
+    formFields: [customFieldsList],
+    blocks: { custom: { label: 'Eigen', fields: [customFieldsList], render: () => '' } },
+  };
+  const findings = checkContent({
+    site: { name: 'Site', contentDir: 'content' },
+    theme: customTheme,
+    sources: [
+      { path: 'content/forms/custom.json', text: json({ title: 'Eigen', fields: [{ type: 'consent', label: 'OK' }] }) },
+      { path: 'content/pages/index.json', text: json({ title: 'Start', sections: [{ type: 'custom', fields: [{ type: 'consent', label: 'OK' }] }] }) },
+    ],
+  });
+  assert.deepEqual(findings, []);
+});
+
+test('editor highlights duplicate field names as warnings and freezes unnamed field names on move and remove', async (t) => {
+  const prevDocument = globalThis.document;
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const classes = new Set();
+    let classNameVal = '';
+    const syncClasses = (val) => {
+      classNameVal = val;
+      classes.clear();
+      for (const c of String(val || '').split(/\s+/).filter(Boolean)) classes.add(c);
+    };
+    const matchesSelector = (n, sel) => {
+      if (sel === '[data-field-path]') return n.dataset?.fieldPath !== undefined;
+      if (sel === '.ve-field-msg') return n.classList?.contains('ve-field-msg');
+      if (sel === '.ve-field-meta') return n.classList?.contains('ve-field-meta');
+      if (sel === '.ve-field-count:not([hidden])') return n.classList?.contains('ve-field-count') && !n.hidden;
+      if (sel === 'input, select, textarea') return ['input', 'select', 'textarea'].includes(n.localName);
+      return false;
+    };
+    const walk = (n, out = []) => {
+      for (const c of n.children) {
+        if (c && typeof c === 'object') { out.push(c); walk(c, out); }
+      }
+      return out;
+    };
+    const node = {
+      localName: tag,
+      children: [],
+      dataset: {},
+      hidden: false,
+      get className() { return [...classes].join(' ') || classNameVal; },
+      set className(v) { syncClasses(v); },
+      get lastChild() { return this.children[this.children.length - 1] ?? null; },
+      classList: {
+        add: (...names) => names.forEach((n) => classes.add(n)),
+        remove: (...names) => names.forEach((n) => classes.delete(n)),
+        contains: (name) => classes.has(name),
+        toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      addEventListener: (type, fn) => { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
+      async click() {
+        for (const fn of listeners.get('click') ?? []) await fn({ preventDefault() {}, stopPropagation() {} });
+      },
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = [...items]; },
+      querySelectorAll(sel) { return walk(this).filter((c) => matchesSelector(c, sel)); },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+      findAll(pred) { return [this, ...walk(this)].filter(pred); },
+    };
+    return node;
+  };
+  globalThis.document = { createElement: makeNode };
+  t.after(() => { globalThis.document = prevDocument; });
+
+  const formsCollection = schema({ site: { name: 'S' }, theme: { blocks: { form: { label: 'Formular', fields: [fields.relation('form', 'Formular', 'forms')], render: () => '' } } } }).collections.find((c) => c.name === 'forms');
+  const formFieldsDef = formsCollection.fields.find((f) => f.name === 'fields');
+
+  // 1. updateListMeta highlights duplicate field names as warnings (not errors) on fieldset and Feldname wrapper.
+  const dupHolder = {
+    fields: [
+      { type: 'text', label: 'Erstes', name: 'same' },
+      { type: 'text', label: 'Zweites', name: 'same' },
+    ],
+  };
+  const dupDom = buildForm([formFieldsDef], dupHolder, { onChange: () => {} });
+  const fieldset = dupDom.findAll((n) => n.localName === 'fieldset')[0];
+  assert.equal(fieldset.classList.contains('ve-warning'), true, 'list box gets ve-warning');
+  assert.equal(fieldset.classList.contains('ve-invalid'), false, 'list box does not get ve-invalid');
+  const dupWrapper = dupDom.querySelectorAll('[data-field-path]').find((n) => n.dataset.fieldPath === JSON.stringify(['fields', 1, 'name']));
+  assert.ok(dupWrapper, 'duplicate name wrapper exists');
+  assert.equal(dupWrapper.classList.contains('ve-warning'), true, 'duplicate field wrapper gets ve-warning');
+  assert.equal(dupWrapper.classList.contains('ve-invalid'), false, 'duplicate field wrapper does not get ve-invalid');
+  const dupMsg = dupWrapper.querySelector('.ve-field-msg');
+  assert.equal(dupMsg.hidden, false);
+  assert.equal(dupMsg.classList.contains('ve-warn-text'), true);
+  assert.match(dupMsg.textContent, /„same“.*doppelt/);
+
+  // 2. Moving an unnamed field freezes existing resolved names first so neither field's column shifts.
+  const moveHolder = {
+    fields: [
+      { type: 'email', label: 'A' },
+      { type: 'email', label: 'B' },
+    ],
+  };
+  const moveDom = buildForm([formFieldsDef], moveHolder, { onChange: () => {} });
+  const moveUpButtons = moveDom.findAll((n) => n.localName === 'button' && n.title === 'Nach oben');
+  await moveUpButtons[1].click();
+  assert.deepEqual(moveHolder.fields.map((f) => [f.label, f.name]), [['B', 'email_2'], ['A', 'email']]);
+
+  const moveDownHolder = {
+    fields: [
+      { type: 'email', label: 'A' },
+      { type: 'email', label: 'B' },
+    ],
+  };
+  const moveDownDom = buildForm([formFieldsDef], moveDownHolder, { onChange: () => {} });
+  const moveDownButtons = moveDownDom.findAll((n) => n.localName === 'button' && n.title === 'Nach unten');
+  await moveDownButtons[0].click();
+  assert.deepEqual(moveDownHolder.fields.map((f) => [f.label, f.name]), [['B', 'email_2'], ['A', 'email']]);
+
+  // 3. Removing an unnamed field freezes existing resolved names first so remaining fields keep their columns.
+  const removeHolder = {
+    fields: [
+      { type: 'email', label: 'A' },
+      { type: 'email', label: 'B' },
+    ],
+  };
+  const removeDom = buildForm([formFieldsDef], removeHolder, { onChange: () => {} });
+  const removeButtons = removeDom.findAll((n) => n.localName === 'button' && n.title === 'Entfernen');
+  await removeButtons[0].click();
+  assert.deepEqual(removeHolder.fields.map((f) => [f.label, f.name]), [['B', 'email_2']]);
 });
