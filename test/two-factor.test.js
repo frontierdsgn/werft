@@ -39,22 +39,25 @@ async function setup({ twoFactor, mail } = {}) {
   return { call, clock, code, enable, hub };
 }
 
-test('a recognized device can complete two-factor sign-in from a throttled address', async () => {
+test('recognized devices share the address limit during two-factor sign-in', async () => {
   const { call, clock, code, enable } = await setup();
   const credentials = { email: 'ada@test', password: 'admin-password' };
   const initial = await call('/session', { body: credentials });
   const { secret } = await enable(initial.data.access_token, credentials.password);
   clock.t += STEP * 1000;
   const address = '198.51.100.7';
-  const ticket = await call('/session', { body: credentials, address });
+  const first = await call('/session', { body: credentials, address });
+  const recognized = await call('/session', { address, body: { ticket: first.data.ticket, code: await code(secret) } });
+  assert.ok(recognized.data.device);
+  clock.t += STEP * 1000;
+  const ticket = await call('/session', { address, body: { ...credentials, device: recognized.data.device } });
+  assert.ok(ticket.data.ticket);
   for (let i = 0; i < 20; i++) {
     assert.equal((await call('/session', { address, body: { email: `unknown-${i}@test`, password: 'wrong-password' } })).status, 401);
   }
   const answer = { code: await code(secret) };
   assert.equal((await call('/session', { address, body: { ...answer, ticket: ticket.data.ticket } })).status, 429);
-  const recognized = await call('/session', { address, body: { ...credentials, device: initial.data.device } });
-  assert.equal(recognized.status, 200);
-  assert.equal((await call('/session', { address, body: { ...answer, ticket: recognized.data.ticket } })).status, 200);
+  assert.equal((await call('/session', { address, body: { ...credentials, device: recognized.data.device } })).status, 429);
 });
 
 test('sets up two-factor sign-in with a code from the app, keeping the secret sealed', async () => {

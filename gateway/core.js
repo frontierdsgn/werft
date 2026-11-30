@@ -152,7 +152,7 @@ export function createGateway(options) {
       const t = now();
       const next = {
         ended: Object.fromEntries(Object.entries(ended).filter(([, exp]) => exp * 1000 > t)),
-        users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - REFRESH_TTL * 1000)),
+        users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - DEVICE_TTL * 1000)),
         previews: Object.fromEntries(Object.entries(previews).filter(([, link]) => link.exp * 1000 > t)),
       };
       change(next);
@@ -219,11 +219,13 @@ export function createGateway(options) {
 
   // The tokens of a new session, or of a renewed one: same sid, and iat stays the time the session
   // began, so a renewal racing "everywhere" cannot carry a session past it.
+  async function issuedAt(user) {
+    const { users } = await loadSessions(true);
+    return Math.max(now(), (users[user.email.toLowerCase()] ?? -1) + 1);
+  }
+
   async function issueTokens(request, user, sid = base64url.encode(crypto.getRandomValues(new Uint8Array(12))), iat) {
-    if (iat === undefined) {
-      const { users } = await loadSessions(true);
-      iat = Math.max(now(), (users[user.email.toLowerCase()] ?? -1) + 1);
-    }
+    iat ??= await issuedAt(user);
     const stamp = await stampOf(user);
     const t = Math.floor(now() / 1000);
     const common = { sub: user.email, stamp, sid, iat };
@@ -236,7 +238,7 @@ export function createGateway(options) {
 
   async function userFromToken(token, typ = 'access') {
     const payload = await readToken(secret, token, now());
-    if (payload?.typ !== typ) return null;
+    if (payload?.typ !== typ || (typ === 'device' && !Number.isSafeInteger(payload.iat))) return null;
     const user = findUser((await loadUsers()).users, payload.sub);
     if (!user || (await stampOf(user)) !== payload.stamp) return null;
     return sessionEnded(await loadSessions(typ === 'refresh'), payload) ? null : { ...user, payload };
@@ -252,16 +254,15 @@ export function createGateway(options) {
   // what: tooMany.signIns, tooMany.attempts or tooMany.requests (gateway/messages.js).
   const tooMany = (t, wait, what = 'tooMany.signIns') => json({ message: t(what, { minutes: Math.ceil(wait / 60000) }) }, 429, { 'retry-after': String(Math.ceil(wait / 1000)) });
 
-  // A browser that signed in to an account gets a device token for it; its later attempts count
-  // against that token instead of the account and the address, so guesses from elsewhere do not
-  // lock the owner out.
+  // A recognized browser shares the address limit and has a device bucket independent of the account.
   async function session(request, body, address) {
     if (body.ticket !== undefined) return secondFactor(request, body, address);
     const t = say(request);
     const email = String(body.email ?? '').trim().toLowerCase();
-    const device = await readToken(secret, body.device, now()).catch(() => null);
-    const keys = device?.typ === 'device' && device.sub === email ? [['device', device.id]]
-      : [['account', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])];
+    const recognized = typeof body.device === 'string' && await userFromToken(body.device, 'device');
+    const deviceId = recognized?.payload.sub === email ? recognized.payload.id : null;
+    const client = addressKey(address);
+    const keys = [deviceId ? ['device', deviceId] : ['account', email], ...(client ? [['address', client]] : [])];
     const attempt = await attempts.attempt(keys);
     if (attempt.wait) return tooMany(t, attempt.wait);
     let user;
@@ -269,8 +270,8 @@ export function createGateway(options) {
     if (!user) { await attempt.failed(); return error(401, t('signIn.wrong')); }
     await attempt.succeeded();
     // With two-factor sign-in the password only earns a ticket for five minutes; the code earns the session.
-    if (user.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: user.email, stamp: await stampOf(user), device: device?.typ === 'device' && device.sub === email ? device.id : undefined, exp: Math.floor(now() / 1000) + 300 }) });
-    return started(request, user, device?.typ === 'device' && device.sub === email ? device.id : null);
+    if (user.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: user.email, stamp: await stampOf(user), device: deviceId ?? undefined, exp: Math.floor(now() / 1000) + 300 }) });
+    return started(request, user, deviceId);
   }
 
   // ---- Two-factor sign-in (totp.js) ----
@@ -292,8 +293,8 @@ export function createGateway(options) {
     const user = findUser(users, ticket.sub);
     if (!user?.totp || (await stampOf(user)) !== ticket.stamp) return again();
     const email = user.email.toLowerCase();
-    const keys = ticket.device ? [['totp', `${email}:${ticket.device}`]]
-      : [['totp', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])];
+    const client = addressKey(address);
+    const keys = [['totp', ticket.device ? `${email}:${ticket.device}` : email], ...(client ? [['address', client]] : [])];
     const attempt = await attempts.attempt(keys);
     if (attempt.wait) return tooMany(t, attempt.wait, 'tooMany.attempts');
     const code = String(body.code ?? '').trim();
@@ -378,8 +379,9 @@ export function createGateway(options) {
   async function started(request, user, deviceId) {
     const email = user.email.toLowerCase();
     const id = deviceId ?? base64url.encode(crypto.getRandomValues(new Uint8Array(12)));
-    const deviceToken = await signToken(secret, { typ: 'device', sub: email, id, exp: Math.floor(now() / 1000) + DEVICE_TTL });
-    const { body: tokens, headers } = await issueTokens(request, user);
+    const iat = await issuedAt(user);
+    const deviceToken = await signToken(secret, { typ: 'device', sub: email, id, iat, stamp: await stampOf(user), exp: Math.floor(now() / 1000) + DEVICE_TTL });
+    const { body: tokens, headers } = await issueTokens(request, user, undefined, iat);
     return json({ ...tokens, device: deviceToken, user: publicUser(user) }, 200, headers);
   }
 

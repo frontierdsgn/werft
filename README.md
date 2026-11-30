@@ -1257,11 +1257,9 @@ client's address; that address keeps its failures.
   about 100 tries a day per account.
 - An e-mail address without an account counts the same and is hashed as often as the first user's
   password, so neither the replies nor their timing show which accounts exist.
-- A browser that signed in to an account keeps a device token for it, also after "Abmelden" (not
-  after its data is cleared). Its attempts count against that token only, so guessing from
-  elsewhere does not lock the owner out of their usual browser; on a shared computer the next
-  person gets the token's tries besides the account's. On a new browser the owner waits like the
-  guesser: as long as someone keeps guessing, that can be all the time.
+- A browser that signed in keeps a device token for the account after a regular sign-out. Attempts
+  with that token count against the device and the client's address. A password change or signing
+  out everywhere ends the device's recognition.
 
 Where the counts live:
 
@@ -1689,7 +1687,7 @@ external requests or cookies.
 |---|---|---|
 | Sign-in and account details | The gateway checks passwords and two-factor codes. The site's git branch stores names, e-mail addresses, roles, language, password hashes and, when enabled, encrypted two-factor secrets and hashed recovery codes in `.werft/users.json`. Editor saves record the editor's name and e-mail as commit author. | Accounts stay until removed. Past versions and authors remain in git history. |
 | Active sessions | The browser's open editor holds the access token. The browser holds the refresh token in the `werft_refresh` cookie, scoped to `/api/werft/`. The tokens contain the account's e-mail address. | Access token valid for 12 hours, refresh token for 30 days. Renewal issues new tokens. |
-| Sign-outs, preview links and alerts | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address; `.werft/alerts.json` on the same branch holds keys of reported publish failures. | The next write drops expired session and preview entries and keeps at most the 50 newest alert keys. All-device sign-outs count for 30 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
+| Sign-outs, preview links and alerts | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address; `.werft/alerts.json` on the same branch holds keys of reported publish failures. | The next write drops expired session and preview entries and keeps at most the 50 newest alert keys. All-device sign-outs count for 365 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
 | Editor browser data | Local storage holds the remembered e-mail addresses and device tokens, editor preferences and unsaved edits. | Device tokens are valid for 365 days. The browser can keep their records and preferences until its site data is cleared. Saving, discarding or signing out removes the corresponding unsaved edits. |
 | Accepted form submissions with storage enabled | The gateway commits the form name, time and submitted fields to `.werft/submissions/` on `werft-submissions`. The saved file excludes the request's IP address and referrer. A file name can include a short keyed hash of the visitor's e-mail for confirmations. | Until deleted by an editor or administrator. Deleting rewrites the branch without its old history. Clones, CSV downloads, e-mails and old git objects can still hold copies. |
 | Confirmations for email-only forms | Only the UTC day and a keyed hash of that day and the lowercase address, as an empty file on `werft-submissions`. | Until the first successful submission or cleanup tick after the UTC day ends. Unreachable Git objects and clones can still hold the marker. |

@@ -603,6 +603,24 @@ test('signs a user out everywhere, by themselves or by an administrator', async 
   clock += 1000;
 });
 
+test('device tokens lose recognition after password changes and all-device sign-outs', async () => {
+  const admin = await signIn('admin@test', 'admin-password');
+  const users = ORIGIN + '/api/werft/users';
+  const email = 'device@example.test';
+  const password = 'first-password';
+  const create = (password) => call(users, { token: admin, method: 'POST', body: { email, password } });
+  assert.equal((await create(password)).status, 200);
+  const login = (password, device) => call(ORIGIN + '/api/werft/session', { method: 'POST', body: { email, password, device } });
+  const first = await session(email, password);
+  const id = (reply) => JSON.parse(Buffer.from(reply.device.split('.')[0], 'base64url')).id;
+  assert.equal(id((await login(password, first.device)).data), id(first));
+  assert.equal((await endSession(first.access_token, { everywhere: true })).status, 200);
+  const second = (await login(password, first.device)).data;
+  assert.notEqual(id(second), id(first));
+  assert.equal((await create('second-password')).status, 200);
+  assert.notEqual(id((await login('second-password', second.device)).data), id(second));
+});
+
 test('every role changes its own name and password, and no one else\'s', async () => {
   const admin = await signIn('admin@test', 'admin-password');
   for (const role of ['editor', 'author', 'contributor']) {

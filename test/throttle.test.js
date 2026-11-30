@@ -73,6 +73,14 @@ test('a browser that signed in before is not locked out by guesses from elsewher
   assert.equal((await signIn('ada@test', 'right-password', { device })).status, 429, 'the device token has its own count');
 });
 
+test('failed attempts using a device token count against the address', async () => {
+  const { signIn } = await setup();
+  const { device } = (await signIn('ada@test', 'right-password')).data;
+  for (let i = 0; i < 19; i++) assert.equal((await signIn(`guess${i}@test`, 'wrong')).status, 401);
+  assert.equal((await signIn('ada@test', 'wrong', { device })).status, 401);
+  assert.equal((await signIn('ada@test', 'right-password', { device })).status, 429);
+});
+
 test('counts parallel guesses', async () => {
   const { signIn } = await setup();
   const statuses = (await Promise.all(Array.from({ length: 12 }, () => signIn('ada@test', 'wrong')))).map((r) => r.status);
