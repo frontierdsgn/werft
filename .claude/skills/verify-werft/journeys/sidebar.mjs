@@ -14,8 +14,9 @@ const wait = { timeout: 15000 };
 const nav = j.page.getByRole('navigation');
 const seiten = j.page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true });
 
-// The journey controls when to reopen the editor after changing its fixture.
-await j.page.addInitScript(() => document.addEventListener('werft:reload', (event) => event.preventDefault()));
+const config = path.join(j.run.site, 'werft.config.js');
+const theme = path.join(j.run.site, 'theme/index.js');
+const [originalConfig, originalTheme] = await Promise.all([fs.readFile(config, 'utf8'), fs.readFile(theme, 'utf8')]);
 
 try {
   await j.step('a visitor sends the form Anfrage (as a bot would, over HTTP)', async () => {
@@ -125,34 +126,6 @@ try {
     await link.click({ modifiers: ['Control'] });
     await page.getByRole('heading', { name: /^Kontakt/, level: 1 }).waitFor(wait);
     expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', `address ${page.url()}`);
-    const config = path.join(j.run.site, 'werft.config.js');
-    const theme = path.join(j.run.site, 'theme/index.js');
-    const [originalConfig, originalTheme] = await Promise.all([fs.readFile(config, 'utf8'), fs.readFile(theme, 'utf8')]);
-    try {
-      await fs.writeFile(theme, originalTheme.replace('${ctx.blocks(page.sections)}', `<a href="#anfrage%3Aformular">Zum Formular</a>
-        <a href="kontakt.html#anfrage%3Aformular">Formular auf Kontakt</a><div style="height:200vh"></div>
-        <div id="anfrage:formular">${'${ctx.blocks(page.sections)}'}</div>`));
-      await fs.writeFile(config, originalConfig.replace('export default {', "export default { urls: 'html',"));
-      await page.waitForFunction(async () => {
-        try {
-          const config = await (await fetch('/admin/site/werft.config.js', { cache: 'no-store' })).text();
-          return config.includes("urls: 'html'") && (await fetch('/kontakt.html')).ok;
-        } catch { return false; }
-      });
-      await page.reload();
-      const preview = page.frameLocator('#ve-frame');
-      const fragment = preview.getByRole('link', { name: 'Zum Formular' });
-      expect(await fragment.evaluate((node) => new URL(node.href).pathname) === '/', 'expected the HTML page directory as the iframe base');
-      for (const anchor of [fragment, preview.getByRole('link', { name: 'Formular auf Kontakt' })]) {
-        await anchor.click();
-        await preview.locator('[id="anfrage:formular"]').waitFor(wait);
-        await page.waitForFunction(() => document.querySelector('#ve-frame').contentWindow.scrollY > 500);
-        expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', `address ${page.url()}`);
-      }
-    } finally {
-      await fs.writeFile(config, originalConfig);
-      await fs.writeFile(theme, originalTheme);
-    }
   });
   await j.step('the account at the bottom opens "Mein Konto" across the whole width', async (page) => {
     await seiten.click();
@@ -160,9 +133,35 @@ try {
     await page.getByRole('heading', { name: 'Mein Konto', level: 1 }).waitFor(wait);
     expect(await page.locator('#ve-app').getAttribute('data-canvas') === 'false', 'the account is shown beside a page');
   });
+  await j.step('same-page fragment links scroll in the preview with HTML addresses', async (page) => {
+    const reloaded = page.waitForEvent('load', wait);
+    await fs.writeFile(theme, originalTheme.replace('${ctx.blocks(page.sections)}', `<a href="#anfrage%3Aformular">Zum Formular</a>
+          <a href="kontakt.html#anfrage%3Aformular">Formular auf Kontakt</a><div style="height:200vh"></div>
+          <div id="anfrage:formular">${'${ctx.blocks(page.sections)}'}</div>`));
+    await fs.writeFile(config, originalConfig.replace('export default {', "export default { urls: 'html',"));
+    for (const deadline = Date.now() + wait.timeout; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
+      const response = await fetch(`${j.run.url}/kontakt.html`, { redirect: 'manual' });
+      if (response.ok && (await response.text()).includes('Zum Formular')) break;
+      expect(Date.now() < deadline, 'the editor fixture did not build with HTML addresses');
+    }
+    await reloaded;
+    await page.locator('#ve-app:not([hidden])').waitFor(wait);
+    await page.evaluate(() => { location.hash = 'page:kontakt'; });
+    const preview = page.frameLocator('#ve-frame');
+    const fragment = preview.getByRole('link', { name: 'Zum Formular' });
+    expect(await fragment.evaluate((node) => new URL(node.href).pathname) === '/', 'expected the HTML page directory as the iframe base');
+    for (const anchor of [fragment, preview.getByRole('link', { name: 'Formular auf Kontakt' })]) {
+      await anchor.click();
+      await preview.locator('[id="anfrage:formular"]').waitFor(wait);
+      await page.waitForFunction(() => document.querySelector('#ve-frame').contentWindow.scrollY > 500);
+      expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', `address ${page.url()}`);
+    }
+  });
   expect(j.errors.length === 0, `browser errors: ${j.errors.join(' | ')}`);
   const unexpected = j.failed.filter((response) => !/^(401 GET .*\/api\/werft\/me|400 POST .*\/api\/werft\/login\/oauth\/access_token)$/.test(response));
   expect(unexpected.length === 0, `unexpected responses: ${unexpected.join(' | ')}`);
 } finally {
   await j.done();
+  await fs.writeFile(config, originalConfig);
+  await fs.writeFile(theme, originalTheme);
 }
