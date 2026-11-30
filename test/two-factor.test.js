@@ -25,8 +25,8 @@ async function setup({ twoFactor, mail } = {}) {
     secret: 'x'.repeat(32), iterations: 1000, now: () => clock.t, mail,
     site: { name: 'Insel Salon', contentDir: 'content', twoFactor },
   });
-  const call = async (path, { token, body, method = body ? 'POST' : 'GET' } = {}) => {
-    const response = await gateway(new Request(`${ORIGIN}/api/werft${path}`, { method, headers: { ...(token && { authorization: `token ${token}` }), ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) }));
+  const call = async (path, { token, body, address, method = body ? 'POST' : 'GET' } = {}) => {
+    const response = await gateway(new Request(`${ORIGIN}/api/werft${path}`, { method, headers: { ...(token && { authorization: `token ${token}` }), ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) }), { address });
     return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie') };
   };
   const code = (secret, offset = 0) => codeAt(secret, Math.floor(clock.t / 1000 / STEP) + offset);
@@ -38,6 +38,24 @@ async function setup({ twoFactor, mail } = {}) {
   };
   return { call, clock, code, enable, hub };
 }
+
+test('a recognized device can complete two-factor sign-in from a throttled address', async () => {
+  const { call, clock, code, enable } = await setup();
+  const credentials = { email: 'ada@test', password: 'admin-password' };
+  const initial = await call('/session', { body: credentials });
+  const { secret } = await enable(initial.data.access_token, credentials.password);
+  clock.t += STEP * 1000;
+  const address = '198.51.100.7';
+  const ticket = await call('/session', { body: credentials, address });
+  for (let i = 0; i < 20; i++) {
+    assert.equal((await call('/session', { address, body: { email: `unknown-${i}@test`, password: 'wrong-password' } })).status, 401);
+  }
+  const answer = { code: await code(secret) };
+  assert.equal((await call('/session', { address, body: { ...answer, ticket: ticket.data.ticket } })).status, 429);
+  const recognized = await call('/session', { address, body: { ...credentials, device: initial.data.device } });
+  assert.equal(recognized.status, 200);
+  assert.equal((await call('/session', { address, body: { ...answer, ticket: recognized.data.ticket } })).status, 200);
+});
 
 test('sets up two-factor sign-in with a code from the app, keeping the secret sealed', async () => {
   const { call, code, hub } = await setup();

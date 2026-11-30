@@ -1276,7 +1276,8 @@ the phone (TOTP, as Google Authenticator, Microsoft Authenticator or 2FAS make t
   switching it off need the password; switching on or off ends the account's other sessions.
 - Signing in: the password earns a ticket for five minutes, the code the session (also after a
   [new password by e-mail](#forgotten-passwords), so the mailbox alone is not enough). Wrong codes count
-  like wrong passwords ([Sign-in](#sign-in): 5, then a growing wait). A code works once in each
+  like wrong passwords ([Sign-in](#sign-in): 5, then a growing wait). On a recognized browser,
+  they count against that account and device together. A code works once in each
   process; on Cloudflare another isolate could take the same code within its 30 to 90 seconds.
 - In `.werft/users.json` the account's secret is encrypted with `WERFT_SECRET` (AES-GCM) and the
   recovery codes are kept as hashes keyed with it, so a copy of the repository does not make codes.
@@ -1305,7 +1306,7 @@ password and signs in:
 - The link is signed with `WERFT_SECRET`, lasts an hour and is tied to the password, so it stops
   working once a password was set with it or in another way. Its token sits after `#`, so it does
   not reach server logs, and the admin removes it from the address once used. A new password ends
-  the user's other sessions.
+  the user's other sessions and clears failed sign-ins for the account.
 - The link leads to the admin at the root of the host (`/admin/`, whatever the site's `base`). Its
   address never comes from the request's Host header: on Cloudflare Pages it is the host the
   request came to, `werft dev` uses its own listening address, and `werft serve` the host of the
