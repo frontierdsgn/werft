@@ -113,6 +113,24 @@ test('refuses bad signatures, paths outside the web space and code', { skip: !ha
   assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
 
+test('a host that restricts the OPcache API still gets a JSON reply', { skip: !hasPhp && 'php not installed' }, async (t) => {
+  const web = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-pub-restricted-'));
+  t.after(() => fs.rmSync(web, { recursive: true, force: true }));
+  const receiver = fs.readFileSync(new URL('../adapters/php/werft-publish.php', import.meta.url), 'utf8').replace('replace-with-the-output-of-werft-secret', SECRET);
+  fs.writeFileSync(path.join(web, 'werft-publish.php'), receiver);
+  const port = 19000 + Math.floor(Math.random() * 1000);
+  const url = `http://127.0.0.1:${port}/werft-publish.php`;
+  // opcache.restrict_api makes opcache_invalidate() warn; with display_errors the warning would precede the JSON.
+  const server = spawn('php', ['-d', 'opcache.enable_cli=1', '-d', 'opcache.restrict_api=/nonexistent', '-d', 'display_errors=1', '-S', `127.0.0.1:${port}`, '-t', web], { stdio: 'ignore' });
+  t.after(() => server.kill());
+  for (let i = 0; i < 50; i++) { try { await fetch(url); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const body = JSON.stringify({ action: 'put', files: [{ path: 'a.html', content: Buffer.from('a').toString('base64') }] });
+  const time = String(Math.floor(Date.now() / 1000));
+  const response = await fetch(url, { method: 'POST', headers: { 'x-werft-signature': `t=${time},s=${createHmac('sha256', SECRET).update(`${time}\n${body}`).digest('hex')}` }, body });
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(await response.text()), { written: 1 });
+});
+
 test('a receiver that redirects stops the publish with the address to use', async () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-pub-redirect-'));
   write(out, 'index.html', 'one');
