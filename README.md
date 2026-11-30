@@ -535,6 +535,7 @@ next successful build refreshes the page.
 ### Checking a site
 
 A published entry with an active section that references a missing pattern fails the build and
+`werft check`. Broken symbolic links in static files are skipped and counted as warnings by
 `werft check`.
 
 `werft check` builds the site into a temporary directory (the output directory stays as it is) and

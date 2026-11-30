@@ -216,3 +216,16 @@ test('build and check report an unresolved pattern reference', async (t) => {
     if (command === 'check') assert.match(result.stdout, /^1 error, 0 warnings/m);
   }
 });
+
+test('check skips a broken static symlink and counts it once', async (t) => {
+  const { root, run } = await makeSite(t);
+  await fs.writeFile(path.join(root, 'theme/index.js'),
+    'export default { blocks: {}, staticDir: "theme/static", renderPage: (page, ctx) => ctx.html`<html lang="de"><head><title>${page.title}</title></head><body><h1>${page.title}</h1></body></html>` };');
+  await fs.mkdir(path.join(root, 'theme/static'));
+  await fs.symlink('absent.css', path.join(root, 'theme/static/missing.css'));
+  const check = run('check');
+  assert.equal(check.status, 0, check.stdout || check.stderr);
+  assert.match(check.stdout, /^0 errors, 1 warning in /m);
+  assert.equal(check.stderr.trim(), 'werft: warning: theme/static/missing.css: static file is a broken link and was not copied');
+  assert.equal(run('check', '--strict').status, 1);
+});
