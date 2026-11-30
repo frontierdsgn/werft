@@ -70,8 +70,8 @@ node .claude/skills/verify-werft/journeys/phone-layout.mjs "$RUN"     # list →
 ```
 
 The other journeys in `journeys/` cover the features in [features/README.md](features/README.md);
-run them in the order the map names (`form-email-only` first, `page-templates` last, `phone-editing`
-on a run of its own).
+run them in the order the map names (`form-email-only` first; `links`, `page-templates` and
+`phone-editing` on a second run).
 
 Exit 0 means every step passed; 1 a step failed (the message names it); 3 the journey could not run
 here (a missing tool) and proves nothing. A new journey:

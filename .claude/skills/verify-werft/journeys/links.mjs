@@ -111,6 +111,8 @@ try {
     await page.keyboard.type(stamp);
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
+    // The link is set once the dialog has closed.
+    await page.getByRole('textbox', { name: 'Text', exact: true }).locator(`a[href="assets/img/${pdfName}"]`).waitFor({ timeout: 3000 }).catch(() => {});
     expect((await richHTML(page)).includes(`<a href="assets/img/${pdfName}">Preisliste</a>`), await richHTML(page));
   });
   await j.step('the menu item Start: a javascript: address typed there is refused, then a website in a new window', async (page) => {

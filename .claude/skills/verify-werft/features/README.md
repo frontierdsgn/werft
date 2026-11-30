@@ -22,8 +22,9 @@ evidence and cleanup.
   `sidebar(page)` from `lib.mjs`; on a phone it is the first screen.
 - Order on one run: `form-email-only` first (it expects no stored submission yet), then the others,
   `dev-reload` (expects a Start heading beginning with "Willkommen" and leaves Start renamed) after
-  every journey that opens `/^Start/`, `page-templates` (serves the fixture under `/website/`) last.
-  `phone-editing` changes the Start heading and expects the page Start: give it a run of its own.
+  every journey that opens `/^Start/`. `page-templates` serves the fixture under `/website/`, where
+  media paths stored from `/` (documents) no longer resolve, and `phone-editing` changes the Start
+  heading: run `links`, `page-templates`, `phone-editing` on a second run.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
 - CLI through `node <checkout>/bin/werft.js …` in the run's site, as a site's `npx werft …` would.
 - Journeys may run again on the same run: they use fresh values (a timestamp) and restore what they
