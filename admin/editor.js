@@ -1608,6 +1608,7 @@ async function save() {
       data: f.data,
       fields: resolved.fields,
       partial: resolved.partial,
+      embeds: theme.embeds,
     });
   }
   const errors = collectSaveErrors(toValidate, validateFields);

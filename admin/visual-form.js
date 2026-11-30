@@ -341,48 +341,22 @@ function control(field, holder, ctx, path, siblings = []) {
       const badge = el('small', { className: 've-hint' });
       const clear = el('button', { type: 'button', className: 've-tool' }, t('embed.clear'));
       const status = el('div', { className: 've-actions-row', hidden: true }, badge, clear);
-      const error = el('p', { className: 've-error', role: 'alert' });
       const showResolved = (resolved) => {
         badge.textContent = resolved ? t('embed.recognized', { provider: resolved.label }) : '';
         status.hidden = !resolved;
       };
-      const setError = (message) => {
-        error.textContent = message;
-        if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
-      };
+      const invalidMessage = (parsed) => !allowed.length ? t('embed.noProviders')
+        : parsed.reason === 'https' ? t('embed.httpsOnly')
+        : parsed.reason === 'notEmbeddable' ? t('embed.notEmbeddable', { provider: parsed.provider })
+        : t('embed.unsupported', { providers: names });
       const apply = (rawText) => {
         const trimmed = rawText.trim();
-        if (!trimmed) {
-          set(undefined);
-          showResolved(null);
-          setError('');
-          return;
-        }
-        if (!allowed.length) {
-          showResolved(null);
-          setError(t('embed.noProviders'));
-          return;
-        }
-        const parsed = parseEmbed(trimmed, ctx.embeds, field.providers);
-        if (parsed.ok) {
-          if (trimmed.includes('<')) input.value = parsed.value.url;
-          set(parsed.value);
-          showResolved(parsed.resolved);
-          setError('');
-        } else {
-          showResolved(null);
-          setError(parsed.reason === 'https'
-            ? t('embed.httpsOnly')
-            : parsed.reason === 'notEmbeddable'
-              ? t('embed.notEmbeddable', { provider: parsed.provider })
-              : t('embed.unsupported', { providers: names }));
-        }
+        const parsed = trimmed ? parseEmbed(trimmed, ctx.embeds, field.providers) : null;
+        if (parsed?.ok && trimmed.includes('<')) input.value = parsed.value.url;
+        showResolved(parsed?.resolved);
+        set(parsed ? parsed.ok ? parsed.value : { url: rawText } : undefined);
       };
-      if (current && typeof current === 'object' && (current.provider || current.url)) {
-        const resolved = resolveEmbed(current, ctx.embeds, field.providers);
-        if (resolved) showResolved(resolved);
-        else setError(allowed.length ? t('embed.unsupported', { providers: names }) : t('embed.noProviders'));
-      }
+      showResolved(resolveEmbed(current, ctx.embeds, field.providers));
       input.addEventListener('input', () => apply(input.value));
       clear.addEventListener('click', () => {
         input.value = '';
@@ -390,9 +364,16 @@ function control(field, holder, ctx, path, siblings = []) {
         input.focus();
       });
       const hint = field.hint ?? (allowed.length ? t('embed.hint', { providers: names }) : t('embed.noProviders'));
-      const wrap = labelled({ ...field, hint }, input);
-      wrap.append(status, error);
-      return wrap;
+      const node = labelled({ ...field, hint }, input);
+      node.append(status);
+      return wrap(node, input, { validate: (value, definition, report, options) => {
+        validateField(value, definition, (at, message, detail) => {
+          if (detail.kind === 'embed' && value?.url) {
+            message = invalidMessage(parseEmbed(value.url, ctx.embeds, field.providers));
+          }
+          report(detail.controlPath ?? at, message, detail);
+        }, { ...options, embeds: ctx.embeds });
+      } });
     }
     case 'focus': {
       // The point of the image that stays visible when the theme crops it: a click on the image

@@ -40,6 +40,12 @@ export default {
   formFields: [string('title', 'Titel'), string('button', 'Text der Schaltfläche')],
   blocks: {
     text: { label: 'Text', fields: [string('heading', 'Überschrift'), markdown('body', 'Text')], render: (s, ctx) => ctx.html`<section class="text"><h2>${s.heading}</h2>${ctx.md(s.body)}</section>` },
+    video: {
+      label: 'Video',
+      fields: [fields.embed('required_video', 'Hauptvideo', { providers: ['youtube'], required: true }),
+        fields.optional(fields.embed('optional_video', 'Weiteres Video', { providers: ['youtube'] }))],
+      render: (s, ctx) => ctx.embed(s.required_video),
+    },
     download: {
       label: 'Download', fields: [fields.file('file', 'Dokument', { accept: '.pdf' })],
       render: (s, ctx) => {

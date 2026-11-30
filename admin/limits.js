@@ -6,7 +6,7 @@ import { t, intlLocale, fieldText } from './i18n.js';
 export const LIMIT_KINDS = new Set([
   'required', 'maxLength', 'recommendedLength', 'pattern',
   'min', 'max', 'minDate', 'maxDate', 'date', 'minItems', 'maxItems',
-  'duplicateFieldName', 'scheduleOrder',
+  'duplicateFieldName', 'scheduleOrder', 'embed',
 ]);
 
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -93,12 +93,12 @@ export function collectSaveErrors(entries, validateFields) {
         source: entry.source,
         lang: entry.lang,
         entry: entry.entryTitle,
-        fieldPath,
+        fieldPath: detail.controlPath ?? fieldPath,
         fieldLabel: fieldText(detail.field?.label) || String(fieldPath.at(-1) ?? ''),
         message: limitMessage(detail, message),
         detail,
       });
-    }, { partial: !!entry.partial });
+    }, { partial: !!entry.partial, embeds: entry.embeds });
   }
   return errors;
 }
