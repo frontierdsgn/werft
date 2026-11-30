@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { buildToDisk, fsStore, loadSite } from '../lib/node.js';
+import { buildToDisk, fsStore, loadSite, resolveBuildOutput } from '../lib/node.js';
 import { raw } from '../lib/html.js';
 import { USERS_FILE, hashPassword, parseUsers, serializeUsers, findUser } from '../gateway/auth.js';
 import { ROLES } from '../gateway/roles.js';
@@ -165,8 +165,9 @@ const commands = {
   async publish() {
     const { publish } = await import('../lib/publish.js');
     const { root, site } = await loadSite(positional[0] ?? '.');
+    const { finalDir: outDir } = await resolveBuildOutput(root, site, option('out'), { publishing: true });
     await publish({
-      outDir: path.resolve(root, option('out') ?? site.output ?? '_site'), url: process.env.WERFT_PUBLISH_URL, secret: process.env.WERFT_PUBLISH_SECRET,
+      outDir, url: process.env.WERFT_PUBLISH_URL, secret: process.env.WERFT_PUBLISH_SECRET,
       // The admin needs the gateway, which PHP web space cannot run; editors use the build host's admin.
       exclude: site.admin === false ? [] : [site.admin ?? 'admin'], log: console.log,
     });
