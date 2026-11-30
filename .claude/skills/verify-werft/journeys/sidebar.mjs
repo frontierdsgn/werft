@@ -53,15 +53,30 @@ try {
     await seiten.click();
     expect(await nav.getByRole('button', { name: /^Einsendungen/ }).locator('.ve-count').count() === 0, 'submissions still count as new');
   });
-  await j.step('Escape closes the drawer', async (page) => {
+  await j.step('Tab wraps from Abmelden and Escape returns focus to Seiten', async (page) => {
+    const signOut = nav.getByRole('button', { name: 'Abmelden', exact: true });
+    await signOut.focus();
+    await page.keyboard.press('Tab');
+    const search = page.getByRole('searchbox', { name: 'Inhalte durchsuchen' });
+    expect(await search.evaluate((n) => n === document.activeElement), 'Tab escaped the drawer');
+    await page.keyboard.press('Shift+Tab');
+    expect(await signOut.evaluate((n) => n === document.activeElement), 'Shift+Tab escaped the drawer');
     await page.keyboard.press('Escape');
     await nav.waitFor({ state: 'hidden' });
+    expect(await seiten.evaluate((n) => n === document.activeElement), 'Escape did not return focus to Seiten');
   });
   await j.step('Strg K opens the drawer with the search; Enter opens the first match and closes it', async (page) => {
     await page.keyboard.press('Control+K');
     await nav.waitFor({ state: 'visible' });
     const search = page.getByRole('searchbox', { name: 'Inhalte durchsuchen' });
     expect(await search.evaluate((n) => document.activeElement === n), 'the search has no focus');
+    await search.fill('Kontakt');
+    await search.press('Escape');
+    expect(await search.inputValue() === '', 'Escape did not clear the query');
+    await nav.getByRole('heading', { name: 'Seiten', exact: true }).waitFor(wait);
+    await search.press('Escape');
+    await nav.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Control+k');
     await search.fill('Danke');
     await nav.getByRole('heading', { name: /^Suchergebnisse/ }).waitFor(wait);
     const results = await nav.getByRole('button').allTextContents();
@@ -72,6 +87,31 @@ try {
     expect(await page.locator('#ve-stage').isVisible(), 'a page is shown without the page');
     // The keyboard goes on in the panel, at the entry's heading.
     expect(await page.getByRole('main').getByRole('heading', { name: 'Danke', level: 1 }).evaluate((n) => document.activeElement === n), `the focus is on ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80))}`);
+  });
+  await j.step('reopening the drawer shows the list after opening a result', async (page) => {
+    await seiten.click();
+    expect(await page.getByRole('searchbox').inputValue() === '', 'search query survived opening a result');
+    await nav.getByRole('heading', { name: 'Seiten', exact: true }).waitFor(wait);
+    await page.keyboard.press('Escape');
+  });
+  await j.step('same-tab addresses open the entry and ask before leaving unsaved changes', async (page) => {
+    const address = (hash) => page.evaluate((hash) => { location.hash = hash; }, hash);
+    await address('page:kontakt');
+    await page.getByRole('heading', { name: /^Kontakt/, level: 1 }).waitFor(wait);
+    await page.getByRole('textbox', { name: 'Titel', exact: true }).fill('Kontakt geändert');
+    await address('page:index');
+    const prompt = page.getByRole('dialog', { name: 'Ungespeicherte Änderungen' });
+    await prompt.getByRole('button', { name: 'Abbrechen' }).click();
+    expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', 'cancel did not restore the address');
+    await address('page:index');
+    await prompt.getByRole('button', { name: 'Weiter' }).click();
+    await page.getByRole('heading', { name: /^Start/, level: 1 }).waitFor(wait);
+    expect(await page.locator('#ve-top .ve-pill').isVisible(), 'navigation lost the unsaved change');
+    await page.locator('#ve-top .ve-pill').click();
+    await page.getByRole('button', { name: 'Alle Änderungen verwerfen …' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Verwerfen' }).click();
+    await address('page:danke');
+    await page.getByRole('heading', { name: /^Danke/, level: 1 }).waitFor(wait);
   });
   await j.step('a link on the page opens the page it leads to (Strg+click on a link that is also a text to edit)', async (page) => {
     const link = page.frameLocator('#ve-frame').getByRole('navigation').getByRole('link', { name: 'Kontakt' });

@@ -17,6 +17,8 @@ const pagesDir = path.join(j.run.site, 'content/pages');
 const outside = (message, change) => { change(); j.git('add', '-A', 'content/pages'); j.git('-c', 'user.name=Outside', '-c', 'user.email=outside@verify.test', 'commit', '--quiet', '-m', message, '--', 'content/pages'); };
 const bulk = Array.from({ length: 3000 }, (_, i) => `seq-${stamp}-${i}.json`);
 const broken = `kaputt-${stamp}.json`;
+const thanksFile = path.join(pagesDir, 'danke.json');
+const thanks = fs.readFileSync(thanksFile);
 const buildFile = path.join(j.run.site, '_site/_werft/build.json');
 const built = () => {
   try { return JSON.parse(fs.readFileSync(buildFile, 'utf8')); }
@@ -104,9 +106,43 @@ try {
     await state(page).getByText(/^Online seit/).waitFor({ timeout: 30000 });
     expect(await page.locator('#ve-banner').isHidden(), 'the banner stayed after the change went online');
   });
+  await j.step('the development build alert leaves the editor toolbar clickable', async (page) => {
+    outside('Kaputte Seite', () => fs.writeFileSync(path.join(pagesDir, broken), '{"title":"Kaputt","status":"published","sections":[{"type":"gibt-es-nicht"}]}\n'));
+    const alert = page.locator('pre[role="alert"]');
+    await alert.waitFor(wait);
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Hilfe', exact: true }).click();
+    await page.getByRole('button', { name: 'Schließen', exact: true }).click();
+    cleanUp();
+    await alert.waitFor({ state: 'hidden', ...wait });
+  });
+  await j.step('a media-only save reports publishing and online', async (page) => {
+    await open(page, 'Bilder und Dateien');
+    const name = `seq-${stamp}.png`;
+    const upload = page.locator('main input[type="file"]').first();
+    await upload.setInputFiles({ name, mimeType: 'image/png', buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64',
+    ) });
+    await page.locator('.ve-pill').waitFor(wait);
+    await recordStates(page);
+    await saveButton(page).click();
+    await state(page).getByText(/^Online seit/).waitFor({ timeout: 60000 });
+    expect((await page.evaluate(() => window.__states)).some((text) => text.includes('Wird veröffentlicht …')), 'the media save skipped publishing');
+    expect(j.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').trim() === `assets/img/${name}`, 'the commit must contain only the image');
+  });
+  await j.step('a page deletion reports publishing and online from another entry', async (page) => {
+    await open(page, 'Danke');
+    await page.getByRole('button', { name: 'Seite löschen …' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
+    await recordStates(page);
+    await saveButton(page).click();
+    await state(page).getByText(/^Online seit/).waitFor({ timeout: 60000 });
+    expect((await page.evaluate(() => window.__states)).some((text) => text.includes('Wird veröffentlicht …')), 'the deletion skipped publishing');
+    expect(j.git('diff-tree', '--no-commit-id', '--name-status', '-r', 'HEAD').trim() === 'D\tcontent/pages/danke.json', 'the commit must contain only the deletion');
+  });
   j.record('git-log.txt', j.git('log', '-6', '--format=%h %an %s'));
   expect(j.errors.length === 0, `browser errors: ${j.errors.join(' | ')}`);
 } finally {
   cleanUp();
+  if (!fs.existsSync(thanksFile)) outside('Restore Danke', () => fs.writeFileSync(thanksFile, thanks));
   await j.done();
 }
