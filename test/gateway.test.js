@@ -22,6 +22,7 @@ const b64 = (text) => Buffer.from(text).toString('base64');
 async function repoFiles() {
   const users = [
     { email: 'admin@test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
+    { email: 'editor@test', name: 'Ed', role: 'editor', password: await hashPassword('editor-password', 1000) },
     { email: 'author@test', name: 'Aut', role: 'author', password: await hashPassword('author-password', 1000) },
     { email: 'contrib@test', name: 'Con', role: 'contributor', password: await hashPassword('contrib-password', 1000) },
   ];
@@ -193,6 +194,34 @@ test('a reused post path belongs to the author who created the current post', as
   const sha = edited.data.files[0].sha;
   assert.equal((await save(second, 'update', 'Updated', sha)).status, 201);
   assert.equal((await save(first, 'update', 'Old author')).status, 403);
+});
+
+test('explains why authors and editors cannot upload HEIC files', async () => {
+  for (const role of ['author', 'editor']) {
+    const token = await signIn(`${role}@test`, `${role}-password`);
+    const path = 'assets/img/photo.heic';
+    const result = await call('/contents', {
+      token, method: 'POST', body: { files: [{ operation: 'create', path, content: b64('HEIC') }] },
+    });
+    assert.equal(result.status, 403);
+    assert.match(result.data.message, /Dateityp wird für Uploads nicht unterstützt/);
+    assert.equal(store.working(path) ?? null, null);
+  }
+});
+
+test('accepts AVIF brands and refuses HEIC or MP4 renamed as AVIF', async () => {
+  const token = await signIn('author@test', 'author-password');
+  const save = (name, major, compatible) => {
+    const bytes = Buffer.concat([Buffer.alloc(4), Buffer.from(`ftyp${major}`), Buffer.alloc(4), Buffer.from(compatible)]);
+    bytes.writeUInt32BE(bytes.length);
+    return call('/contents', {
+      token, method: 'POST', body: { files: [{ operation: 'create', path: `assets/img/${name}.avif`, content: b64(bytes) }] },
+    });
+  };
+  assert.equal((await save('heic', 'heic', 'mif1')).status, 422);
+  assert.equal((await save('mp4', 'isom', 'mp42')).status, 422);
+  assert.equal((await save('still', 'avif', 'mif1')).status, 201);
+  assert.equal((await save('sequence', 'msf1', 'avis')).status, 201);
 });
 
 test('rejects oversized media on create and update and rejects mismatched media', async () => {
@@ -642,6 +671,7 @@ describe('settings and menus a theme opens to editors', () => {
     blocks: {},
     menus: { main: { label: 'Hauptmenü', edit: 'editor' }, footer: 'Fußmenü' },
     settingsFields: [
+      fields.string('title', 'Titel', { edit: 'editor' }),
       fields.string('phone', 'Telefon', { edit: 'editor' }),
       fields.string('tracking', 'Statistik-Code', { show: 'administrator' }),
       fields.object('footer', 'Fußzeile', [fields.string('text', 'Text', { edit: 'editor' }), fields.string('code', 'Code')]),
@@ -685,8 +715,8 @@ describe('settings and menus a theme opens to editors', () => {
   test('editors change what the theme opens, also inside a group and in another language', async () => {
     const editor = await signIn('editor@test', 'editor-password');
     const site = current('content/settings/site.json');
-    assert.equal((await save(editor, 'content/settings/site.json', { ...site, phone: '2', footer: { ...site.footer, text: 'Servus' }, contact: { ...site.contact, email: 'b@test' }, address: { street: 'B' } })).status, 201);
-    assert.deepEqual(current('content/settings/site.json'), { ...settings, phone: '2', footer: { text: 'Servus', code: 'C' }, contact: { email: 'b@test', secret: 'S' }, address: { street: 'B' } });
+    assert.equal((await save(editor, 'content/settings/site.json', { ...site, title: 'Neuer Titel', phone: '2', footer: { ...site.footer, text: 'Servus' }, contact: { ...site.contact, email: 'b@test' }, address: { street: 'B' } })).status, 201);
+    assert.deepEqual(current('content/settings/site.json'), { ...settings, title: 'Neuer Titel', phone: '2', footer: { text: 'Servus', code: 'C' }, contact: { email: 'b@test', secret: 'S' }, address: { street: 'B' } });
     // Keys in another order are no change.
     const { tracking, ...rest } = current('content/settings/site.json');
     assert.equal((await save(editor, 'content/settings/site.json', { tracking, ...rest, phone: '3' })).status, 201);
@@ -705,7 +735,7 @@ describe('settings and menus a theme opens to editors', () => {
     const path = 'content/settings/site.json';
     const site = current(path);
     const refusals = [
-      [{ ...site, title: 'Neu' }, 'Name der Website', "werft's own settings"],
+      [{ ...site, url: 'https://example.test' }, 'Adresse der Website', "werft's own settings"],
       [{ ...site, tracking: 'T-2' }, 'Statistik-Code', 'a field kept for administrators'],
       [(({ tracking: _, ...r }) => r)(site), 'Statistik-Code', 'removing a key'],
       [{ ...site, extra: 'x' }, 'extra', 'a key the theme does not declare'],
@@ -734,7 +764,7 @@ describe('settings and menus a theme opens to editors', () => {
     const into = await save(editor, 'content/en/settings/menus.json', { main: { label: 'Main', items: [] } }, 'update', { from_path: 'content/pages/menu.json' });
     assert.equal(into.status, 403, 'renaming a page into missing menus');
     assert.equal(store.working('content/en/settings/menus.json'), null);
-    assert.equal((await save(editor, 'content/en/settings/site.json', { ...current('content/en/settings/site.json'), title: 'Site' })).status, 403, 'another language too');
+    assert.equal((await save(editor, 'content/en/settings/site.json', { ...current('content/en/settings/site.json'), url: 'https://example.test' })).status, 403, 'another language too');
 
     const menus = current('content/settings/menus.json');
     assert.equal((await save(editor, 'content/settings/menus.json', { ...menus, footer: { label: 'Fuß', items: [{ label: 'Impressum', url: 'impressum.html' }] } })).status, 403, 'a menu not opened');

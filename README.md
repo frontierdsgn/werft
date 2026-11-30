@@ -333,7 +333,8 @@ show every part.
    - Optional: [`templates`](#page-templates-and-section-rules), [`help`](#help-in-the-editor), [`menus`](#menus), `settingsFields`, `formFields`, `postType`
      (`{ name, label, singular, fields, date }`), `staticDir` (CSS, JS, fonts copied as they are; a link
      is copied as what it leads to, a broken one is skipped and named).
-   - Site settings and menus are the administrators'. A field or group in `settingsFields`
+   - Site settings and menus are the administrators'. A theme can replace a built-in site setting
+     by declaring a field with the same name in `settingsFields`, such as `title`. A field or group in `settingsFields`
      (`fields.string('phone', 'Telefon', { edit: 'editor' })`, `fields.organization({ edit: 'editor' })`)
      and a menu location (`menus: { main: { label: 'Hauptmenü', edit: 'editor' } }`) with
      `edit: 'editor'` can be changed by editors (Redakteure) too, with everything inside it; a group

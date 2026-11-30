@@ -76,6 +76,8 @@ export function denial(user, change, site) {
   const kind = classify(change.path, site);
   const own = change.operation === 'create' || change.creator?.toLowerCase() === user.email.toLowerCase();
   if (kind === 'private') return 'denied.private';
+  if (kind === 'code' && change.operation !== 'delete' && ['editor', 'author'].includes(user.role)
+      && site.mediaDirs?.some((dir) => change.path.startsWith(`${dir}/`))) return 'denied.mediaType';
   switch (user.role) {
     case 'administrator':
       return null;
