@@ -498,6 +498,7 @@ function listControl(field, holder, ctx, path) {
   };
   let touched = !!ctx.showErrors;
   const canPick = ctx.canPickItem?.(field, path) !== false;
+  const atMax = (list) => hasMaxItems && list.length >= field.maxItems;
   const add = el('button', { type: 'button', className: 've-button ve-add-item' }, typed && field.name === 'sections' ? t('section.addPlus') : t('item.addPlus'));
   const updateListMeta = (markTouched = false) => {
     if (markTouched) touched = true;
@@ -522,7 +523,7 @@ function listControl(field, holder, ctx, path) {
     listMeta.hidden = listMsg.hidden && listCount.hidden;
     box.classList.toggle('ve-invalid', errors.length > 0);
     add.hidden = !canPick;
-    add.disabled = hasMaxItems && list.length >= field.maxItems;
+    add.disabled = atMax(list);
   };
   const draw = () => {
     const list = holder[field.name] ?? [];
@@ -552,9 +553,9 @@ function listControl(field, holder, ctx, path) {
         mayDuplicate ? tool('⧉', t('duplicate'), () => {
           for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
           const copy = structuredClone(item);
-          if (field.fixed && copy) delete copy.template_slot;
+          if (copy != null) delete copy.template_slot;
           list.splice(i + 1, 0, copy);
-        }, { disabled: hasMaxItems && list.length >= field.maxItems }) : null,
+        }, { disabled: atMax(list) }) : null,
         !fixed && tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1) }),
         !fixed && tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1) }),
         !fixed && tool('✕', t('remove'), async () => {
@@ -572,7 +573,9 @@ function listControl(field, holder, ctx, path) {
         title.lastChild.textContent = next.text;
         if (badge) badge.hidden = !isSectionExpired(list[i]);
       };
-      const insert = fixed && canPick && el('button', { type: 'button', className: 've-button ve-add-item' }, t('section.addPlus'));
+      const insert = fixed && item.template_slot !== 0 && canPick && el('button', {
+        type: 'button', className: 've-button ve-add-item', disabled: atMax(list),
+      }, t('section.addPlus'));
       if (insert) {
         insert.setAttribute('aria-label', t('section.insertBefore', { section: text || kind }));
         insert.addEventListener('click', () => addAt(i));
@@ -596,7 +599,7 @@ function listControl(field, holder, ctx, path) {
   };
   async function addAt(index) {
     if (!canPick) return;
-    if (hasMaxItems && (holder[field.name]?.length ?? 0) >= field.maxItems) return;
+    if (atMax(holder[field.name] ?? [])) return;
     let item;
     if (typed) {
       const picking = ctx.pickItem?.(field, path);

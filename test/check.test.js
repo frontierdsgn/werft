@@ -28,7 +28,10 @@ test('schema checks template slots and allowed sections in pages, posts and patt
   const postFields = [fields.string('title', 'Title')];
   const theme = {
     blocks: { text: {}, hero: {} },
-    templates: { article: { sections: [text, text, text, hero], fixed: [1, 3], allowed: ['text'] } },
+    templates: {
+      article: { sections: [text, text, text, hero], fixed: [1, 3], allowed: ['text'] },
+      withHeader: { sections: [hero, text], fixed: [0], allowed: ['text'] },
+    },
     patterns: { allowed: ['text'] },
     postTypes: [
       { name: 'news', fields: postFields, allowed: ['hero'] },
@@ -41,6 +44,9 @@ test('schema checks template slots and allowed sections in pages, posts and patt
   }).map(({ field, message }) => [field, message]);
   const disallowed = 'Dieser Abschnitt ist hier nicht erlaubt.';
   const checkPage = (sections, template = 'article') => findings('pages', { template, sections });
+  const header = { ...hero, template_slot: 0 };
+  assert.deepEqual(checkPage([header, text], 'withHeader'), []);
+  assert.deepEqual(checkPage([text, header], 'withHeader'), [['sections[1]', 'Der erste feste Abschnitt muss ganz oben stehen.']]);
   assert.deepEqual(checkPage([fixed, text, closing, text]), []);
   assert.deepEqual(checkPage([text, fixed, text, text, closing]), []);
   assert.deepEqual(checkPage([text, fixed, closing, hero]), [['sections[3].type', disallowed]]);

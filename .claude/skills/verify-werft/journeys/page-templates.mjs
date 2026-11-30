@@ -77,6 +77,7 @@ export default theme;
     expect(await fixed.count() === 2, 'both fixed sections should be marked');
     await fixed.first().locator('summary').click();
     expect(await fixed.getByRole('button', { name: /Nach oben|Nach unten|Entfernen/ }).count() === 0, 'the fixed section has move or remove controls');
+    expect(await page.getByRole('button', { name: 'Abschnitt vor „Titel als Beispiel“ hinzufügen' }).count() === 0, 'the form offers to insert above the fixed header');
     await fixed.first().getByLabel('Überschrift').fill('Eigener Kopfbereich');
     expect(await page.getByRole('button', { name: /^Nach oben: Text/ }).isDisabled(), 'the next section can move across the fixed section');
   });
@@ -103,6 +104,7 @@ export default theme;
     const tools = page.locator('.ve-section-bar');
     await tools.getByRole('button', { name: /Abschnitt bearbeiten/ }).waitFor(wait);
     expect(await tools.getByRole('button', { name: /Nach oben|Nach unten|Entfernen|Duplizieren/ }).count() === 0, 'the fixed section has layout controls');
+    expect(await page.locator('#ve-overlay').getByRole('button', add).count() === 1, 'the page offers to insert above the fixed header');
   });
   await j.step('the page picker still offers only an allowed section', async (page) => {
     await page.locator('#ve-overlay').getByRole('button', add).last().click();
@@ -134,7 +136,7 @@ export default theme;
       fs.writeFileSync(filename, JSON.stringify(data));
       const broken = check('check-broken.json');
       expect(broken.status === 1 && broken.stdout.includes(file)
-        && broken.stdout.includes('Die festen Abschnitte stehen in der falschen Reihenfolge.')
+        && broken.stdout.includes('Der erste feste Abschnitt muss ganz oben stehen.')
         && broken.stdout.includes('Dieser Abschnitt ist hier nicht erlaubt.'), broken.stdout + broken.stderr);
     } finally { fs.writeFileSync(filename, clean); }
     expect(check('check-restored.json').status === 0, 'the restored page failed the check');

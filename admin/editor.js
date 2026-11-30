@@ -687,7 +687,7 @@ function paintNow() {
           .then((ok) => ok && change(() => { page.sections.splice(index, 1); selected = null; })), 've-tool ve-wide ve-danger'));
       }
       for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
-        if (!canAdd) continue;
+        if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
         const add = button(t('section.addPlus'), null, () => addSection(at), 've-add');
         overlay.append(add);
         place(add, sectionRect.left + sectionRect.width / 2 - add.offsetWidth / 2, (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - add.offsetHeight / 2);
