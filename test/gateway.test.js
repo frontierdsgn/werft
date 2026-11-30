@@ -12,6 +12,7 @@ import { gitStorage } from '../gateway/storage/git.js';
 import { githubStorage } from '../gateway/storage/github.js';
 import { hashPassword, serializeUsers } from '../gateway/auth.js';
 import { codeAt, newSecret, sealSecret, STEP } from '../gateway/totp.js';
+import { memoryMail } from '../gateway/mail.js';
 import { fakeGitHub } from './fake-github.js';
 import { MAX_SAVE_BYTES } from '../lib/media.js';
 
@@ -520,6 +521,19 @@ test('validates user actions, names, email addresses and methods', async () => {
   }
   const created = await save({ email: 'new@example.test', name: '  New Name  ', password: 'strong-password' });
   assert.equal(created.data.users.find((u) => u.email === 'new@example.test').name, 'New Name');
+});
+
+test('password reset responds normally when the configured URL is malformed', async () => {
+  const { storage } = await setup({
+    ...await repoFiles(), 'site/content/settings/site.json': '{"url":"http://"}',
+  });
+  const mail = memoryMail();
+  const handler = createGateway({ storage, secret: 'x'.repeat(32), mail, site: { contentDir: 'content' } });
+  const response = await handler(new Request(ORIGIN + '/api/werft/password/forgot', {
+    method: 'POST', body: JSON.stringify({ email: 'admin@example.test' }),
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(mail.sent.length, 0);
 });
 
 test('a user change based on an outdated list fails instead of undoing another', async () => {

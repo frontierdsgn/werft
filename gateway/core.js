@@ -714,8 +714,10 @@ export function createGateway(options) {
     const dir = `/${site.admin ?? 'admin'}/`;
     if (origin) return `${origin}${dir}`;
     const bytes = await storage.read(sha ?? (await storage.head(branch)).sha, `${site.contentDir}/settings/site.json`);
-    const url = (() => { try { return JSON.parse(decoder.decode(bytes)).url; } catch { return null; } })();
-    return /^https?:\/\//.test(url ?? '') ? new URL(dir, url).href : null;
+    try {
+      const url = JSON.parse(decoder.decode(bytes)).url;
+      return /^https?:\/\//.test(url ?? '') ? new URL(dir, url).href : null;
+    } catch { return null; }
   }
 
   async function forgotPassword(request, body, { address, origin, waitUntil }) {
