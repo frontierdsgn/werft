@@ -13,6 +13,7 @@ import { USERS_FILE } from '../gateway/auth.js';
 import { SUBMISSIONS_BRANCH, SUBMISSIONS_DIR } from '../gateway/submissions.js';
 import { codeAt, STEP } from '../gateway/totp.js';
 import { languageDir, siteLanguages } from '../lib/content.js';
+import { resolveFormFieldNames } from '../lib/forms.js';
 import { loadSite } from '../lib/node.js';
 
 const cli = fileURLToPath(new URL('./werft.js', import.meta.url));
@@ -180,7 +181,13 @@ async function smoke(source, tmp, listing, signal) {
     token = undefined;
     for (const [slug, form] of forms) {
       const step = `Submit form ${slug}`;
-      const posted = await request(step, `/forms/${encodeURIComponent(slug)}`, 201, new URLSearchParams({ email, message: 'werft smoke' }));
+      const fields = new URLSearchParams({ email, message: 'werft smoke' });
+      if (Array.isArray(form.fields)) {
+        for (const [field, name] of resolveFormFieldNames(form.fields)) {
+          if (field.required === true && !fields.has(name)) fields.set(name, field.type === 'email' ? email : 'werft smoke');
+        }
+      }
+      const posted = await request(step, `/forms/${encodeURIComponent(slug)}`, 201, fields);
       if (posted?.ok !== true) throw new Error(`${step}: gateway did not confirm the submission`);
       if (form.store !== false && !git(dir, 'branch', '--list', SUBMISSIONS_BRANCH).trim()) {
         throw new Error(`${step}: gateway did not create the submissions branch`);

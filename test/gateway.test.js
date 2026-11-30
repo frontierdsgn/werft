@@ -555,10 +555,39 @@ test('keeps form submissions where only administrators and editors read them', a
   assert.ok(store.reachable('werft-submissions', 'a@b.test'));
   assert.equal((await call(`${ORIGIN}/api/werft/submissions`, { token: admin, method: 'POST', body: { delete: [gone] } })).status, 404);
   const rest = after.data.forms[0].submissions.map((s) => s.id);
-  const none = await call(`${ORIGIN}/api/werft/submissions`, { token: admin, method: 'POST', body: { delete: rest } });
+  const none = await call(`${ORIGIN}/api/werft/submissions`, { token: admin, method: 'POST', body: { delete: [...rest, rest[0]] } });
   assert.deepEqual(none.data.forms, [{ slug: 'newsletter', title: 'Newsletter', submissions: [] }]);
-  assert.ok(!store.reachable('werft-submissions', 'a@b.test'), 'nothing left: the branch is gone');
+  await assert.rejects(store.storage.head('werft-submissions'), { status: 404 }, 'nothing left: the branch is gone');
+  for (const invalid of [gone, 1, [1]]) {
+    assert.equal((await call(`${ORIGIN}/api/werft/submissions`, { token: admin, method: 'POST', body: { delete: invalid } })).status, 422);
+  }
   assert.equal((await send('newsletter', [['email', 'g@h.test']], { accept: 'application/json' })).status, 201, 'and is made again by the next one');
+});
+
+const postNewsletter = (body, headers = {}) => gateway(new Request(`${ORIGIN}/api/werft/forms/newsletter`, {
+  method: 'POST', headers: { accept: 'application/json', ...headers }, body,
+}));
+const jsonNewsletter = (body) => postNewsletter(JSON.stringify(body), { 'content-type': 'application/json' });
+
+test('keeps form fields named like object properties', async () => {
+  assert.equal((await postNewsletter(new URLSearchParams({ toString: 'hello' }))).status, 201);
+  assert.equal((await postNewsletter(new URLSearchParams('message=hi&toString=hello&constructor=a&constructor=b'))).status, 201);
+
+  const admin = await signIn('admin@test', 'admin-password');
+  const { data } = await call(`${ORIGIN}/api/werft/submissions`, { token: admin });
+  const entries = data.forms[0].submissions;
+  assert.ok(entries.some(({ fields }) => Object.hasOwn(fields, 'toString') && fields.toString === 'hello' && !fields.message));
+  assert.deepEqual(entries.find(({ fields }) => fields.message === 'hi').fields, { message: 'hi', toString: 'hello', constructor: ['a', 'b'] });
+});
+
+test('rejects JSON form bodies that are not objects', async () => {
+  for (const value of ['hello', ['a', 'b'], null, 42, true]) assert.equal((await jsonNewsletter(value)).status, 400);
+});
+
+test('treats blank repeated honeypots and JSON false as empty', async () => {
+  assert.equal((await jsonNewsletter({ message: 'json', _gotcha: false })).status, 201);
+  assert.equal((await postNewsletter(new URLSearchParams('message=hi&_gotcha=&_gotcha=+'))).status, 201);
+  assert.equal((await jsonNewsletter({ message: 'bot', _gotcha: ['', 'spam'] })).status, 200);
 });
 
 test('takes at most 60 submissions of a form an hour', async () => {
