@@ -511,7 +511,7 @@ nicht mehr angezeigt” and can be duplicated or removed.
 | Rule | Default | Finds |
 |---|---|---|
 | `schema` | error | an unknown section type, field or content collection, a value that does not match the field or its limits (`required: true`, `maxLength`, `pattern`, `min`/`max`, `minItems`/`maxItems`; `recommendedLength` is a warning), or invalid JSON. Empty fields without `required: true` are allowed. |
-| `broken-link` | error | a link (`<a>`, `<area>`, `<iframe>`, `<link rel="alternate">` …) to a page or file that is not in the build, or a redirect to one; a link to a redirect's source passes |
+| `broken-link` | error | a link (`<a>`, `<area>`, `<iframe>`, `<link rel="alternate">` …) to a page or file that is not in the build, or a redirect chain that ends at a missing destination or loops |
 | `broken-anchor` | error | `page.html#name` or `#name` without an element with that `id` (or `<a name>`) on the page |
 | `untranslated-link` | error | on a page of a language other than the default, a link to that language's version of a page it does not have, which the build does not rewrite (e.g. `/en/impressum.html`; see [Languages](#languages)) |
 | `missing-file` | error | an image, `srcset` candidate, stylesheet, script, video, poster or CSS `url()`/`@import` that is not in the build |
