@@ -43,6 +43,12 @@ async function kind(page, steps, name) {
   expect(now.type === 'radio' && now.label === name, `expected the kind "${name}", focus is on ${JSON.stringify(now)}`);
   await page.keyboard.press('Tab');
 }
+// The address a closed link dialog wrote (it writes it once it has closed), or what it holds after 3 s.
+const settled = (field, want) => field.evaluate((n, value) => new Promise((resolve) => {
+  const started = Date.now();
+  const check = () => (n.value === value || Date.now() - started > 3000 ? resolve() : setTimeout(check, 50));
+  check();
+}), want);
 const richHTML = (page) => page.getByRole('textbox', { name: 'Text', exact: true }).evaluate((node) => node.innerHTML);
 
 try {
@@ -133,6 +139,7 @@ try {
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
+    await settled(address, 'https://www.beispiel.de/start');
     expect(await address.inputValue() === 'https://www.beispiel.de/start', `menu item address is ${await address.inputValue()}`);
   });
   await j.step('the menu item Kontakt: its old address stays on Escape and on Enter', async (page) => {
@@ -173,8 +180,7 @@ try {
     await page.keyboard.type('Kontakt');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    // The chosen address is written once the dialog has closed.
-    await address.evaluate((n) => new Promise((resolve) => { const ok = () => n.value === 'kontakt.html'; if (ok()) resolve(); else { const t = setInterval(() => { if (ok()) { clearInterval(t); resolve(); } }, 50); setTimeout(() => { clearInterval(t); resolve(); }, 3000); } }));
+    await settled(address, 'kontakt.html');
     expect(await address.inputValue() === 'kontakt.html', `menu item address is ${await address.inputValue()}`);
     expect((await active(page)).text === 'Link auswählen …', 'the focus goes back to the button');
   });
