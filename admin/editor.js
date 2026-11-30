@@ -8,7 +8,7 @@ import { schema as adminSchema, schemaForContent, validateField, validateFields,
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isScheduled, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
-import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf } from 'werft/content';
+import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf, hasInvalidSchedule } from 'werft/content';
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
@@ -1293,6 +1293,7 @@ const statusName = (status) => ({ draft: t('status.draft'), pending: t('status.p
 const statusOf = (entry) => {
   const status = entry?.status ?? 'published';
   if (status === 'published' && isExpired(entry)) return t('status.expired');
+  if (status === 'published' && hasInvalidSchedule(entry)) return t('status.invalidSchedule');
   if (isScheduled(entry)) return t('status.scheduled');
   return statusName(status);
 };

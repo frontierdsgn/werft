@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { journey } from './lib.mjs';
+
+const j = await journey(process.argv[2], 'schedule-validation');
+try {
+  await j.signIn();
+  await j.step('an invalid year shows date feedback without crashing', async (page) => {
+    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
+    const end = page.getByLabel('Ausblenden am', { exact: true }).filter({ visible: true });
+    await end.fill('20266-01-01T12:00');
+    assert.deepEqual(j.errors, []);
+    assert.equal(await end.getAttribute('aria-invalid'), 'true');
+    await page.getByText('Bitte ein gültiges Datum eingeben.').waitFor();
+    await end.fill('2099-05-01T12:00');
+    assert.equal(await end.getAttribute('aria-invalid'), null);
+  });
+  await j.step('an end before publication displays a warning and an invalid status', async (page) => {
+    const start = page.getByLabel('Veröffentlichen am', { exact: true });
+    const warning = page.getByText('„Ausblenden am“ muss nach „Veröffentlichen am“ liegen.');
+    const bar = page.locator('#ve-top .ve-top-center');
+    await start.fill('2099-06-01T12:00');
+    await warning.waitFor({ timeout: 5000 });
+    await bar.getByText(/Ungültiger Zeitraum/).waitFor();
+    await start.fill('2099-04-01T12:00');
+    await warning.waitFor({ state: 'hidden' });
+    await bar.getByText(/Geplant/).waitFor();
+  });
+  assert.deepEqual(j.errors, []);
+} finally {
+  await j.done();
+}

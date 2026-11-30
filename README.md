@@ -1384,7 +1384,8 @@ not happen), and does nothing otherwise. It needs a signed-in user or the tick k
   production directly, which bypasses `gate`. With neither, a due entry goes live with the next
   deploy.
 
-Dates are entered in the editor's time zone and stored in UTC.
+Dates are entered in the editor's time zone and stored in UTC. If the end date is at or before
+the publish date, the entry never goes live. The editor and `werft check` warn about this.
 
 ### E-mail
 

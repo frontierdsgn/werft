@@ -4,7 +4,7 @@
 import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
-import { validateField, visibleLength, fieldLimits, allowsSection, canShiftSections, isFixedSection, freezeFormFieldNames } from 'werft/schema';
+import { validateSchedule, validateField, visibleLength, fieldLimits, allowsSection, canShiftSections, isFixedSection, freezeFormFieldNames } from 'werft/schema';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
@@ -84,7 +84,7 @@ function dateInputValue(value, dateOnly) {
   return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur = true } = {}) {
+function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur = true, validate = validateField } = {}) {
   wrapper.dataset.fieldPath = JSON.stringify(path);
   const msg = el('small', { className: 've-field-msg', id: uid(), hidden: true });
   const count = el('small', { className: 've-field-count', hidden: true });
@@ -98,7 +98,7 @@ function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur 
     if (markTouched) touched = true;
     const val = getValue();
     const counter = lengthStatus(val, field, visibleLength);
-    const { errors, warnings } = fieldIssues(val, field, validateField, { includeEmpty: touched || !!ctx.showErrors });
+    const { errors, warnings } = fieldIssues(val, field, validate, { includeEmpty: touched || !!ctx.showErrors });
     if (counter) {
       count.textContent = counter.text;
       count.className = `ve-field-count${counter.state === 'error' ? ' ve-invalid-text' : counter.state === 'warning' ? ' ve-warn-text' : ''}`;
@@ -241,10 +241,31 @@ function control(field, holder, ctx, path, siblings = []) {
       if (minDate) input.min = dateInputValue(minDate.iso, dateOnly);
       if (maxDate) input.max = dateInputValue(maxDate.iso, dateOnly);
       // Times are entered in the editor's time zone and stored in UTC.
-      const apply = () => set(!input.value ? undefined : dateOnly ? input.value : new Date(input.value).toISOString());
+      let invalid = false;
+      const apply = () => {
+        const value = input.value;
+        const date = value && !dateOnly ? new Date(value) : null;
+        invalid = input.validity?.badInput || (date !== null && Number.isNaN(date.getTime()));
+        if (invalid) {
+          update(true);
+          return;
+        }
+        set(date ? date.toISOString() : value || undefined);
+        if (name === 'publish_date') changedIn(holder);
+      };
       input.addEventListener('change', apply);
       input.addEventListener('input', apply);
-      return wrap(labelled(field, input), input);
+      const scheduleEnd = name === 'unpublish_date' && siblings.some((f) => f.name === 'publish_date');
+      const node = wrap(labelled(field, input), input, { validate: (value, definition, report, options) => {
+        if (invalid) {
+          report(options.path, '', { kind: 'date', severity: 'error', field });
+          return;
+        }
+        validateField(value, definition, report, options);
+        if (scheduleEnd) validateSchedule(holder, field, report, options.path);
+      } });
+      if (scheduleEnd) watch(holder, node, () => update());
+      return node;
     }
     case 'image': {
       const preview = el('img', { className: 've-thumb', alt: '' });
