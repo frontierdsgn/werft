@@ -335,6 +335,7 @@ const frameStyle = doc.createElement('style');
 frameStyle.textContent = `html.ve-editing [data-werft-field][contenteditable]{cursor:text;outline:none}
   html.ve-editing a,html.ve-editing button,html.ve-editing summary{cursor:default}
   html.ve-editing [data-werft-image],html.ve-editing [data-werft-part]{cursor:pointer}
+  html.ve-editing :is([data-werft-image],[data-werft-section]):focus-visible{outline:3px solid #2563eb!important;outline-offset:3px}
   [contenteditable]:empty::before{content:"…";opacity:.4}
   .ve-preview-note,.ve-unknown-section{margin:0;padding:10px 16px;background:#1f1c19;color:#fff;font:600 15px/1.4 system-ui,sans-serif}
   .ve-preview-note{position:sticky;top:0;z-index:1000}
@@ -471,6 +472,16 @@ function modeOf(text, entry) {
 
 function applyMode() {
   doc.documentElement.classList.toggle('ve-editing', onPage());
+  for (const target of doc.querySelectorAll('[data-werft-image], [data-werft-section]')) {
+    if (onPage()) {
+      if (!target.hasAttribute('data-ve-tabindex')) target.dataset.veTabindex = target.getAttribute('tabindex') ?? '';
+      target.tabIndex = 0;
+    } else if (target.hasAttribute('data-ve-tabindex')) {
+      const previous = target.dataset.veTabindex;
+      if (previous) target.setAttribute('tabindex', previous); else target.removeAttribute('tabindex');
+      delete target.dataset.veTabindex;
+    }
+  }
   for (const [id, entries] of model.fields) {
     const text = model.texts.get(id);
     for (const entry of entries) {
@@ -528,6 +539,24 @@ doc.addEventListener('input', (event) => {
   paint();
 });
 doc.addEventListener('keydown', (event) => {
+  const target = event.target;
+  if (onPage() && (event.key === 'Enter' || event.key === ' ') && !target.isContentEditable
+      && target.matches?.('[data-werft-image], [data-werft-section]')) {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (target.hasAttribute('data-werft-image')) openImage(target);
+    else {
+      selected = sectionOf(target);
+      hover = {};
+      openSectionPanel(selected);
+      paint();
+    }
+    if (!panel.hidden) {
+      panelReturnFocus = target;
+      if (!panel.contains(document.activeElement)) panel.querySelector('header button')?.focus();
+    }
+    return;
+  }
   const node = fieldOf(event.target);
   if (node && active?.el === node) {
     const multi = active.mode === 'rich' || schemaAt(active.source, active.path)?.widget === 'text';
@@ -882,7 +911,14 @@ const formContext = (onChange, source) => ({
 
 // ---- Side panel ----
 const panel = $('#ve-panel');
-function closePanel() { panel.hidden = true; panel.replaceChildren(); }
+let panelReturnFocus = null;
+function closePanel() {
+  const returnFocus = panel.contains(document.activeElement) ? panelReturnFocus : null;
+  panelReturnFocus = null;
+  panel.hidden = true;
+  panel.replaceChildren();
+  returnFocus?.focus();
+}
 let drawSoon;
 function openPanel(title, source, path, { fields, extra } = {}) {
   startEditing();
@@ -1701,8 +1737,9 @@ function shortcuts(event, inField) {
   if (event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
 }
 document.addEventListener('keydown', (event) => {
-  if (event.target.closest?.('input, textarea, [contenteditable], select')) { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') shortcuts(event, true); return; }
-  shortcuts(event, false);
+  const field = event.target.closest?.('input, textarea, [contenteditable], select');
+  const undoAddition = field?.hasAttribute('data-undo-addition') && !event.shiftKey && event.key.toLowerCase() === 'z';
+  shortcuts(event, !!field && !undoAddition);
 });
 window.addEventListener('beforeunload', (event) => { if (isDirty()) event.preventDefault(); });
 document.addEventListener('werft:reload', (event) => { if (saving || isDirty()) event.preventDefault(); });

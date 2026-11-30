@@ -92,12 +92,14 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
   The live preview sits beside it, renders the page at 1200 px width scaled to fit, and can be
   hidden. Text is 15 px and controls 36–38 px high, so the form and the preview both have room;
   actions carry words, only the move and remove tools in lists are icons with tooltips, and every
-  removal asks first.
+  removal asks first. Right after adding a section, Ctrl+Z (Cmd+Z on a Mac) removes it while its
+  first field still has focus and you have not edited it.
 - **Auf der Seite**: the site as the theme renders it, edited there like Squarespace's page editor.
   Hover outlines a section; a click on a text edits it in place (rich text gets a bar for bold,
   italic, links, headings and lists), a click on an image opens the image picker with upload. Texts
   that cannot be edited in place (a link address, a value the theme turns into a class or an
   anchor) open a small dialog; "Abschnitt bearbeiten" shows all fields of a section as a form.
+  Tab reaches images and sections. Enter or Space opens their editing panel.
   Layout follows the theme: no free positioning or resizing. Behind the lock ("Layout gesperrt")
   sections and list items can be added, duplicated, moved and removed. Desktop and mobile width.
 - **On a phone** (up to 700 px wide): the sidebar opens as a full-screen list and the form view
