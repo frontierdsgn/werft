@@ -56,3 +56,43 @@ export function autoOpenListCount({ phone, inCollapsed, typed, count }) {
   if (!phone || !inCollapsed || typed || !(count > 0)) return 0;
   return count <= 3 ? count : 1;
 }
+
+// Re-resolves a live image field after an async photo upload (e.g. when undo or a redraw rebuilt
+// the form meanwhile). Returns null without mutating `root` if the entry, section or field is gone.
+export function resolveImageTarget({ root, path, schemaAt }) {
+  if (!root || !Array.isArray(path) || !path.length) return null;
+  if (schemaAt(path)?.widget !== 'image') return null;
+  const parentPath = path.slice(0, -1);
+  const key = path.at(-1);
+  let cursor = root;
+  for (let i = 0; i < parentPath.length; i++) {
+    const segment = parentPath[i];
+    if (cursor == null || typeof cursor !== 'object') return null;
+    if (typeof segment === 'number') {
+      if (!Array.isArray(cursor) || segment < 0 || segment >= cursor.length) return null;
+      cursor = cursor[segment];
+    } else if (cursor[segment] == null) {
+      if (schemaAt(parentPath.slice(0, i + 1))?.widget !== 'object') return null;
+      cursor = {};
+    } else {
+      cursor = cursor[segment];
+    }
+  }
+  if (cursor == null || typeof cursor !== 'object' || Array.isArray(cursor)) return null;
+  const parentSchema = schemaAt(parentPath);
+  const focusField = parentSchema?.fields?.find((f) => f.widget === 'focus' && (f.image ?? 'src') === key);
+  return {
+    parentPath,
+    key,
+    focusKey: focusField?.name ?? null,
+    apply(targetRoot, value) {
+      let holder = targetRoot;
+      for (const segment of parentPath) {
+        if (holder[segment] == null) holder[segment] = {};
+        holder = holder[segment];
+      }
+      if (focusField?.name && holder[key] !== value) delete holder[focusField.name];
+      holder[key] = value;
+    },
+  };
+}

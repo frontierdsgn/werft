@@ -36,66 +36,99 @@ fs.mkdirSync(evidenceDir, { recursive: true });
 const wait = { timeout: 15000 };
 
 // Surgically extend the disposable fixture without removing anything other journeys rely on
-// (keeps `menus: { main: 'Hauptmenü' },`, `</main></body>`, and all existing blocks intact).
+// (keeps `menus: { main: 'Hauptmenü' },`, `</main></body>`, existing `settingsFields`, and all
+// existing blocks intact so journeys compose in either order).
 async function prepareFixture() {
   const themePath = path.join(run.site, 'theme/index.js');
   const existing = await fsp.readFile(themePath, 'utf8');
-  if (existing.includes('/* phone-editing */')) return;
-  await fsp.mkdir(path.join(run.site, 'content/aktuelles'), { recursive: true });
-  await fsp.writeFile(path.join(run.site, 'assets/img/karte.png'), PNG_A);
   let next = existing;
-  if (!next.includes("fields.organization")) {
+  if (!next.includes('fields.organization')) {
+    if (next.includes('settingsFields: [')) {
+      next = next.replace('settingsFields: [', 'settingsFields: [fields.organization(), ');
+    } else {
+      next = next.replace('  formFields: [', '  settingsFields: [fields.organization()],\n  formFields: [');
+    }
+  }
+  if (!next.includes('postType:')) {
     next = next.replace(
-      "  formFields: [",
-      "  /* phone-editing */\n  settingsFields: [fields.organization()],\n  postType: { name: 'aktuelles', label: 'Aktuelles', singular: 'Beitrag', date: 'date', fields: [string('title', 'Titel'), fields.date('date', 'Datum'), markdown('body', 'Text')] },\n  formFields: [",
+      '  formFields: [',
+      "  postType: { name: 'aktuelles', label: 'Aktuelles', singular: 'Beitrag', date: 'date', fields: [string('title', 'Titel'), fields.date('date', 'Datum'), markdown('body', 'Text')] },\n  formFields: [",
     );
   }
   next = next.replace(
     "text: { label: 'Text', fields: [string('heading', 'Überschrift'), markdown('body', 'Text')],",
     "text: { label: 'Text', fields: [string('heading', 'Überschrift', { maxLength: 80 }), markdown('body', 'Text')],",
   );
-  next = next.replace(
-    "  blocks: {\n",
-    "  blocks: {\n    hero: { label: 'Bild', fields: [fields.picture('image', 'Bild')], render: (s, ctx) => ctx.html`<section class=\"hero\">${s.image?.src ? ctx.img(s.image) : ''}</section>` },\n",
-  );
+  if (!next.includes("hero: { label: 'Bild'")) {
+    next = next.replace(
+      "  blocks: {\n",
+      "  blocks: {\n    hero: { label: 'Bild', fields: [fields.picture('image', 'Bild')], render: (s, ctx) => ctx.html`<section class=\"hero\">${s.image?.src ? ctx.img(s.image) : ''}</section>` },\n",
+    );
+  }
   // Render organization hours inside <main> while keeping `</main></body>` verbatim for other journeys.
-  next = next.replace(
-    "${ctx.blocks(page.sections)}</main>",
-    "${ctx.blocks(page.sections)}${ctx.organization()?.hours?.length ? ctx.html`<section class=\"hours\">${ctx.organization().hours.map((h) => `${h.from}${h.to ? `–${h.to}` : ''}: ${h.opens}–${h.closes}`).join(', ')}</section>` : ''}</main>",
-  );
-  await fsp.writeFile(themePath, next);
-
+  if (!next.includes('ctx.organization()')) {
+    next = next.replace(
+      '${ctx.blocks(page.sections)}</main>',
+      "${ctx.blocks(page.sections)}${ctx.organization()?.hours?.length ? ctx.html`<section class=\"hours\">${ctx.organization().hours.map((h) => `${h.from}${h.to ? `–${h.to}` : ''}: ${h.opens}–${h.closes}`).join(', ')}</section>` : ''}</main>",
+    );
+  }
+  let changed = false;
+  if (next !== existing) {
+    await fsp.writeFile(themePath, next);
+    changed = true;
+  }
+  const imgPath = path.join(run.site, 'assets/img/karte.png');
+  if (!fs.existsSync(imgPath)) {
+    await fsp.writeFile(imgPath, PNG_A);
+    changed = true;
+  }
+  await fsp.mkdir(path.join(run.site, 'content/aktuelles'), { recursive: true });
   const indexPath = path.join(run.site, 'content/pages/index.json');
   const indexData = JSON.parse(await fsp.readFile(indexPath, 'utf8'));
   if (!indexData.sections.some((s) => s.type === 'hero')) {
     indexData.sections.push({ type: 'hero', image: { src: 'assets/img/karte.png', alt: 'Tageskarte' } });
     await fsp.writeFile(indexPath, `${JSON.stringify(indexData, null, 2)}\n`);
+    changed = true;
   }
-  await fsp.writeFile(path.join(run.site, 'content/pages/langer-titel.json'), `${JSON.stringify({
-    title: LONG_UNBROKEN_TITLE,
-    status: 'published',
-    sections: [],
-  }, null, 2)}\n`);
-  await fsp.writeFile(path.join(run.site, 'content/aktuelles/erster-beitrag.json'), `${JSON.stringify({
-    title: 'Erster Beitrag',
-    status: 'published',
-    date: '2026-11-01',
-    body: 'Hallo Welt.',
-  }, null, 2)}\n`);
+  const longPagePath = path.join(run.site, 'content/pages/langer-titel.json');
+  if (!fs.existsSync(longPagePath)) {
+    await fsp.writeFile(longPagePath, `${JSON.stringify({
+      title: LONG_UNBROKEN_TITLE,
+      status: 'published',
+      sections: [],
+    }, null, 2)}\n`);
+    changed = true;
+  }
+  const postPath = path.join(run.site, 'content/aktuelles/erster-beitrag.json');
+  if (!fs.existsSync(postPath)) {
+    await fsp.writeFile(postPath, `${JSON.stringify({
+      title: 'Erster Beitrag',
+      status: 'published',
+      date: '2026-11-01',
+      body: 'Hallo Welt.',
+    }, null, 2)}\n`);
+    changed = true;
+  }
   const siteSettingsPath = path.join(run.site, 'content/settings/site.json');
   const siteSettings = JSON.parse(await fsp.readFile(siteSettingsPath, 'utf8'));
-  siteSettings.organization = {
-    type: 'LocalBusiness',
-    hours: [{ from: 'Mo', to: 'Fr', opens: '09:00', closes: '18:00' }],
-    special_hours: [],
-  };
-  await fsp.writeFile(siteSettingsPath, `${JSON.stringify(siteSettings, null, 2)}\n`);
-  git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'add', '-A');
-  git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-q', '-m', 'Extend fixture for phone verification');
+  if (!siteSettings.organization?.hours?.length) {
+    siteSettings.organization = {
+      ...(siteSettings.organization ?? {}),
+      type: 'LocalBusiness',
+      hours: [{ from: 'Mo', to: 'Fr', opens: '09:00', closes: '18:00' }],
+      special_hours: siteSettings.organization?.special_hours ?? [],
+    };
+    await fsp.writeFile(siteSettingsPath, `${JSON.stringify(siteSettings, null, 2)}\n`);
+    changed = true;
+  }
+  if (changed) {
+    git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'add', '-A');
+    git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-q', '-m', 'Extend fixture for phone verification');
+  }
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
     const html = await (await fetch(`${run.url}/`)).text();
-    if (html.includes('09:00–18:00')) break;
+    if (html.includes('class="hours"')) break;
     await new Promise((r) => setTimeout(r, 250));
   }
 }
@@ -235,6 +268,18 @@ async function runPhoneSuite(engineName, browser) {
     expect(Math.round(topBoxAfterBlocked.y) === 0 && docScrollAfterBlocked.scrollY === 0 && docScrollAfterBlocked.appScrollTop === 0,
       `${engineName}: blocked save shifted toolbar: top.y=${topBoxAfterBlocked.y}, scroll=${JSON.stringify(docScrollAfterBlocked)}`);
 
+    // Saving the invalid edit from the "Auf der Seite" notice must switch back to form view and reveal the field.
+    await backToList();
+    await page.getByRole('button', { name: 'Auf der Seite' }).tap();
+    await page.locator('#ve-visual-desktop').waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
+    await page.locator('#ve-visual-desktop').waitFor({ state: 'hidden', timeout: 10000 });
+    await page.locator('#ve-form').waitFor({ state: 'visible', timeout: 10000 });
+    await headingInput.waitFor({ state: 'visible', timeout: 10000 });
+    expect(await headingInput.evaluate((n) => document.activeElement === n), `${engineName}: invalid heading not focused after saving from visual notice`);
+    const topBoxFromVisual = await page.locator('#ve-top').boundingBox();
+    expect(Math.round(topBoxFromVisual.y) === 0, `${engineName}: toolbar shifted after saving from visual notice: y=${topBoxFromVisual.y}`);
+
     const newHeading = `Tagesgericht ${stamp}`;
     await headingInput.fill(newHeading);
     await snap('page-text-edited', { checkTouchTargets: true });
@@ -277,6 +322,35 @@ async function runPhoneSuite(engineName, browser) {
     await saveAndWait();
     const savedIndex = JSON.parse(git('show', 'HEAD:content/pages/index.json'));
     expect(savedIndex.sections[1].image.src.includes(`foto-${stamp}`), `${engineName}: camera photo not saved in page: ${savedIndex.sections[1].image.src}`);
+
+    // Slow camera upload while Undo rebuilds the form: must re-resolve the live field and update the displayed photo.
+    const prevThumbSrc = await page.getByRole('group', { name: 'Abschnitte' }).locator('img.ve-thumb').first().getAttribute('src');
+    await page.getByRole('textbox', { name: 'Titel', exact: true }).fill(`Start-temp-${stamp}`);
+    await page.evaluate(() => {
+      const orig = Blob.prototype.arrayBuffer;
+      window.__releaseUpload = null;
+      Blob.prototype.arrayBuffer = function (...args) {
+        Blob.prototype.arrayBuffer = orig;
+        return orig.apply(this, args).then((buf) => new Promise((resolve) => {
+          window.__releaseUpload = () => resolve(buf);
+        }));
+      };
+    });
+    const slowPhotoPath = path.join(dir, `foto-slow-${stamp}.png`);
+    await fsp.writeFile(slowPhotoPath, PNG_A);
+    await directCameraInput.setInputFiles(slowPhotoPath);
+    await page.waitForFunction(() => typeof window.__releaseUpload === 'function', null, wait);
+    // Trigger Undo while the upload is in flight (rebuilds the form and detaches the old holder).
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: /Rückgängig/ }).tap();
+    await page.evaluate(() => window.__releaseUpload());
+    await page.waitForFunction((prev) => {
+      const img = document.querySelector('#ve-form img.ve-thumb');
+      return img && img.src.startsWith('blob:') && img.src !== prev && !document.querySelector('#ve-top .ve-save').disabled;
+    }, prevThumbSrc, wait);
+    await saveAndWait();
+    const savedAfterSlow = JSON.parse(git('show', 'HEAD:content/pages/index.json'));
+    expect(savedAfterSlow.sections[1].image.src.includes(`foto-slow-${stamp}`),
+      `${engineName}: slow camera upload after undo did not update live entry: ${savedAfterSlow.sections[1].image.src}`);
 
     // Also verify the image picker dialog offers both gallery upload and camera capture
     await page.getByRole('button', { name: 'Bild ändern' }).tap();

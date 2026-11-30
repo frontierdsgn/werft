@@ -9,7 +9,7 @@ import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues } from './limits.js';
-import { autoOpenListCount } from './phone.js';
+import { autoOpenListCount, isPhoneViewport } from './phone.js';
 
 const seededLists = new WeakMap();
 
@@ -61,7 +61,7 @@ export function buildForm(fields, value, ctx, path = []) {
 
 // Opens any collapsed ancestor (<details>) of the field at `fieldPath`, scrolls it into view and
 // focuses its control. Returns true when a matching control was found.
-export function revealField(root, fieldPath, openItems) {
+export function revealField(root, fieldPath, openItems, { block } = {}) {
   const key = JSON.stringify(fieldPath);
   const target = [...root.querySelectorAll('[data-field-path]')].find((n) => n.dataset.fieldPath === key);
   if (!target) return false;
@@ -71,7 +71,8 @@ export function revealField(root, fieldPath, openItems) {
       if (openItems && node.dataset.path) openItems.add(node.dataset.path);
     }
   }
-  target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const align = block ?? (typeof window !== 'undefined' && isPhoneViewport(window.innerWidth) ? 'nearest' : 'center');
+  target.scrollIntoView({ block: align, behavior: 'smooth' });
   target.querySelector('input, textarea, select, [contenteditable], button')?.focus({ preventScroll: true });
   return true;
 }
@@ -261,8 +262,8 @@ function control(field, holder, ctx, path, siblings = []) {
           button.disabled = true;
           cameraText.textContent = t('image.preparing');
           try {
-            const picked = await ctx.uploadImage(file, holder[name]);
-            if (picked) { set(picked); show(); changedIn(holder); }
+            const picked = await ctx.uploadImage(file, holder[name], { path, isConnected: () => cameraInput.isConnected });
+            if (picked && cameraInput.isConnected) { set(picked); show(); changedIn(holder); }
           } finally {
             cameraInput.value = '';
             cameraInput.disabled = false;

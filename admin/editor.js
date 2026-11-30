@@ -26,7 +26,7 @@ import { chooseLink } from './link-dialog.js';
 import { entryTargets, NEW_WINDOW, isWebLink } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from './limits.js';
-import { PHONE_BREAKPOINT, initialPhoneState, transitionViewport, previewMetrics, desktopOnlyVisual, cameraUploadAvailable } from './phone.js';
+import { PHONE_BREAKPOINT, initialPhoneState, transitionViewport, previewMetrics, desktopOnlyVisual, cameraUploadAvailable, resolveImageTarget } from './phone.js';
 
 const REPO = '/api/v1/repos/werft/site';
 const { site, theme, base } = await loadSite();
@@ -829,14 +829,45 @@ const isPatternExpired = (slug) => {
 const formContext = (onChange, source) => ({
   onChange, pickImage, pickFile, pickLink: (current, options) => pickLink(current, { ...options, source }), mediaURL, isPatternExpired, embeds: theme.embeds,
   phone: isPhone(),
-  uploadImage: can('media') ? async (file, current) => {
+  uploadImage: can('media') ? async (file, current, { path, isConnected } = {}) => {
     const accept = mediaAccept('image/*');
+    const targetLang = lang;
+    let uploadedPath = null;
+    const dropPending = () => {
+      if (!uploadedPath) return;
+      const u = uploads.get(uploadedPath);
+      if (u && !u.saved) {
+        URL.revokeObjectURL(u.url);
+        uploads.delete(uploadedPath);
+        delete media[uploadedPath];
+        drawBar();
+      }
+    };
     try {
       if (!accept.some((suffix) => file.name.toLowerCase().endsWith(suffix))) throw new Error(t('upload.type'));
-      const { path, note } = await upload(file);
+      const { path: savedPath, note } = await upload(file);
+      uploadedPath = savedPath;
+      const picked = current && !current.startsWith('/') ? savedPath : `${base}${savedPath}`;
+      if (!isConnected || isConnected()) {
+        if (note) toast(note, false, true);
+        return picked;
+      }
+      // The form was rebuilt while the photo was prepared (e.g. undo): re-resolve the live entry and field.
+      const liveRoot = lang === targetLang ? dataOf(source) : null;
+      const resolved = resolveImageTarget({
+        root: liveRoot,
+        path,
+        schemaAt: (at) => schemaAt(source, at, liveRoot),
+      });
+      if (!resolved) {
+        dropPending();
+        return null;
+      }
       if (note) toast(note, false, true);
-      return current && !current.startsWith('/') ? path : `${base}${path}`;
+      change(() => { resolved.apply(dataOf(source), picked); });
+      return null;
     } catch (error) {
+      dropPending();
       toast(t('images.uploadFailed', { message: error.message }), true);
       return null;
     }
@@ -1387,11 +1418,14 @@ function sourceOfPath(path) {
 
 function revealError(error) {
   if (!error?.source) return;
+  const switchedFromVisual = isPhone() && view !== 'form';
   if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
+  if (switchedFromVisual) view = 'form';
   if (languages.length && error.lang && error.lang !== lang) switchLanguage(error.lang, error.source);
+  else if (switchedFromVisual) setView('form', error.source);
   if (view === 'form') {
     if (selection !== error.source) open(error.source);
-    else { layout(); drawForm(); drawBar(); }
+    else if (!switchedFromVisual) { layout(); drawForm(); drawBar(); }
     formHandle?.revealField?.(error.fieldPath);
     return;
   }
