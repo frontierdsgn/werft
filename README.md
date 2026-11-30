@@ -49,8 +49,10 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 - **Gateway** ([gateway/core.js](gateway/core.js)): a small file API in the shape of Gitea's (tree,
   file contents, one commit for many files, history). It signs editors in with werft's own users
   (`.werft/users.json`, PBKDF2 password hashes), checks every change against the editor's role, and
-  stores it through a storage driver. It uses only the Fetch API and Web Crypto, so the same code
-  runs on Node and Cloudflare.
+  stores it through a storage driver. It and the drivers take a file path in one spelling only
+  ([paths.js](gateway/paths.js)): relative, without empty, `.`, `..` or `.git` parts and without
+  control characters; any other path gets 422. It uses only the Fetch API and Web Crypto, so the
+  same code runs on Node and Cloudflare.
 - **Storage drivers**: [git.js](gateway/storage/git.js) commits to a local checkout;
   [github.js](gateway/storage/github.js) commits through GitHub's REST API (GraphQL for bulk reads),
   signed in as a GitHub App ([github-app.js](gateway/storage/github-app.js)) or with a token.

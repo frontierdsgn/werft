@@ -42,6 +42,7 @@ import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
 import { isAddress } from './mail.js';
 import { readBody } from './body.js';
+import { validPath } from './paths.js';
 
 const PREFIX = '/api/werft';
 const ACCESS_TTL = 12 * 3600;
@@ -409,7 +410,9 @@ export function createGateway(options) {
     throw Object.assign(new Error(`Unknown ref ${ref}`), { status: 404 });
   }
 
-  const visible = (path) => classify(path, site) !== 'private';
+  // A path the editor sees: a valid one (paths.js) outside the private files.
+  const visible = (path) => validPath(path) && classify(path, site) !== 'private';
+  const invalidPath = (t, path) => error(422, t('path.invalid', { path: String(path) }));
 
   async function treeAt(sha) {
     return (await storage.tree(sha)).filter((e) => visible(e.path));
@@ -429,8 +432,8 @@ export function createGateway(options) {
     const changes = [];
     const touched = new Set();
     for (const file of body.files ?? []) {
-      const path = String(file.path ?? '').replace(/^\/+/, '');
-      if (!path || path.split('/').some((s) => s === '..' || s === '.')) return error(422, `Invalid path ${file.path}`);
+      const { path } = file;
+      if (!validPath(path)) return invalidPath(t, path);
       if (!visible(path)) return error(403, t('denied.private'));
       const media = file.operation !== 'delete' && classify(path, site) === 'media';
       const content = file.content ?? '';
@@ -438,8 +441,9 @@ export function createGateway(options) {
       if (media && content.length > 4 * Math.ceil(maxMedia / 3)) return tooLarge();
       const data = file.operation === 'delete' ? null : fromBase64(content);
       if (media && data.byteLength > maxMedia) return tooLarge();
-      const source = file.from_path && file.from_path !== path ? String(file.from_path).replace(/^\/+/, '') : path;
-      if (source.split('/').some((s) => s === '..' || s === '.' || s === '') || !visible(source)) return error(422, `Invalid path ${file.from_path}`);
+      const source = file.from_path && file.from_path !== path ? file.from_path : path;
+      if (!validPath(source)) return invalidPath(t, source);
+      if (!visible(source)) return error(403, t('denied.private'));
       // Each path once per save, so no change can slip past the checks of another.
       for (const p of new Set([source, path])) { if (touched.has(p)) return error(422, `${p} appears twice.`); touched.add(p); }
       const existing = blobOf(source);
@@ -508,6 +512,8 @@ export function createGateway(options) {
       const sha = await resolveRef(q.get('ref'));
       const files = await treeAt(sha);
       const { files: paths = [] } = await request.json();
+      const invalid = paths.findIndex((p) => !validPath(p));
+      if (invalid >= 0) return invalidPath(say(request), paths[invalid]);
       const entries = paths.map((p) => files.find((f) => f.path === p) ?? null);
       const contents = await readMany(sha, entries.filter(Boolean).map((e) => e.path));
       return json(entries.map((entry) => {
@@ -517,7 +523,8 @@ export function createGateway(options) {
       }));
     }
     if (sub.startsWith('/raw/')) {
-      const path = decodeURIComponent(sub.slice(5));
+      const path = (() => { try { return decodeURIComponent(sub.slice(5)); } catch { return sub.slice(5); } })();
+      if (!validPath(path)) return invalidPath(say(request), path);
       const bytes = visible(path) && await storage.read(await resolveRef(q.get('ref')), path);
       return bytes ? new Response(bytes, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }) : error(404, 'Not found');
     }
@@ -529,6 +536,7 @@ export function createGateway(options) {
     }
     if (sub === '/commits') {
       const path = q.get('path') ?? '';
+      if (path && !validPath(path)) return invalidPath(say(request), path);
       if (path && !visible(path)) return json([]);
       const limit = Math.min(Number(q.get('limit') ?? 30), 100);
       return json((await storage.log({ branch, path, limit })).map(giteaCommit));

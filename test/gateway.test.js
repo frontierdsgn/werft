@@ -31,12 +31,14 @@ async function repoFiles() {
     'site/content/events/a.json': '{"title":"A","status":"published"}\n',
     'site/content/settings/site.json': '{"title":"Site"}\n',
     'site/content/forms/newsletter.json': '{"title":"Newsletter","receive":true}\n',
+    // A name the editor cannot save, from outside the editor: neither listed nor mistaken for another.
+    'site/content/pages/a\tb.json': '{"title":"Tab"}\n',
     'outside.txt': 'not part of the site\n',
   };
 }
 
 const storages = {
-  async git(files) {
+  async git(files, site = 'site') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-gw-'));
     for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); }
     const git = (...args) => execFileSync('git', args, { cwd: root, env: { ...process.env, GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'admin@test', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'admin@test' } });
@@ -45,7 +47,7 @@ const storages = {
     git('commit', '--quiet', '-m', 'init');
     // Whether a commit the branch leads to has a file with this text.
     const reachable = (branch, text) => { try { return git('log', '-p', '--format=', branch, '--').toString().includes(text); } catch { return false; } };
-    return { storage: await gitStorage(path.join(root, 'site')), outside: () => fs.readFileSync(path.join(root, 'outside.txt'), 'utf8'), working: (rel) => (fs.existsSync(path.join(root, 'site', rel)) ? fs.readFileSync(path.join(root, 'site', rel), 'utf8') : null), reachable };
+    return { storage: await gitStorage(path.join(root, site)), outside: () => fs.readFileSync(path.join(root, 'outside.txt'), 'utf8'), working: (rel) => (fs.existsSync(path.join(root, 'site', rel)) ? fs.readFileSync(path.join(root, 'site', rel), 'utf8') : null), reachable };
   },
   async github(files) {
     const hub = fakeGitHub();
@@ -246,6 +248,51 @@ test('rejects an oversized save stream without a declared length', async () => {
   }));
   assert.equal(response.status, 413);
   assert.equal(cancelled, true);
+});
+
+test('accepts each path in one spelling only, on every file route', async () => {
+  const admin = await signIn('admin@test', 'admin-password');
+  const contrib = await signIn('contrib@test', 'contrib-password');
+  const refused = (response, path) => {
+    assert.equal(response.status, 422, JSON.stringify(path));
+    assert.equal(response.data.message, `Dieser Dateiname ist nicht erlaubt: „${path}“.`);
+  };
+  // "./" and ".." do not lead around the private files.
+  for (const path of ['./.werft/users.json', 'content/../.werft/users.json', '.werft//users.json']) {
+    refused(await call(`/raw/${encodeURIComponent(path)}?ref=main`, { token: contrib }), path);
+    refused(await call(`/commits?sha=main&path=${encodeURIComponent(path)}`, { token: contrib }), path);
+    refused(await call('/file-contents?ref=main', { token: contrib, method: 'POST', body: { files: [path] } }), path);
+  }
+  assert.deepEqual((await call('/commits?sha=main&path=.werft/users.json', { token: contrib })).data, []);
+  // git reads the path literally: no wildcard or magic spelling reaches the private files.
+  for (const path of [':/.werft/users.json', '.werf?/users.json', '.werf[t]/users.json', '*users.json', ':(glob)**/users.json']) {
+    const response = await call(`/commits?sha=main&path=${encodeURIComponent(path)}`, { token: contrib });
+    assert.ok(response.status === 422 || (response.status === 200 && response.data.length === 0), `${path}: ${response.status} ${JSON.stringify(response.data)}`);
+  }
+  // Nothing is written into git's own directory, under any spelling of it.
+  const save = (file) => call('/contents', { token: admin, method: 'POST', body: { branch: 'main', message: 'x', files: [file] } });
+  const text = b64('{"title":"X"}');
+  for (const path of ['.git/hooks/x', '.GIT/hooks/x', 'content/.Git/config', '/content/pages/x.json', 'content/pages//x.json', 'content/pages/./x.json', 'content/pages/', 'content/pages/a\tb.json', 'content/pages/a\0b.json', 'content/pages/a\x7fb.json', '']) {
+    refused(await save({ operation: 'create', path, content: text }), path);
+  }
+  const { data: { tree } } = await call('/git/trees/main?recursive=1', { token: admin });
+  const index = tree.find((e) => e.path === 'content/pages/index.json');
+  refused(await save({ operation: 'update', from_path: '.git/config', path: 'content/pages/index.json', content: text, sha: index.sha }), '.git/config');
+  refused(await save({ operation: 'update', from_path: 'content/pages/index.json', path: '.git/config', content: text, sha: index.sha }), '.git/config');
+  assert.equal(store.working('.git/hooks/x') ?? null, null);
+  assert.equal(store.working('.GIT/hooks/x') ?? null, null);
+  assert.equal(store.working('content/pages/x.json') ?? null, null);
+  // The storage refuses such a path itself.
+  const { sha: parent } = await store.storage.head('main');
+  await assert.rejects(store.storage.commit({ branch: 'main', parent, message: 'x', author: { name: 'A', email: 'admin@test' }, changes: [{ path: '.git/hooks/y', data: Buffer.from('x') }] }), { status: 422 });
+  assert.equal(store.working('.git/hooks/y') ?? null, null);
+  // A tab in a name is part of the name: the storage lists the whole name, the editor does not see it.
+  assert.ok((await store.storage.tree(parent)).some((e) => e.path === 'content/pages/a\tb.json'));
+  assert.ok(!tree.some((e) => e.path.startsWith('content/pages/a')), JSON.stringify(tree.map((e) => e.path)));
+  // A valid path still saves, with the new file's sha.
+  const created = await save({ operation: 'create', path: 'content/pages/x.json', content: text });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.files[0].sha, (await call('/git/trees/main?recursive=1', { token: admin })).data.tree.find((e) => e.path === 'content/pages/x.json').sha);
 });
 
 test('lets administrators manage users and revokes tokens of changed users', async () => {
@@ -543,6 +590,19 @@ test('with a Turnstile secret, takes only submissions Turnstile confirms', async
   assert.deepEqual(data.forms[0].submissions.find((s) => s.fields.email === 'human@test').fields, { email: 'human@test' }, 'the token is not stored');
   assert.ok(!data.forms[0].submissions.some((s) => s.fields.email === 'robot@test'));
 });
+});
+
+test('a site at the root of its git checkout: "./" does not lead to the private files', async () => {
+  const files = Object.fromEntries(Object.entries(await repoFiles()).filter(([p]) => p.startsWith('site/')).map(([p, text]) => [p.slice(5), text]));
+  const { storage } = await storages.git(files, '.');
+  const gateway = createGateway({ storage, secret: 'x'.repeat(32), branch: 'main', iterations: 1000, site: { name: 'Test', contentDir: 'content', postType: 'events' } });
+  const signIn = await gateway(new Request(`${ORIGIN}/api/werft/session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'contrib@test', password: 'contrib-password' }) }));
+  const headers = { authorization: `token ${(await signIn.json()).access_token}` };
+  const raw = await gateway(new Request(`${API}/raw/.%2F.werft%2Fusers.json?ref=main`, { headers }));
+  assert.equal(raw.status, 422);
+  assert.doesNotMatch(await raw.text(), /admin@test/);
+  const log = await gateway(new Request(`${API}/commits?sha=main&path=./.werft/users.json`, { headers }));
+  assert.equal(log.status, 422);
 });
 
 // A theme opens chosen site settings and menus to editors; the gateway compares each editor's
