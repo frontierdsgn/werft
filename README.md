@@ -100,6 +100,10 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
   anchor) open a small dialog; "Abschnitt bearbeiten" shows all fields of a section as a form.
   Layout follows the theme: no free positioning or resizing. Behind the lock ("Layout gesperrt")
   sections and list items can be added, duplicated, moved and removed. Desktop and mobile width.
+- **On a phone** (up to 700 px wide): the sidebar opens as a full-screen list and the form view
+  becomes a single column with touch targets of at least 44 px, the live preview behind "Vorschau",
+  and camera upload ("Foto aufnehmen …") on image pickers and the media library. "Auf der Seite"
+  stays desktop-only and says so, offering a button back to the form view.
 - Links: "Link" in the bar of rich text, and "Link auswählen …" beside the address of a link field
   (`fields.link()`, menu items, a theme's own text field with `link: true`), open a dialog that
   chooses where the link leads, by keyboard too: a page or post in the language of the entry being

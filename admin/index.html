@@ -22,6 +22,7 @@
   <nav id="ve-pages"></nav>
   <footer>
     <p id="ve-help-offer" class="ve-hint" data-t="help.offer" hidden>Neu hier? In der Hilfe finden Sie kurze Anleitungen.</p>
+    <button type="button" id="ve-side-save" class="ve-primary ve-save" data-t="save" hidden>Speichern</button>
     <button type="button" id="ve-help-open" data-t="help">Hilfe</button>
     <button type="button" id="ve-signout" data-t="signOut">Abmelden</button>
   </footer>
@@ -30,6 +31,15 @@
   <div id="ve-top" role="toolbar" aria-label="Editor" data-t-label="top.label"></div>
   <div id="ve-body">
     <main id="ve-form" hidden></main>
+    <section id="ve-visual-desktop" class="ve-form-page" hidden>
+      <div class="ve-card">
+        <h2 data-t="view.visual">Auf der Seite</h2>
+        <p class="ve-lead" data-t="visual.desktopOnly">„Auf der Seite“ gibt es nur auf größeren Bildschirmen. Auf dem Handy bearbeiten Sie Ihre Website im Formular.</p>
+        <div class="ve-actions-row">
+          <button type="button" id="ve-use-form" class="ve-primary" data-t="visual.useForm">Im Formular bearbeiten</button>
+        </div>
+      </div>
+    </section>
     <div id="ve-stage" data-device="desktop">
       <div id="ve-device">
         <iframe id="ve-frame" title="Vorschau der Seite" data-t-title="frame.title"></iframe>
@@ -60,7 +70,10 @@
 </dialog>
 <dialog id="ve-media" class="ve-dialog ve-wide-dialog" aria-labelledby="ve-media-title">
   <header><h2 id="ve-media-title" data-t="image.pick">Bild wählen</h2><button type="button" class="ve-tool ve-cancel" data-t="cancel">Abbrechen</button></header>
-  <label class="ve-upload ve-primary"><span data-t="image.uploadNew">Neues Bild hochladen …</span><input type="file"></label>
+  <div class="ve-actions-row ve-media-upload">
+    <label class="ve-upload ve-primary"><span data-t="image.uploadNew">Neues Bild hochladen …</span><input type="file"></label>
+    <label class="ve-upload ve-tool ve-camera" hidden><span data-t="image.takePhoto">Foto aufnehmen …</span><input type="file" accept="image/*" capture="environment"></label>
+  </div>
   <div role="alert"></div>
   <div class="ve-media-grid"></div>
 </dialog>

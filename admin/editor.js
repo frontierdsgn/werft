@@ -26,6 +26,7 @@ import { chooseLink } from './link-dialog.js';
 import { entryTargets, NEW_WINDOW, isWebLink } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from './limits.js';
+import { PHONE_BREAKPOINT, initialPhoneState, previewMetrics, desktopOnlyVisual, cameraUploadAvailable } from './phone.js';
 
 const REPO = '/api/v1/repos/werft/site';
 const { site, theme, base } = await loadSite();
@@ -261,9 +262,13 @@ let current = slugsIn('pages').includes('index') ? 'index' : slugsIn('pages')[0]
 const pageSource = () => `page:${current ?? (slugsIn('pages', defaultLang).includes('index') ? 'index' : slugsIn('pages', defaultLang)[0] ?? 'index')}`;
 // The view, and what the form view shows: a source (page:<slug>, post:<slug>, settings, …), or
 // `media`, `submissions`, `users` or `account`. Both come from the address, then from the last visit.
-let view = ['visual', 'form'].includes(hashView) ? hashView : localStorage.getItem('werft.view') === 'visual' ? 'visual' : 'form';
+const phoneQuery = matchMedia(`(max-width: ${PHONE_BREAKPOINT}px)`);
+const isPhone = () => phoneQuery.matches;
+const initial = initialPhoneState({ width: innerWidth, hashOpen, hashView, savedView: localStorage.getItem('werft.view') });
+let view = initial.view;
+let phoneScreen = initial.phoneScreen;
 let selection = pageSource();
-let showPreview = innerWidth >= 1200;
+let showPreview = initial.showPreview;
 let editing = false;
 let locked = true;
 let device = 'desktop';
@@ -563,7 +568,10 @@ doc.addEventListener('click', (event) => {
     // A click on a section of the previewed page opens it in the form.
     event.preventDefault();
     const index = sectionOf(node);
-    if (index != null && selection === `page:${current}`) formHandle?.reveal(['sections', index]);
+    if (index != null && selection === `page:${current}`) {
+      if (isPhone() && showPreview) { showPreview = false; layout(); drawBar(); }
+      formHandle?.reveal(['sections', index]);
+    }
     return;
   }
   if (!editing) {
@@ -974,10 +982,14 @@ function pickMedia(current, { accept, image = false }) {
   return new Promise((resolve) => {
     const dialog = $('#ve-media');
     const grid = dialog.querySelector('.ve-media-grid');
-    const label = dialog.querySelector('.ve-upload span');
+    const uploadWrap = dialog.querySelector('.ve-upload:not(.ve-camera)');
+    const label = uploadWrap.querySelector('span');
+    const cameraWrap = dialog.querySelector('.ve-camera');
+    const cameraLabel = cameraWrap.querySelector('span');
     const heading = image ? t('image.pick') : t('file.pick');
     $('#ve-media-title').textContent = heading;
     label.textContent = image ? t('image.uploadNew') : t('file.uploadNew');
+    cameraLabel.textContent = t('image.takePhoto');
     const errorMessage = dialog.querySelector('[role="alert"]');
     errorMessage.textContent = '';
     const matches = (path) => accept.some((suffix) => path.toLowerCase().endsWith(suffix));
@@ -996,20 +1008,23 @@ function pickMedia(current, { accept, image = false }) {
       return b;
     }));
     if (!paths.length && !image) grid.append(el('p', {}, t('file.none')));
-    const input = dialog.querySelector('input[type=file]');
+    const input = uploadWrap.querySelector('input[type=file]');
+    const cameraInput = cameraWrap.querySelector('input[type=file]');
     input.accept = accept.join(',');
-    input.closest('label').hidden = !can('media') || !accept.length;
+    uploadWrap.hidden = !can('media') || !accept.length;
+    cameraWrap.hidden = !cameraUploadAvailable({ image, canMedia: can('media'), accept });
     input.value = '';
+    cameraInput.value = '';
     const controls = [...dialog.querySelectorAll('button, input')];
     let busy = false;
     dialog.oncancel = (event) => { if (busy) event.preventDefault(); };
-    input.onchange = async () => {
-      const file = input.files[0];
+    const handleUpload = (sourceInput, sourceLabel) => async () => {
+      const file = sourceInput.files[0];
       if (!file) return;
       errorMessage.textContent = '';
-      const text = label.textContent;
+      const text = sourceLabel.textContent;
       busy = true;
-      label.textContent = image ? t('image.preparing') : t('file.preparing');
+      sourceLabel.textContent = image ? t('image.preparing') : t('file.preparing');
       controls.forEach((c) => { c.disabled = true; });
       try {
         if (!matches(file.name)) throw new Error(t('upload.type'));
@@ -1019,12 +1034,14 @@ function pickMedia(current, { accept, image = false }) {
       } catch (error) {
         errorMessage.textContent = t('images.uploadFailed', { message: error.message });
       } finally {
-        input.value = '';
+        sourceInput.value = '';
         busy = false;
-        label.textContent = text;
+        sourceLabel.textContent = text;
         controls.forEach((c) => { c.disabled = false; });
       }
     };
+    input.onchange = handleUpload(input, label);
+    cameraInput.onchange = handleUpload(cameraInput, cameraLabel);
     dialog.querySelector('.ve-cancel').onclick = () => dialog.close();
     dialog.onclose = () => resolve(chosen);
     dialog.showModal();
@@ -1244,23 +1261,13 @@ function languageOf(source) {
 
 function drawBar() {
   keepDraft();
+  const sideSave = $('#ve-side-save');
+  if (sideSave) sideSave.hidden = !isDirty();
   const bar = $('#ve-top');
   const shown = view === 'form' ? selection : current ? `page:${current}` : null;
   const { kind, title } = (shown && describe(shown)) ?? {};
   const language = shown && languageOf(shown);
   const data = /^(page|post(\.[^:]*)?|term\.[^:]*|pattern|form):/.test(shown) ? dataOf(shown) : null;
-  const left = el('div', { className: 've-top-left' });
-  if (editing || view === 'form') {
-    const saveButton = button(t('save'), t('save.shortcut'), save, 've-primary ve-save');
-    saveButton.disabled = !isDirty();
-    const undoButton = button('', t('undo.shortcut'), undo);
-    const redoButton = button('', t('redo.shortcut'), redo);
-    undoButton.append(el('span', { ariaHidden: 'true' }, '↶'), el('span', { className: 've-btn-text' }, t('undo')));
-    redoButton.append(el('span', { ariaHidden: 'true' }, '↷'), el('span', { className: 've-btn-text' }, t('redo')));
-    undoButton.disabled = !undoStack.length;
-    redoButton.disabled = !redoStack.length;
-    left.append(saveButton, ...(view === 'visual' ? [button(t('finish'), null, finish, 've-tool')] : []), undoButton, redoButton);
-  } else left.append(button(t('edit'), null, startEditing, 've-primary'));
   const state = el('span', { className: isDirty() ? 've-state ve-unsaved' : 've-state' }, isDirty() ? t('state.unsaved') : t('state.saved'));
   // Beside an entry of that save only: another entry's title would claim it.
   const online = !isDirty() && shown && live?.paths.includes(fileOf(shown)) && liveText();
@@ -1268,6 +1275,62 @@ function drawBar() {
   const entryStatus = data && (shown.startsWith('page:') || isPost(shown)) ? statusOf(data) : data && shown.startsWith('pattern:') && isExpired(data) ? t('status.expired') : '';
   const center = el('div', { className: 've-top-center' }, el('strong', {}, title ?? ''),
     el('span', {}, `${kind ?? ''}${language ? ` · ${languageName(language)}` : ''}${entryStatus ? ` · ${entryStatus}` : ''} · `, state));
+  const makeSave = () => {
+    const b = button(t('save'), t('save.shortcut'), save, 've-primary ve-save');
+    b.disabled = !isDirty();
+    return b;
+  };
+  const makeUndoRedo = () => {
+    const undoButton = button('', t('undo.shortcut'), undo);
+    const redoButton = button('', t('redo.shortcut'), redo);
+    undoButton.append(el('span', { ariaHidden: 'true' }, '↶'), el('span', { className: 've-btn-text' }, t('undo')));
+    redoButton.append(el('span', { ariaHidden: 'true' }, '↷'), el('span', { className: 've-btn-text' }, t('redo')));
+    undoButton.disabled = !undoStack.length;
+    redoButton.disabled = !redoStack.length;
+    return [undoButton, redoButton];
+  };
+  if (isPhone()) {
+    const back = button('', null, () => {
+      phoneScreen = 'list';
+      showPreview = false;
+      layout();
+      drawPages();
+      drawBar();
+      $('#ve-pages button[aria-current="page"]')?.focus();
+    }, 've-tool ve-top-back');
+    back.append(el('span', { ariaHidden: 'true' }, '←'), el('span', {}, t('side.label')));
+    const left = el('div', { className: 've-top-left' }, back);
+    const right = el('div', { className: 've-top-right' });
+    if (desktopOnlyVisual({ phone: true, view })) {
+      if (isDirty()) right.append(makeSave());
+      const visualCenter = el('div', { className: 've-top-center' }, el('strong', {}, t('view.visual')), el('span', {}, state));
+      bar.replaceChildren(left, right, el('div', { className: 've-top-meta' }, visualCenter));
+      return;
+    }
+    if (hasPreview()) {
+      const toggle = button(showPreview ? t('edit') : t('preview.short'), null, () => {
+        showPreview = !showPreview;
+        if (showPreview && drawSoon) { clearTimeout(drawSoon); drawSoon = null; draw(); }
+        layout();
+        drawBar();
+        updatePreviewScale();
+      }, `ve-tool${showPreview ? ' ve-on' : ''}`);
+      toggle.setAttribute('aria-pressed', String(showPreview));
+      right.append(toggle);
+    }
+    right.append(makeSave());
+    const tools = el('div', { className: 've-top-tools' });
+    if (showPreview && hasPreview()) {
+      if (shown?.startsWith('page:') && data) tools.append(el('a', { href: pageURL(shown.slice(5)), target: '_blank', rel: 'noopener', className: 've-tool', title: t('page.viewTitle') }, t('page.view')));
+    } else tools.append(...makeUndoRedo());
+    bar.replaceChildren(left, right, el('div', { className: 've-top-meta' }, center, tools));
+    return;
+  }
+  const left = el('div', { className: 've-top-left' });
+  if (editing || view === 'form') {
+    const [undoButton, redoButton] = makeUndoRedo();
+    left.append(makeSave(), ...(view === 'visual' ? [button(t('finish'), null, finish, 've-tool')] : []), undoButton, redoButton);
+  } else left.append(button(t('edit'), null, startEditing, 've-primary'));
   const right = el('div', { className: 've-top-right' });
   if (view === 'form') {
     if (hasPreview()) {
@@ -1310,10 +1373,11 @@ function sourceOfPath(path) {
 
 function revealError(error) {
   if (!error?.source) return;
+  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
   if (languages.length && error.lang && error.lang !== lang) switchLanguage(error.lang, error.source);
   if (view === 'form') {
     if (selection !== error.source) open(error.source);
-    else drawForm();
+    else { layout(); drawForm(); drawBar(); }
     formHandle?.revealField?.(error.fieldPath);
     return;
   }
@@ -1576,6 +1640,7 @@ $('#ve-stage').addEventListener('mouseleave', () => { hover = {}; paint(); });
 function openPage(slug) {
   current = slug;
   if (view === 'form') selection = `page:${slug}`;
+  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
   selected = null;
   closePanel();
   win.scrollTo(0, 0);
@@ -1589,12 +1654,14 @@ function openPage(slug) {
 // account) opens in the form view.
 function open(source) {
   const [kind, slug] = source.split(':');
-  if (view === 'visual') {
+  if (view === 'visual' && !isPhone()) {
     if (kind === 'page') return openPage(slug);
     if (typeOfKind(kind)) return openPost(slug, typeOfKind(kind).name);
     if (['settings', 'menus', 'redirects', 'form'].includes(kind)) return openPanel(describe(source).title, source, []);
     return setView('form', source);
   }
+  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
+  if (view === 'visual') return setView('form', source);
   if (kind === 'page') return openPage(slug);
   selection = source;
   closePanel();
@@ -1606,10 +1673,11 @@ function open(source) {
 function setView(next, source) {
   const target = source ?? (next === 'form' ? pageSource() : selection);
   view = next;
-  localStorage.setItem('werft.view', view);
+  if (!isPhone() || view === 'form') localStorage.setItem('werft.view', view);
   hover = {};
   selected = null;
   closePanel();
+  if (desktopOnlyVisual({ phone: isPhone(), view })) { phoneScreen = 'edit'; showPreview = false; }
   // Unsaved changes made in the form keep "Speichern" in view on the page.
   if (view === 'visual' && isDirty()) editing = true;
   if (view === 'form') selection = target;
@@ -1617,31 +1685,49 @@ function setView(next, source) {
   layout();
   draw();
   if (view === 'form') drawForm();
-  else if (!target.startsWith('page:') && (isPost(target) || /^(settings|menus|redirects|form)\b/.test(target)) && dataOf(target)) open(target);
+  else if (!isPhone() && !target.startsWith('page:') && (isPost(target) || /^(settings|menus|redirects|form)\b/.test(target)) && dataOf(target)) open(target);
 }
 
 // The view and whether the form view shows its preview, for the stylesheet; the address keeps both.
 function layout() {
   const app = $('#ve-app');
+  const phone = isPhone();
+  const visualBlocked = desktopOnlyVisual({ phone, view });
   app.dataset.view = view;
-  app.dataset.preview = String(view === 'visual' || (showPreview && hasPreview()));
+  app.dataset.phone = phoneScreen;
+  app.dataset.preview = String(!visualBlocked && (view === 'visual' || (showPreview && hasPreview())));
   for (const b of document.querySelectorAll('.ve-views button[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
-  $('#ve-form').hidden = view !== 'form';
+  $('#ve-form').hidden = view !== 'form' || (phone && showPreview && hasPreview());
+  $('#ve-visual-desktop').hidden = !visualBlocked;
   history.replaceState(null, '', `#${view}/${encodeURIComponent(view === 'form' ? selection : pageSource())}${isDefault() ? '' : `/${lang}`}`);
 }
 
 // The form view's preview: the page at a common laptop width, scaled down to the room beside the
-// form.
+// form (or 1:1 viewport width on a phone).
 const stage = $('#ve-stage');
 const PREVIEW_WIDTH = 1200;
-new ResizeObserver(() => {
-  if (!stage.clientWidth) return;
-  const scale = Math.min(1, stage.clientWidth / PREVIEW_WIDTH);
+function updatePreviewScale() {
+  const metrics = previewMetrics({ phone: isPhone(), stageWidth: stage.clientWidth, stageHeight: stage.clientHeight, desktopWidth: PREVIEW_WIDTH });
+  if (!metrics) return;
   const style = $('#ve-app').style;
-  style.setProperty('--ve-preview-width', `${Math.max(PREVIEW_WIDTH, stage.clientWidth)}px`);
-  style.setProperty('--ve-preview-scale', scale);
-  style.setProperty('--ve-preview-height', `${stage.clientHeight / scale}px`);
-}).observe(stage);
+  style.setProperty('--ve-preview-width', `${metrics.width}px`);
+  style.setProperty('--ve-preview-scale', metrics.scale);
+  style.setProperty('--ve-preview-height', `${metrics.height}px`);
+}
+new ResizeObserver(updatePreviewScale).observe(stage);
+phoneQuery.addEventListener('change', () => {
+  if (isPhone()) {
+    showPreview = false;
+    closePanel();
+  } else {
+    showPreview = innerWidth >= 1200;
+  }
+  layout();
+  drawBar();
+  drawPages();
+  updatePreviewScale();
+  if (!isPhone() && view === 'visual') paint();
+});
 
 let formHandle = null;
 let formShows = null;
@@ -2011,6 +2097,7 @@ async function newEntry(kind) {
   if (!title) return;
   const slug = unique(FOLDERS[kind], slugify(title));
   change(() => { files.set(fileOf(`${kind}:${slug}`), { sha: null, saved: null, data: kind === 'pattern' ? { title, sections: [] } : { title } }); });
+  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
   setView('form', `${kind}:${slug}`);
 }
 
@@ -2229,7 +2316,14 @@ function openHelp() {
 $('#ve-user').textContent = me.name ?? me.email;
 $('#ve-site').textContent = site.name;
 $('#ve-signout').addEventListener('click', () => app.signOut());
-for (const b of document.querySelectorAll('.ve-views button[data-view]')) b.addEventListener('click', () => { if (b.dataset.view !== view) setView(b.dataset.view); });
+$('#ve-side-save').addEventListener('click', save);
+$('#ve-use-form').addEventListener('click', () => { phoneScreen = 'edit'; setView('form', selection); });
+for (const b of document.querySelectorAll('.ve-views button[data-view]')) {
+  b.addEventListener('click', () => {
+    if (b.dataset.view !== view) setView(b.dataset.view);
+    else if (isPhone() && b.dataset.view === 'visual') { phoneScreen = 'edit'; layout(); drawBar(); }
+  });
+}
 $('#ve-help-open').addEventListener('click', openHelp);
 $('#ve-help-close').addEventListener('click', () => $('#ve-help').close());
 const helpKey = `werft.helpSeen:${base}:${me.email.toLowerCase()}`;
@@ -2243,7 +2337,7 @@ $('#ve-app').hidden = false;
 if (hashOpen && /^(page|post\.[^:]+|term\.[^:]+|pattern|form):/.test(hashOpen) && FOLDERS[hashOpen.split(':')[0]] ? dataOf(hashOpen) : ['settings', 'menus', 'redirects', 'media', 'submissions', 'users', 'deleted', 'account'].includes(hashOpen)) {
   if (hashOpen.startsWith('page:')) current = hashOpen.slice(5);
   selection = hashOpen;
-}
+} else if (isPhone() && view !== 'visual') phoneScreen = 'list';
 setView(view, selection);
 if (draftOffered) offerDraft(draftOffered);
 // Publishes due scheduled entries; administrators learn when the host cannot (e.g. a missing permission).
