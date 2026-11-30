@@ -116,7 +116,16 @@ async function readFiles(paths, ref, editPermissions = false) {
 
 const { tree, sha: treeRef } = await api(`${REPO}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
 const contentPaths = tree.map((e) => e.path).filter((p) => p.startsWith(`${contentDir}/`) && p.endsWith('.json'));
-for (const f of (await readFiles(contentPaths, treeRef, !can('content') && can('post'))).filter(Boolean)) {
+const permissionPaths = [];
+const regularPaths = [];
+const postDirectories = new Set((can('post') && !can('content') ? postTypes : []).flatMap(({ name }) =>
+  [defaultLang, ...languages.slice(1)].map((language) => `${langDir(language)}/${name}`)));
+for (const path of contentPaths) {
+  const directory = path.slice(0, path.lastIndexOf('/'));
+  (postDirectories.has(directory) ? permissionPaths : regularPaths).push(path);
+}
+const contentFiles = (await readFiles(regularPaths, treeRef)).concat(await readFiles(permissionPaths, treeRef, true));
+for (const f of contentFiles.filter(Boolean)) {
   const text = decodeBase64(f.content);
   files.set(f.path, { canEdit: f.canEdit, sha: f.sha, saved: canon(JSON.parse(text)), data: JSON.parse(text) });
 }

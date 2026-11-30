@@ -110,6 +110,13 @@ try {
     outside('Kaputte Seite', () => fs.writeFileSync(path.join(pagesDir, broken), '{"title":"Kaputt","status":"published","sections":[{"type":"gibt-es-nicht"}]}\n'));
     const alert = page.locator('pre[role="alert"]');
     await alert.waitFor(wait);
+    const signedOut = await page.context().browser().newPage({ locale: 'de-DE' });
+    try {
+      await signedOut.goto(`${j.run.url}/admin/`);
+      await signedOut.getByRole('button', { name: 'Anmelden', exact: true }).waitFor(wait);
+      await signedOut.locator('body > pre[role="alert"]').waitFor({ state: 'visible', ...wait });
+      await signedOut.screenshot({ path: path.join(j.dir, 'build-alert-sign-in.png') });
+    } finally { await signedOut.close(); }
     await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Hilfe', exact: true }).click();
     await page.getByRole('button', { name: 'Schließen', exact: true }).click();
     cleanUp();

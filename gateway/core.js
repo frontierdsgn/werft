@@ -610,11 +610,14 @@ export function createGateway(options) {
       if (!Array.isArray(paths) || paths.length > 200 || new Set(paths).size !== paths.length) return error(422, t('files.invalidList'));
       const invalid = paths.findIndex((p) => !validPath(p));
       if (invalid >= 0) return invalidPath(t, paths[invalid]);
+      const ownPostsOnly = q.get('permissions') === 'edit' && ['author', 'contributor'].includes(user.role);
+      if (ownPostsOnly && paths.filter((p) => classify(p, site) === 'post').length > 8) {
+        return error(422, t('files.editPermissionsLimit'));
+      }
       const sha = await resolveRef(q.get('ref'));
       const files = await treeAt(sha);
       const entries = paths.map((p) => files.find((f) => f.path === p) ?? null);
       const contents = await readMany(sha, entries.filter(Boolean).map((e) => e.path));
-      const ownPostsOnly = q.get('permissions') === 'edit' && ['author', 'contributor'].includes(user.role);
       return json(await Promise.all(entries.map(async (entry) => {
         if (!entry) return null;
         const bytes = contents.shift();

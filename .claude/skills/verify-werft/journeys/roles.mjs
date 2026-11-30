@@ -20,6 +20,15 @@ const signOut = async () => {
   await j.page.getByRole('button', { name: 'Anmelden', exact: true }).waitFor(wait);
 };
 
+async function waitForAdmin() {
+  const head = j.git('rev-parse', 'HEAD').trim();
+  for (const deadline = Date.now() + wait.timeout; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
+    const build = await fetch(`${j.run.url}/_werft/build.json`).then((response) => response.json()).catch(() => null);
+    if (build?.commit === head && (await fetch(`${j.run.url}/admin/werft/index.js`)).ok) return;
+    assert.ok(Date.now() < deadline, 'the admin modules for the role fixture are not ready');
+  }
+}
+
 // The journey controls when to reopen the editor after changing its fixture.
 await j.page.addInitScript(() => document.addEventListener('werft:reload', (event) => event.preventDefault()));
 
@@ -36,11 +45,7 @@ try {
   }
   j.git('add', 'theme/index.js', '.werft/users.json');
   j.git('commit', '-qm', 'Set up role fixture', '--', 'theme/index.js', '.werft/users.json');
-  for (const deadline = Date.now() + wait.timeout; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
-    const response = await fetch(`${j.run.url}/admin/site/theme/index.js`);
-    if (response.ok && (await response.text()).includes('postType:')) break;
-    assert.ok(Date.now() < deadline, 'the editor does not serve the role fixture');
-  }
+  await waitForAdmin();
 
   for (const user of identities) {
     if (user.role !== 'author') await signOut();
@@ -54,7 +59,7 @@ try {
       await j.step(`${user.role} can only view ${heading}`, async (page) => {
         await page.evaluate((hash) => { location.hash = hash; }, hash);
         await page.getByRole('heading', { name: heading, level: 1 }).waitFor(wait);
-        await page.getByText('Du darfst diesen Inhalt mit deiner Rolle nur ansehen.').waitFor(wait);
+        await page.getByText('Mit Ihrer Rolle können Sie diesen Inhalt nur ansehen.').waitFor(wait);
         assert.equal(await page.getByRole('main').getByRole('textbox').count(), 0);
         assert.equal(await page.getByText(/Frühere Versionen|Vorschau-Links|löschen …/).count(), 0);
         if (hash.startsWith('page:')) {
@@ -66,19 +71,20 @@ try {
   }
   await j.step('a contributor following a media address sees the permission message', async (page) => {
     await page.evaluate(() => { location.hash = 'media'; });
-    await page.getByText('Du darfst keine Bilder und Dateien hochladen.').waitFor(wait);
+    await page.getByText('Sie haben keine Berechtigung, Bilder und Dateien hochzuladen.').waitFor(wait);
     assert.equal(await page.locator('#ve-form input[type="file"]').count(), 0);
   });
   await signOut();
   const post = path.join(posts, 'contributor.json');
   fs.writeFileSync(post, JSON.stringify({ title: own('contributor'), status: 'published' }));
   j.git('commit', '-qm', 'Publish the contributor post', '--', 'content/aktuelles/contributor.json');
+  await waitForAdmin();
   await j.signIn(identities[1]);
   await j.step('a contributor with no editable posts lands on Mein Konto', async (page) => {
     await page.getByRole('heading', { name: 'Mein Konto', level: 1 }).waitFor(wait);
     await page.evaluate(() => { location.hash = 'post.aktuelles:contributor'; });
     await page.getByRole('heading', { name: own('contributor'), level: 1 }).waitFor(wait);
-    await page.getByText('Du darfst diesen Inhalt mit deiner Rolle nur ansehen.').waitFor(wait);
+    await page.getByText('Mit Ihrer Rolle können Sie diesen Inhalt nur ansehen.').waitFor(wait);
   });
   assert.deepEqual(j.errors, []);
 } finally {

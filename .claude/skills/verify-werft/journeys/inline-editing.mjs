@@ -40,6 +40,20 @@ const changeTheme = async (theme) => {
 try {
   await j.step('limit the heading to 80 characters and the rich text to 200', () => changeTheme(limitedTheme));
   await j.signIn();
+  await j.step('theme paragraphs still map to one plain multiline field', async (page) => {
+    const plain = await page.evaluate(async () => {
+      const { mapDocument, pageRenderer } = await import('/admin/visual-map.js');
+      const theme = {
+        renderPage: (page, ctx) => ctx.html`<main>${page.title.split('\n').map((line) => ctx.html`<p>${line}</p>`)}</main>`,
+      };
+      const result = pageRenderer({ site: {}, theme })(
+        { pages: [{ slug: 'index', title: 'First\nSecond' }], posts: [], patterns: [], forms: [], settings: {}, menus: {}, redirects: [] }, 'index');
+      const doc = new DOMParser().parseFromString(result.html, 'text/html');
+      const fields = mapDocument(doc, result).fields;
+      return [...fields.values()].flat().some((entry) => entry.el?.localName === 'main' && entry.plain);
+    });
+    expect(plain, 'the theme’s paragraphs must map to a plain field for in-place editing');
+  });
   await j.step('open the page Start: "Desktop" draws it 1200 px wide, scaled to the room beside the panel', async (page) => {
     await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await frame.getByRole('heading', { name: /^Willkommen/ }).waitFor(wait);
