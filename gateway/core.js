@@ -60,9 +60,34 @@ const decoder = new TextDecoder();
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 const error = (status, message) => json({ message }, status);
+async function jsonObject(request) {
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw Object.assign(new Error('Die Anfrage muss ein gültiges JSON-Objekt enthalten.'), { status: 400 });
+  }
+  return body;
+}
+
+function decodePath(value) {
+  try { return decodeURIComponent(value); } catch {
+    throw Object.assign(new Error('Die Adresse ist ungültig.'), { status: 400 });
+  }
+}
+
+function queryInteger(query, name, fallback, min) {
+  const raw = query.get(name);
+  const value = Number(raw ?? fallback);
+  if (!Number.isSafeInteger(value) || value < min || raw?.trim() === '') {
+    throw Object.assign(new Error(`„${name}“ muss eine ganze Zahl ab ${min} sein.`), { status: 400 });
+  }
+  return value;
+}
+
 const toBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 const fromBase64 = (text) => {
-  const binary = atob(text);
+  if (typeof text !== 'string') return null;
+  let binary;
+  try { binary = atob(text); } catch { return null; }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
@@ -302,7 +327,7 @@ export function createGateway(options) {
   // new codes ends the user's other sessions; this one goes on with new tokens.
   async function twoFactorApi(request, user) {
     const t = say(request);
-    const body = (await request.json()) ?? {};
+    const body = await jsonObject(request);
     const { users, sha: parent } = await loadUsers();
     const existing = findUser(users, user.email);
     if (!existing || (await stampOf(existing)) !== user.payload.stamp) return error(401, t('signIn.required'));
@@ -373,7 +398,7 @@ export function createGateway(options) {
   // as werft 0.5 kept it, from the body.
   async function accessToken(request) {
     const type = request.headers.get('content-type') ?? '';
-    const body = type.includes('json') ? (await request.json()) ?? {} : Object.fromEntries(new URLSearchParams(await request.text()));
+    const body = type.includes('json') ? await jsonObject(request) : Object.fromEntries(new URLSearchParams(await request.text()));
     if (body.grant_type !== 'refresh_token') return json({ error: 'unsupported_grant_type' }, 400);
     const user = await userFromToken(cookieToken(request) || body.refresh_token, 'refresh');
     if (!user) return json({ error: 'invalid_grant' }, 400, { 'set-cookie': cookie(request, '', 0) });
@@ -423,23 +448,33 @@ export function createGateway(options) {
   async function changeFiles(t, user, body) {
     const maxMedia = mediaMaxBytes(site);
     if ((body.branch ?? branch) !== branch || body.new_branch) return error(422, `Only the ${branch} branch can be changed.`);
-    const head = await storage.head(branch);
-    const files = await treeAt(head.sha);
-    const blobOf = (p) => files.find((f) => f.path === p);
-    if (options.maxFiles && (body.files ?? []).length > options.maxFiles) {
+    if (!Array.isArray(body.files)) return error(422, '„files“ muss eine Liste sein.');
+    if (options.maxFiles && body.files.length > options.maxFiles) {
       return error(413, t('save.tooMany', { count: options.maxFiles }));
     }
+    const head = await storage.head(branch);
+    const tree = await storage.tree(head.sha);
+    const files = tree.filter((f) => visible(f.path));
+    const blobOf = (p) => files.find((f) => f.path === p);
+    const occupied = new Set(tree.map((f) => f.path));
+    const folders = new Set();
+    function parents(path) {
+      return path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+    }
+    for (const path of occupied) for (const parent of parents(path)) folders.add(parent);
     const changes = [];
     const touched = new Set();
-    for (const file of body.files ?? []) {
-      const { path } = file;
+    for (const file of body.files) {
+      const path = file?.path;
       if (!validPath(path)) return invalidPath(t, path);
+      if (!['create', 'update', 'delete'].includes(file.operation)) return error(422, 'Unbekannte Dateiaktion.');
       if (!visible(path)) return error(403, t('denied.private'));
       const media = file.operation !== 'delete' && classify(path, site) === 'media';
       const content = file.content ?? '';
       const tooLarge = () => error(413, t('save.mediaTooLarge', { path, bytes: maxMedia }));
       if (media && content.length > 4 * Math.ceil(maxMedia / 3)) return tooLarge();
       const data = file.operation === 'delete' ? null : fromBase64(content);
+      if (file.operation !== 'delete' && data === null) return error(422, `Die Dateidaten für „${path}“ sind ungültig.`);
       if (media && data.byteLength > maxMedia) return tooLarge();
       const source = file.from_path && file.from_path !== path ? file.from_path : path;
       if (!validPath(source)) return invalidPath(t, source);
@@ -451,7 +486,7 @@ export function createGateway(options) {
       if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
       if (file.operation !== 'create') {
         if (!existing) return error(404, `${source} does not exist.`);
-        if (file.sha && file.sha !== existing.sha) return error(409, `${source} was changed by someone else.`);
+        if (file.sha && file.sha !== existing.sha) return error(409, t('conflict.save'));
       }
       // Who added a post and whether it was published only matter to authors and contributors, and
       // each costs a storage request.
@@ -470,6 +505,18 @@ export function createGateway(options) {
         const reason = denial(user, { operation, path: p, text, before, creator, wasPublished }, site);
         if (reason) return error(403, typeof reason === 'string' ? t(reason) : t(reason.key, reason));
       }
+      // The media library queues deletions by path alone.
+      if (existing && !file.sha && (file.operation !== 'delete' || classify(source, site) !== 'media')) {
+        return error(409, t('conflict.save'));
+      }
+      if (data) {
+        const dirs = parents(path);
+        if (folders.has(path) || dirs.some((dir) => occupied.has(dir))) {
+          return error(422, `Datei und Ordner haben bei „${path}“ denselben Namen.`);
+        }
+        occupied.add(path);
+        for (const dir of dirs) folders.add(dir);
+      }
       if (media && !matchesMediaType(data, mediaType(path))) return error(422, t('save.mediaType', { path }));
       if (source !== path) changes.push({ path: source, data: null });
       changes.push({ path, data });
@@ -487,7 +534,7 @@ export function createGateway(options) {
     await onCommit?.({ ...result, message, author: user.email, paths: changes.map((c) => c.path) });
     return json({
       commit: { sha: result.sha, created: result.date, message, parents: [{ sha: head.sha }] },
-      files: (body.files ?? []).map((f) => (f.operation === 'delete' ? null : { path: f.path, sha: result.blobs[f.path] ?? '', type: 'file' })),
+      files: body.files.map((f) => (f.operation === 'delete' ? null : { path: f.path, sha: result.blobs[f.path] ?? '', type: 'file' })),
     }, 201);
   }
 
@@ -503,15 +550,16 @@ export function createGateway(options) {
     const sub = match[1];
     const q = url.searchParams;
     if (sub.startsWith('/git/trees/')) {
-      const sha = await resolveRef(decodeURIComponent(sub.slice(11)));
-      const page = Number(q.get('page') ?? 1);
+      const sha = await resolveRef(decodePath(sub.slice(11)));
+      const page = queryInteger(q, 'page', 1, 1);
       const tree = page > 1 ? [] : (await treeAt(sha)).map(({ path, mode, sha: s, size }) => ({ path, mode, type: 'blob', sha: s, size }));
       return json({ sha, tree, truncated: false, page, total_count: tree.length });
     }
     if (sub === '/file-contents' && method === 'POST') {
       const sha = await resolveRef(q.get('ref'));
       const files = await treeAt(sha);
-      const { files: paths = [] } = await request.json();
+      const { files: paths = [] } = await jsonObject(request);
+      if (!Array.isArray(paths)) return error(422, '„files“ muss eine Liste sein.');
       const invalid = paths.findIndex((p) => !validPath(p));
       if (invalid >= 0) return invalidPath(say(request), paths[invalid]);
       const entries = paths.map((p) => files.find((f) => f.path === p) ?? null);
@@ -523,7 +571,7 @@ export function createGateway(options) {
       }));
     }
     if (sub.startsWith('/raw/')) {
-      const path = (() => { try { return decodeURIComponent(sub.slice(5)); } catch { return sub.slice(5); } })();
+      const path = decodePath(sub.slice(5));
       if (!validPath(path)) return invalidPath(say(request), path);
       const bytes = visible(path) && await storage.read(await resolveRef(q.get('ref')), path);
       return bytes ? new Response(bytes, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }) : error(404, 'Not found');
@@ -532,13 +580,13 @@ export function createGateway(options) {
       const t = say(request);
       const body = await readBody(request, MAX_SAVE_BYTES);
       if (body === null) return error(413, t('save.bodyTooLarge'));
-      return changeFiles(t, user, await new Response(body).json());
+      return changeFiles(t, user, await jsonObject(new Response(body)));
     }
     if (sub === '/commits') {
       const path = q.get('path') ?? '';
       if (path && !validPath(path)) return invalidPath(say(request), path);
       if (path && !visible(path)) return json([]);
-      const limit = Math.min(Number(q.get('limit') ?? 30), 100);
+      const limit = Math.min(queryInteger(q, 'limit', 30, 0), 100);
       return json((await storage.log({ branch, path, limit })).map(giteaCommit));
     }
     return error(404, 'Not found');
@@ -559,9 +607,9 @@ export function createGateway(options) {
   // tokens.
   async function account(request, user) {
     const t = say(request);
-    const body = (await request.json()) ?? {};
+    const body = await jsonObject(request);
     const other = body.email !== undefined && String(body.email).trim().toLowerCase() !== user.email.toLowerCase();
-    if (typeof body !== 'object' || other || Object.keys(body).some((k) => !['email', 'name', 'locale', 'password', 'current_password'].includes(k))) return error(403, t('account.onlyOwn'));
+    if (other || Object.keys(body).some((k) => !['email', 'name', 'locale', 'password', 'current_password'].includes(k))) return error(403, t('account.onlyOwn'));
     if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) return error(422, t('account.nameMissing'));
     if (body.name?.trim().length > 100) return error(422, t('account.nameTooLong'));
     if (body.locale !== undefined && body.locale !== null && !(typeof body.locale === 'string' && Object.hasOwn(MESSAGES, body.locale))) return error(422, t('account.localeUnknown'));
@@ -689,7 +737,7 @@ export function createGateway(options) {
 
   async function previewsApi(request, url, user) {
     const t = say(request);
-    const body = request.method === 'POST' ? (await request.json()) ?? {} : {};
+    const body = request.method === 'POST' ? await jsonObject(request) : {};
     const path = String(body.path ?? url.searchParams.get('path') ?? '').replace(/^\/+/, '');
     if (!options.render) return error(501, t('preview.unavailable'));
     const reason = await mayChange(user, path);
@@ -751,7 +799,7 @@ export function createGateway(options) {
     if (user.role !== 'administrator') return error(403, t('users.adminsOnly'));
     const { users, sha: parent } = await loadUsers();
     if (request.method === 'GET') return json({ users: users.map(publicUser), roles: ROLES });
-    const body = await request.json();
+    const body = await jsonObject(request);
     const email = String(body.email ?? '').trim();
     const existing = findUser(users, email);
     let next;
@@ -932,14 +980,14 @@ export function createGateway(options) {
     const path = url.pathname.slice(PREFIX.length);
     try {
       if (path === '/login/oauth/access_token' && request.method === 'POST') return await accessToken(request);
-      if (path === '/session' && request.method === 'POST') return await session(request, (await request.json()) ?? {}, address);
+      if (path === '/session' && request.method === 'POST') return await session(request, await jsonObject(request), address);
       if (path === '/session' && request.method === 'DELETE') return await signOut(request);
       if (path.startsWith('/preview/') && request.method === 'GET') return await showPreview(request, path.slice(9));
-      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, (await request.json()) ?? {}, { address, origin, waitUntil });
-      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, (await request.json()) ?? {});
+      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, await jsonObject(request), { address, origin, waitUntil });
+      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, await jsonObject(request));
       if (path === '/tick' && options.tickKey && url.searchParams.get('key')
         && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url, origin);
-      if (path.startsWith('/forms/')) return await forms.receive(request, url, decodeURIComponent(path.slice(7)));
+      if (path.startsWith('/forms/')) return await forms.receive(request, url, decodePath(path.slice(7)));
       if (path === '/status') return json({ ok: true, storage: storage.kind, branch, has_users: (await loadUsers()).users.length > 0, mail: !!mail });
       const user = await authenticate(request);
       if (!user) return error(401, say(request)('signIn.required'));

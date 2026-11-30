@@ -16,6 +16,16 @@ import { devReload } from './dev.js';
 
 const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', xml: 'application/xml', woff2: 'font/woff2', map: 'application/json', webmanifest: 'application/manifest+json' };
 
+// The request's path and query on the listening origin; throws on a malformed request target.
+function requestURL(req, origin) {
+  const target = new URL(req.url.startsWith('/') ? origin + req.url : req.url, origin);
+  const url = new URL(origin);
+  url.pathname = target.pathname.replace(/^\/+/, '/');
+  url.search = target.search;
+  decodeURIComponent(url.pathname);
+  return url;
+}
+
 async function toRequest(req, url, limit) {
   if (Number(req.headers['content-length']) > limit) return null;
   const chunks = [];
@@ -168,11 +178,13 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
 
   const server = http.createServer(async (req, res) => {
     try {
-      const origin = listeningOrigin();
-      const target = new URL(req.url.startsWith('/') ? origin + req.url : req.url, origin);
-      const url = new URL(origin);
-      url.pathname = target.pathname.replace(/^\/+/, '/');
-      url.search = target.search;
+      let url;
+      try {
+        url = requestURL(req, listeningOrigin());
+      } catch {
+        res.writeHead(400, { 'content-type': TYPES.txt });
+        return res.end('Die Adresse ist ungültig.');
+      }
       if (live && live.handle(req, res, url.pathname)) return;
       if (url.pathname === '/api/werft' || url.pathname.startsWith('/api/werft/')) {
         const form = url.pathname.startsWith('/api/werft/forms/');

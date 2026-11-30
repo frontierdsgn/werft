@@ -46,10 +46,12 @@ async function pages({ env = {}, users, files = {}, now } = {}) {
       const response = await onRequest({ request: new Request(`https://x.pages.dev/api/werft${p}`, { ...init, headers: { ...init.headers, ...(token && { authorization: `token ${token}` }) } }), env: fullEnv });
       return { status: response.status, data: await response.json() };
     };
+    const pageSHA = async () => (await call('/api/v1/repos/werft/site/git/trees/main')).data.tree
+      .find((file) => file.path === 'content/pages/index.json').sha;
     return {
       signIn: async (email = 'admin@example.org', password = 'admin-password') => { token = (await call('/session', { method: 'POST', headers: json, body: JSON.stringify({ email, password }) })).data.access_token; return token; },
       call,
-      save: async (title) => (await call('/api/v1/repos/werft/site/contents', { method: 'POST', headers: json, body: JSON.stringify({ branch: 'main', message: title, files: [{ operation: 'update', path: 'content/pages/index.json', content: page(title) }] }) })).data.commit.sha,
+      save: async (title) => (await call('/api/v1/repos/werft/site/contents', { method: 'POST', headers: json, body: JSON.stringify({ branch: 'main', message: title, files: [{ operation: 'update', path: 'content/pages/index.json', sha: await pageSHA(), content: page(title) }] }) })).data.commit.sha,
       live: async (commit) => (await call(`/live${commit ? `?commit=${commit}` : ''}`)).data,
       tick: async () => (await call(`/tick?key=${'k'.repeat(32)}`)).data,
     };
@@ -341,8 +343,11 @@ test('werft serve: sends one e-mail for a stopped save and one for a scheduled e
     const call = async (p, body) => (await fetch(`${base}${p}`, { method: body ? 'POST' : 'GET', headers: { authorization: `token ${token}`, ...json }, body: body && JSON.stringify(body) })).json();
     const alerts = () => logs.filter((l) => l.includes('Ihre Änderung ist noch nicht online'));
 
+    const pageSHA = async () => (await call('/api/v1/repos/werft/site/git/trees/main')).tree
+      .find((file) => file.path === 'content/pages/index.json').sha;
+
     // 1. Stopped save
-    const broken = (await call('/api/v1/repos/werft/site/contents', { branch: 'main', message: 'Kaputt', files: [{ operation: 'update', path: 'content/pages/index.json', content: page('Kaputt') }] })).commit.sha;
+    const broken = (await call('/api/v1/repos/werft/site/contents', { branch: 'main', message: 'Kaputt', files: [{ operation: 'update', path: 'content/pages/index.json', sha: await pageSHA(), content: page('Kaputt') }] })).commit.sha;
     await rebuild('test');
     assert.equal((await call(`/live?commit=${broken}`)).state, 'stopped');
     await Promise.all([call(`/live?commit=${broken}`), call('/tick'), call('/tick')]);
@@ -357,7 +362,7 @@ test('werft serve: sends one e-mail for a stopped save and one for a scheduled e
     await call('/api/v1/repos/werft/site/contents', {
       branch: 'main', message: 'Wieder gut + geplant',
       files: [
-        { operation: 'update', path: 'content/pages/index.json', content: page('Start') },
+        { operation: 'update', path: 'content/pages/index.json', sha: await pageSHA(), content: page('Start') },
         { operation: 'create', path: 'content/pages/termin.json', content: Buffer.from(JSON.stringify({ title: 'Kaputt', status: 'published', publish_date: dueTime })).toString('base64') },
       ],
     });
