@@ -16,12 +16,14 @@ const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), 
 before(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-node-'));
   write('werft.config.js', "export default { name: 'T', theme: './theme/index.js', output: '_site' };\n");
-  write('theme/index.js', 'export default { blocks: {}, renderPage: (page, ctx) => ctx.html`<title>${page.title}</title>` };\n');
+  write('theme/index.js', 'export default { blocks: {}, staticDir: "static", renderPage: (page, ctx) => ctx.html`<title>${page.title}</title>` };\n');
   write('content/pages/index.json', '{"title":"Start","status":"published"}\n');
   write('content/pages/404.json', '{"title":"Nicht gefunden","status":"published"}\n');
   write('content/pages/kontakt.json', '{"title":"Kontakt","status":"published"}\n');
   write('content/settings/site.json', '{"url":"https://real-site.example"}\n');
   write('content/forms/contact.json', '{"receive":true}\n');
+  write('content/settings/redirects.json', '{"redirects":[{"from":"/old.v1/*","to":"/new/:splat","status":302}]}\n');
+  write('static/api/werft-info.html', '<title>Werft info</title>');
   write('_site-secret/secret.txt', 'secret');
   execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: root });
   execFileSync('git', ['add', 'content'], { cwd: root });
@@ -125,6 +127,52 @@ test('a page lives at its clean address, and its old .html address redirects the
   for (const [address, location] of [['/kontakt.html', '/kontakt/'], ['/kontakt', '/kontakt/']]) {
     const response = await fetch(`${base}${address}`, { redirect: 'manual' });
     assert.deepEqual([response.status, response.headers.get('location')], [301, location], address);
+  }
+});
+
+test('wildcard redirects capture the same path in Node and the Apache output', async () => {
+  for (const splat of ['docs/a.html', '', '$&']) {
+    const response = await fetch(`${base}/old.v1/${splat}`, { redirect: 'manual' });
+    assert.deepEqual([response.status, response.headers.get('location')], [302, `/new/${splat}`]);
+  }
+  assert.equal((await fetch(`${base}/old-v1/docs/a.html`, { redirect: 'manual' })).status, 404);
+  assert.match(fs.readFileSync(path.join(root, '_site/.htaccess'), 'utf8'), /^RedirectMatch 302 \^\/old\\\.v1\/\(\.\*\)\$ \/new\/\$1$/m);
+});
+
+test('static paths sharing the gateway prefix are served as files', async () => {
+  const response = await fetch(`${base}/api/werft-info.html`);
+  assert.deepEqual([response.status, await response.text()], [200, '<title>Werft info</title>']);
+  assert.equal((await fetch(`${base}/api/werft/status`)).status, 200);
+});
+
+test('scheduled builds run on IPv6 and wildcard binds', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00Z') });
+  const git = (...args) => execFileSync('git', args, { cwd: root });
+  for (const [index, host, loopback] of [[1, '::1', '[::1]'], [2, '0.0.0.0', '127.0.0.1'], [3, '::', '[::1]']]) {
+    const slug = `scheduled-${index}`;
+    const file = `content/pages/${slug}.json`;
+    const publish = Date.now() + 60_000;
+    write(file, JSON.stringify({ title: slug, status: 'published', publish_date: new Date(publish).toISOString() }));
+    git('add', file);
+    git('-c', 'user.name=T', '-c', 'user.email=t@test', 'commit', '--quiet', '-m', slug);
+    const instance = await serve({ dir: root, out: slug, port: 0, host, tickMinutes: 0.005, secret: 'x'.repeat(32), log: () => {} });
+    try {
+      const url = `http://${loopback}:${instance.server.address().port}/${slug}/`;
+      assert.equal(new URL(instance.url).hostname, host.includes(':') ? `[${host}]` : host);
+      assert.equal((await fetch(url)).status, 404);
+      t.mock.timers.setTime(publish);
+      const deadline = performance.now() + 5000;
+      while (true) {
+        const response = await fetch(url);
+        const text = await response.text();
+        if (response.status === 200) {
+          assert.equal(text, `<title>${slug}</title>`);
+          break;
+        }
+        assert.ok(performance.now() < deadline, `Scheduled page was not built on ${host}`);
+        await delay(25);
+      }
+    } finally { await instance.close(); }
   }
 });
 

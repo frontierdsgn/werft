@@ -77,7 +77,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 | Menus, site settings, SEO | [Menu locations](#menus) the theme declares, with editable sub-items; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
 | Revisions | Every save is a git commit. "Frühere Versionen" under each entry compares a version with the current one by content and brings it back as an unsaved change. "Gelöschte Inhalte" (under "Weitere Inhalte", administrators and editors) lists pages, posts, patterns and forms deleted in the last 30 (on request 100) commits that changed the content, and brings one back as it was last saved, a page or post as a draft, as an unsaved change. |
 | Reusable blocks | Patterns: sections shared by several pages. |
-| Forms, redirects | Form definitions edited in the admin (default field types or custom `formFields`, rendered with `ctx.formFields()` and `ctx.formHidden()` or custom markup); visitors' submissions kept in the repository and shown under "Einsendungen" (see [Form submissions](#form-submissions)); redirects written as `_redirects` and `.htaccess` (`/alt/*` to `/neu/:splat` works in both). |
+| Forms, redirects | Form definitions edited in the admin (default field types or custom `formFields`, rendered with `ctx.formFields()` and `ctx.formHidden()` or custom markup); visitors' submissions kept in the repository and shown under "Einsendungen" (see [Form submissions](#form-submissions)); redirects such as `/alt/*` to `/neu/:splat` work in `_redirects`, `.htaccess` and the Node server. |
 
 ### Editor
 
