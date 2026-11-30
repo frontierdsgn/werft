@@ -20,7 +20,8 @@ evidence and cleanup.
   accessible names; the admin is German. One surface: the page (`#ve-frame`) beside the content
   panel (`main`); the sidebar is a drawer behind "Seiten" in `toolbar "Editor"`, opened by
   `sidebar(page)` from `lib.mjs`; on a phone it is the first screen.
-- Order on one run: `form-email-only` first (it expects no stored submission yet), then the others,
+- Order on one run: `form-email-only` first (it expects no stored submission yet), then the others
+  (`languages` among them),
   `dev-reload` (expects a Start heading beginning with "Willkommen" and leaves Start renamed) after
   every journey that opens `/^Start/`. `page-templates` serves the fixture under `/website/`, where
   media paths stored from `/` (documents) no longer resolve, and `phone-editing` changes the Start
@@ -55,6 +56,9 @@ evidence and cleanup.
 - [Sections and visibility](./sections.md): add, move, duplicate, remove (asks, "Rückgängig", Strg Z /
   Strg Umschalt Z) from the page's tool bar and the panel's ⋯ menu; Entwurf / Zur Prüfung /
   Veröffentlicht with the ribbon and "Zeitplan"; save → commit → online. Journey `journeys/sections.mjs`.
+- [Languages](./languages.md): switching to a language that lacks the open page offers
+  "Übersetzen", also from the address; a translation saves into the language's own file. Journey
+  `journeys/languages.mjs`.
 - [The sidebar](./sidebar.md): a drawer behind "Seiten" (groups, number of files and new submissions,
   account at the bottom), closes after a choice and on Escape, Strg K searches; sheets without a page.
   Journey `journeys/sidebar.mjs`.

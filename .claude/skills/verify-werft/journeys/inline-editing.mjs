@@ -34,9 +34,12 @@ try {
     expect(served.includes('maxLength: 80'), 'the editor does not serve the limited theme');
   });
   await j.signIn();
-  await j.step('open the page Start', async (page) => {
+  await j.step('open the page Start: "Desktop" draws it 1200 px wide, scaled to the room beside the panel', async (page) => {
     await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await frame.getByRole('heading', { name: /^Willkommen/ }).waitFor(wait);
+    const m = await page.evaluate(() => { const f = document.querySelector('#ve-frame'); return { width: f.offsetWidth, shown: Math.round(f.getBoundingClientRect().width), room: document.querySelector('#ve-canvas').clientWidth, inner: f.contentWindow.innerWidth }; });
+    j.record('frame.json', m);
+    expect(m.width === 1200 && m.inner === 1200 && Math.abs(m.shown - m.room) <= 1, `frame: ${JSON.stringify(m)}`);
   });
   await j.step('a click on the heading selects its section and edits it in place: the bar names the field and offers "Fertig" only', async (page) => {
     await frame.getByRole('heading', { name: /^Willkommen/ }).click();
@@ -102,11 +105,13 @@ try {
       const doc = document.querySelector('#ve-frame').contentDocument;
       const field = doc.activeElement;
       const frameBox = document.querySelector('#ve-frame').getBoundingClientRect();
+      // The frame is drawn 1200 px wide and scaled to the room: the text's place on screen.
+      const k = frameBox.width / document.querySelector('#ve-frame').offsetWidth;
       const r = field.getBoundingClientRect();
       const box = document.querySelector('#ve-overlay .ve-active').getBoundingClientRect();
       return {
-        scrollWidth: doc.documentElement.scrollWidth, clientWidth: doc.documentElement.clientWidth, scrollX: doc.defaultView.scrollX,
-        field: { left: Math.round(r.left + frameBox.left), right: Math.round(r.right + frameBox.left) }, overlay: { left: Math.round(box.left), right: Math.round(box.right) },
+        scrollWidth: doc.documentElement.scrollWidth, clientWidth: doc.documentElement.clientWidth, scrollX: doc.defaultView.scrollX, scale: k,
+        field: { left: Math.round(frameBox.left + r.left * k), right: Math.round(frameBox.left + r.right * k) }, overlay: { left: Math.round(box.left), right: Math.round(box.right) },
         frameRight: Math.round(frameBox.right), editorScroll: document.documentElement.scrollWidth - innerWidth,
       };
     });

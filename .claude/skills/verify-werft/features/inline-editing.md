@@ -1,6 +1,7 @@
 # Edit texts on the page
 
-A click on a text on the page selects its section (outlined, open and marked in the panel) and edits
+"Desktop" draws the page 1200 px wide and scales it to the room beside the panel (`frame.json`). A
+click on a text on the page selects its section (outlined, open and marked in the panel) and edits
 the text in place. A bar above it names the field: a plain field (heading, title, button label) gets
 only its name, its remaining characters and "Fertig"; a rich text adds the format bar (Fett, Kursiv,
 Link, …). The field's maximum length holds on the page as in the panel: typing beyond it is cut,

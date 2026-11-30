@@ -77,6 +77,14 @@ try {
     await menuOf(page, 0).click();
     const items = await page.getByRole('menu').getByRole('menuitem').evaluateAll((nodes) => nodes.map((n) => n.title));
     j.record('panel-menu.json', items);
+    // The menu answers the keys of a menu: the first enabled item has the focus ("Nach oben" is off for the first section), End goes to the last, the arrows wrap.
+    const focused = () => page.evaluate(() => document.activeElement.title);
+    const keys = { start: await focused() };
+    await page.keyboard.press('End'); keys.End = await focused();
+    await page.keyboard.press('ArrowDown'); keys.ArrowDown = await focused();
+    await page.keyboard.press('ArrowUp'); keys.ArrowUp = await focused();
+    j.record('panel-menu-keys.json', keys);
+    expect(keys.start === 'Duplizieren' && keys.End === 'Entfernen' && keys.ArrowDown === 'Duplizieren' && keys.ArrowUp === 'Entfernen', `keys: ${JSON.stringify(keys)}`);
     await page.getByRole('menu').getByRole('menuitem', { name: /^Duplizieren/ }).click();
     await page.waitForFunction(() => document.querySelector('#ve-frame').contentDocument.querySelectorAll('main h2').length === 3, null, wait);
     expect(JSON.stringify(await headingsOnPage()) === JSON.stringify([second, second, first]), `after duplicating: ${JSON.stringify(await headingsOnPage())}`);

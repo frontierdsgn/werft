@@ -67,6 +67,7 @@ node .claude/skills/verify-werft/journeys/sections.mjs "$RUN"         # add, mov
 node .claude/skills/verify-werft/journeys/save-sequence.mjs "$RUN"    # change pill, saving → publishing → online, failed-publish banner
 node .claude/skills/verify-werft/journeys/sidebar.mjs "$RUN"          # the drawer, counts, Strg K, sheets without a page
 node .claude/skills/verify-werft/journeys/phone-layout.mjs "$RUN"     # list → panel → preview with the bottom bar
+node .claude/skills/verify-werft/journeys/languages.mjs "$RUN"        # two languages: translate offer, the language's own file
 ```
 
 The other journeys in `journeys/` cover the features in [features/README.md](features/README.md);

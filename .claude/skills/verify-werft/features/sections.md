@@ -7,7 +7,7 @@ selected section (`title` "Hier einen Abschnitt einfügen"); a heading typed in 
 page at once. The selected section's tool bar (`.ve-section-bar`) has "Abschnitt bearbeiten", "Nach
 oben", "Nach unten", "Duplizieren", "Entfernen" (words as tooltips and names); each section in the
 panel has a ⋯ menu (`button "Abschnitt verschieben, duplizieren oder entfernen: …"`, `menu` with
-`menuitem`s). Every removal asks ("Abschnitt entfernen?" on the page, "Entfernen?" in the panel); the
+`menuitem`s; the first enabled item takes the focus, the arrows, Home and End move, Escape closes). Every removal asks ("Abschnitt entfernen?" on the page, "Entfernen?" in the panel); the
 message offers "Rückgängig"; Strg Z and Strg Umschalt Z undo and redo. Visibility is
 `radiogroup "Sichtbarkeit"` (Entwurf / Zur Prüfung / Veröffentlicht) with one sentence under it
 (`.ve-status-help`); the ribbon follows; the dates fold under "Zeitplan" (`details.ve-schedule`).

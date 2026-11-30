@@ -32,6 +32,7 @@ try {
     // A drawer, not a modal dialog: the content panel stays usable beside it.
     expect(await page.getByRole('textbox', { name: 'Titel', exact: true }).isEditable(), 'the panel stays usable with help open');
     await page.getByRole('button', { name: 'Schließen', exact: true }).click();
+    expect(await page.getByRole('button', { name: 'Hilfe', exact: true }).evaluate((n) => document.activeElement === n), 'the focus is not back on "Hilfe"');
   });
 
   await j.page.goto('about:blank');

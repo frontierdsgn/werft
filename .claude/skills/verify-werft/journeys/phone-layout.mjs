@@ -39,6 +39,12 @@ try {
     expect(buttons.map((b) => b.text).join('|') === 'Inhalt|Vorschau|Speichern' && buttons[0].pressed === 'true', `bar: ${JSON.stringify(buttons)}`);
     expect(Math.round(box.y + box.height) === 844, `the bar is not at the bottom: ${JSON.stringify(box)}`);
     expect(await page.locator('#ve-side').isHidden() && await page.locator('#ve-stage').isHidden(), 'the list or the page is shown beside the panel');
+    // The texts point to "Vorschau" below, not to a page beside the panel.
+    const lead = await page.getByRole('main').locator('.ve-lead').first().textContent();
+    const steps = await page.getByRole('region', { name: 'So bearbeiten Sie Ihre Website' }).getByRole('listitem').allTextContents();
+    j.record('phone-texts.json', { lead, steps });
+    expect(lead.includes('„Vorschau“ unten') && !lead.includes('Links'), `lead: ${lead}`);
+    expect(steps[0] === 'Öffnen Sie hier einen Abschnitt und ändern Sie Text oder Bild.' && steps[1].includes('„Vorschau“ unten'), `steps: ${JSON.stringify(steps)}`);
     const m = await measure(page);
     j.record('panel.json', m);
     expect(!m.small.length && m.sideways <= 0, `panel: ${JSON.stringify(m)}`);

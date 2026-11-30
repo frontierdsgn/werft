@@ -68,6 +68,17 @@ try {
     await page.getByRole('heading', { name: 'Danke', level: 1 }).waitFor(wait);
     await nav.waitFor({ state: 'hidden', timeout: 2000 });
     expect(await page.locator('#ve-stage').isVisible(), 'a page is shown without the page');
+    // The keyboard goes on in the panel, at the entry's heading.
+    expect(await page.getByRole('main').getByRole('heading', { name: 'Danke', level: 1 }).evaluate((n) => document.activeElement === n), `the focus is on ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80))}`);
+  });
+  await j.step('a link on the page opens the page it leads to (Strg+click on a link that is also a text to edit)', async (page) => {
+    const link = page.frameLocator('#ve-frame').getByRole('navigation').getByRole('link', { name: 'Kontakt' });
+    await link.click();
+    await page.locator('#ve-overlay .ve-field-bar').getByText('Strg+Klick öffnet die Seite').waitFor(wait);
+    await page.keyboard.press('Escape');
+    await link.click({ modifiers: ['Control'] });
+    await page.getByRole('heading', { name: /^Kontakt/, level: 1 }).waitFor(wait);
+    expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', `address ${page.url()}`);
   });
   await j.step('the account at the bottom opens "Mein Konto" across the whole width', async (page) => {
     await seiten.click();
