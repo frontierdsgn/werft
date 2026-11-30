@@ -414,10 +414,12 @@ function draw() {
     result = { html: post.html, texts: [], images: [], note: post.note };
   } else {
     const slug = previewPage(data);
-    if (slug) file = addresses.page(slug, lang).file;
-    result = slug === undefined
-      ? { html: '<!doctype html><html><head></head><body></body></html>', texts: [], images: [], note: t('preview.noPage', { language: languageName(lang) }) }
-      : renderer(data, slug);
+    if (data.pages.some((page) => page.slug === slug)) {
+      if (slug) file = addresses.page(slug, lang).file;
+      result = renderer(data, slug);
+    } else {
+      result = { html: '<!doctype html><html><head></head><body></body></html>', texts: [], images: [], note: data.pages.length ? null : t('preview.noPage', { language: languageName(lang) }) };
+    }
   }
   baseEl.href = new URL(file.replace(/[^/]*$/, ''), siteURL).href;
   const parsed = new DOMParser().parseFromString(result.html, 'text/html');
