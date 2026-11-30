@@ -640,7 +640,7 @@ function listControl(field, holder, ctx, path) {
     if (atMax(holder[field.name] ?? [])) return;
     let item;
     if (typed) {
-      const picking = ctx.pickItem?.(field, path);
+      const picking = ctx.pickItem?.(field, path, holder[field.name] ?? []);
       item = picking ? await picking : { [field.typeKey ?? 'type']: field.types[0].name, ...emptyValue({ widget: 'object', fields: field.types[0].fields }) };
       if (!item) return;
     } else item = single ? (emptyValue(single) ?? '') : emptyValue({ widget: 'object', fields: field.fields });

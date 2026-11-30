@@ -308,6 +308,7 @@ show every part.
      urls: 'html',                  // optional: werft 0.6's addresses (kontakt.html); see Addresses
      https: true,                   // optional: http:// to https:// and HSTS; see HTTPS and security headers
      headers: { 'X-Content-Type-Options': 'nosniff' }, // optional, the same section
+     turnstileSiteKey: '0x4AAA…',   // optional: Cloudflare Turnstile site key for ctx.formHidden()
    };
    ```
 3. **Theme** (`theme/index.js`), a plain object:
@@ -1478,8 +1479,8 @@ form: {
 ```
 
 - `ctx.formFields(form)` renders labelled, accessible controls (`.werft-field`, `.werft-field-label`, `.werft-field-input`, `.werft-field-hint`, `.werft-field-error`, `.werft-field-check`, `.werft-field-link`) with `required`, `autocomplete` for e-mail and phone, hints linked via `aria-describedby`, and unique IDs per page. Pass a single field or slice (`ctx.formFields(field)`) when a theme wants to lay out or render individual controls itself.
-- The consent field (`type: 'consent'`) links its `privacy_label` (default "Datenschutzerklärung") inside the label to `privacy_url`, falling back to a published `datenschutz` or `privacy` page when left empty.
-- When a site uses `ctx.formFields()`, the build adds `_werft/form.js`, which shows inline German or English error messages (`.werft-field-invalid`, `aria-invalid="true"`) and moves focus to the first invalid control on submit. Without JavaScript, native HTML constraint validation applies.
+- The consent field (`type: 'consent'`) links its `privacy_label` (default "Datenschutzerklärung") inside the label to `privacy_url`, falling back to a published `datenschutz` or `privacy` page when left empty. `werft check` reports a consent field that has neither.
+- When a site uses `ctx.formFields()`, the build adds `_werft/form.js`, which keeps native HTML constraint validation intact (so theme `submit` handlers never run with invalid fields) and shows inline German or English error messages (`.werft-field-invalid`, `aria-invalid="true"`) via a capturing `invalid` listener, moving focus to the first invalid control. Without JavaScript, native browser validation applies.
 - `ctx.formHidden(form, options)` renders the `_gotcha` honeypot, `_lang` (`ctx.lang`), `_redirect` (from `options.redirect` or `form.redirect`, resolved to a root-relative path on the site) and, when `turnstileSiteKey` is set in `werft.config.js` (or `options.turnstileSiteKey`), the Cloudflare Turnstile widget and script.
 - Themes that write their own form markup keep working unchanged:
 
@@ -1585,9 +1586,11 @@ record. Providers and mailboxes still receive e-mail as described under [Persona
   turns away real visitors while a flood lasts.
 - [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) (free, also outside
   Cloudflare hosting) stops most bots without a puzzle: create a widget for the site's domain in the
-  Cloudflare dashboard (Turnstile → Add widget), put its site key in the form and its secret key in
+  Cloudflare dashboard (Turnstile → Add widget), set `turnstileSiteKey` in `werft.config.js` so
+  `ctx.formHidden(form)` renders the widget and script automatically, and put its secret key in
   `TURNSTILE_SECRET_KEY` (Pages environment variable, or the environment of `werft serve`). The
-  gateway then takes only submissions Turnstile confirms, from every form of the site.
+  gateway then takes only submissions Turnstile confirms, from every form of the site. Themes that
+  write their own form markup include the widget and script themselves:
 
 ```html
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>

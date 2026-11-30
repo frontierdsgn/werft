@@ -2,13 +2,18 @@
 // CSV download of submissions safe to open in a spreadsheet.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { createGateway } from '../gateway/core.js';
 import { githubStorage } from '../gateway/storage/github.js';
 import { fakeGitHub } from './fake-github.js';
 import { csv } from '../admin/csv.js';
 import { build, createContext, fields } from '../lib/index.js';
-import { schema } from '../lib/schema.js';
+import { schema, nextFormFieldName } from '../lib/schema.js';
 import { check, checkContent } from '../lib/check.js';
+
+const lib = new URL('../lib/index.js', import.meta.url).href;
+registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
+const { pageRenderer } = await import('../admin/visual-map.js');
 
 const json = (data) => `${JSON.stringify(data)}\n`;
 
@@ -117,9 +122,12 @@ test('the default form schema offers all seven field types and lets themes exten
     site: { name: 'S' },
     theme: { blocks: {}, formFields: [fields.string('intro', 'Einleitung'), fields.string('button', 'Absenden-Text')] },
   }).collections.find((c) => c.name === 'forms');
-  assert.deepEqual(extended.fields.map((f) => f.name), ['title', 'fields', 'button', 'redirect', 'intro', 'receive', 'store', 'thanks', 'notify']);
+  assert.deepEqual(extended.fields.map((f) => f.name), ['intro', 'button', 'title', 'fields', 'redirect', 'receive', 'store', 'thanks', 'notify'], 'theme formFields stay first in their declared order');
   assert.equal(extended.fields.find((f) => f.name === 'button').label, 'Absenden-Text', 'theme field overrides default of the same name');
   assert.equal(schema({ site: { name: 'S' }, theme: { blocks: { form: formBlock }, formFields: false } }).collections.find((c) => c.name === 'forms'), undefined);
+  assert.equal(nextFormFieldName('email', []), 'email');
+  assert.equal(nextFormFieldName('email', [{ name: 'email' }]), 'email_2');
+  assert.equal(nextFormFieldName('consent', [{ name: 'einwilligung' }, { name: 'einwilligung_2' }]), 'einwilligung_3');
 });
 
 test('ctx.formFields and ctx.formHidden render accessible controls, pass werft check, and submit cleanly to the gateway', async () => {
@@ -149,14 +157,16 @@ test('ctx.formFields and ctx.formHidden render accessible controls, pass werft c
   const byPath = new Map(built.files.map((f) => [f.path, f.text]));
   const page = byPath.get('kontakt/index.html');
   assert.ok(byPath.has('_werft/form.js'), 'build emits _werft/form.js when ctx.formFields is used');
-  assert.match(page, /<label class="werft-field-label" for="wf-kontakt-ihr-name">Ihr Name <span class="werft-field-required" aria-hidden="true">\*<\/span><\/label>/);
-  assert.match(page, /<input class="werft-field-input" type="text" id="wf-kontakt-ihr-name" name="ihr_name" required placeholder="Vor- und Nachname" aria-describedby="wf-kontakt-ihr-name-hint">/);
-  assert.match(page, /<p class="werft-field-hint" id="wf-kontakt-ihr-name-hint">Wie dürfen wir Sie ansprechen\?<\/p>/);
+  assert.doesNotMatch(byPath.get('_werft/form.js'), /noValidate/, 'native validation is kept intact');
+  assert.doesNotMatch(page, /data-werft-field\b/, 'wrapper does not collide with visual-map data-werft-field');
+  assert.match(page, /<label class="werft-field-label" for="wf-kontakt-text">Ihr Name <span class="werft-field-required" aria-hidden="true">\*<\/span><\/label>/);
+  assert.match(page, /<input class="werft-field-input" type="text" id="wf-kontakt-text" name="text" required placeholder="Vor- und Nachname" aria-describedby="wf-kontakt-text-hint">/);
+  assert.match(page, /<p class="werft-field-hint" id="wf-kontakt-text-hint">Wie dürfen wir Sie ansprechen\?<\/p>/);
   assert.match(page, /<input class="werft-field-input" type="email" id="wf-kontakt-email" name="email" required autocomplete="email">/);
-  assert.match(page, /<input class="werft-field-input" type="tel" id="wf-kontakt-telefonnummer" name="telefonnummer" autocomplete="tel" aria-describedby="wf-kontakt-telefonnummer-hint">/);
-  assert.match(page, /<select class="werft-field-input" id="wf-kontakt-anliegen" name="anliegen" required><option value="">– bitte wählen –<\/option><option value="Beratung">Beratung<\/option><option value="Termin">Termin<\/option><option value="Sonstiges">Sonstiges<\/option><\/select>/);
-  assert.match(page, /<input class="werft-field-input" type="checkbox" id="wf-kontakt-rueckruf-gewuenscht" name="rueckruf_gewuenscht" value="Ja">/);
-  assert.match(page, /<textarea class="werft-field-input" id="wf-kontakt-ihre-nachricht" name="ihre_nachricht" rows="5" required placeholder="Worum geht es\?"><\/textarea>/);
+  assert.match(page, /<input class="werft-field-input" type="tel" id="wf-kontakt-telefon" name="telefon" autocomplete="tel" aria-describedby="wf-kontakt-telefon-hint">/);
+  assert.match(page, /<select class="werft-field-input" id="wf-kontakt-auswahl" name="auswahl" required><option value="">– bitte wählen –<\/option><option value="Beratung">Beratung<\/option><option value="Termin">Termin<\/option><option value="Sonstiges">Sonstiges<\/option><\/select>/);
+  assert.match(page, /<input class="werft-field-input" type="checkbox" id="wf-kontakt-ankreuzen" name="ankreuzen" value="Ja">/);
+  assert.match(page, /<textarea class="werft-field-input" id="wf-kontakt-nachricht" name="nachricht" rows="5" required placeholder="Worum geht es\?"><\/textarea>/);
   assert.match(page, /<input class="werft-field-input" type="checkbox" id="wf-kontakt-einwilligung" name="einwilligung" value="Ja" required>/);
   assert.match(page, /<label class="werft-field-label" for="wf-kontakt-einwilligung">Ich habe die <a class="werft-field-link" href="\.\.\/datenschutz\/">Datenschutzerklärung<\/a> gelesen und stimme zu\. <span class="werft-field-required" aria-hidden="true">\*<\/span><\/label>/);
   assert.match(page, /<input type="text" name="_gotcha" tabindex="-1" autocomplete="off" aria-hidden="true" hidden>/);
@@ -164,6 +174,10 @@ test('ctx.formFields and ctx.formHidden render accessible controls, pass werft c
   assert.match(page, /<input type="hidden" name="_redirect" value="\/danke\/">/);
   assert.match(page, /<script src="\.\.\/_werft\/form\.js" defer><\/script>/);
   assert.doesNotMatch(page, /cf-turnstile/, 'no Turnstile markup without a configured site key');
+
+  // Visual-map marks rendered form labels cleanly without colliding with the wrapper.
+  const mapped = pageRenderer({ site: { name: 'Test', contentDir: 'content' }, theme })(built.content, 'kontakt');
+  assert.ok(mapped.texts.some((t) => t.source === 'form:kontakt' && t.value === 'Ihr Name'), 'on-page editor maps form field labels');
 
   // Content schema validation and HTML accessibility/link check pass with zero errors and warnings.
   const sources = Object.entries(entries).map(([path, text]) => ({ path, text }));
@@ -185,12 +199,12 @@ test('ctx.formFields and ctx.formHidden render accessible controls, pass werft c
     site: { name: 'Test', contentDir: 'content' },
   });
   const formBody = new URLSearchParams({
-    ihr_name: 'Ada Muster',
+    text: 'Ada Muster',
     email: 'ada@example.org',
-    telefonnummer: '+49 30 123456',
-    anliegen: 'Termin',
-    rueckruf_gewuenscht: 'Ja',
-    ihre_nachricht: 'Hallo, ich habe eine Frage.',
+    telefon: '+49 30 123456',
+    auswahl: 'Termin',
+    ankreuzen: 'Ja',
+    nachricht: 'Hallo, ich habe eine Frage.',
     einwilligung: 'Ja',
     _gotcha: '',
     _lang: 'de',
@@ -204,9 +218,9 @@ test('ctx.formFields and ctx.formHidden render accessible controls, pass werft c
   assert.equal(response.status, 303);
   assert.equal(response.headers.get('location'), 'https://test.example/danke/');
   const stored = [...hub.history('werft-submissions')].join('\n');
-  assert.match(stored, /"ihr_name": "Ada Muster"/);
+  assert.match(stored, /"text": "Ada Muster"/);
   assert.match(stored, /"email": "ada@example\.org"/);
-  assert.match(stored, /"anliegen": "Termin"/);
+  assert.match(stored, /"auswahl": "Termin"/);
   assert.match(stored, /"einwilligung": "Ja"/);
   assert.doesNotMatch(stored, /"_gotcha"|"_lang"|"_redirect"/);
 });
@@ -294,4 +308,86 @@ test('ctx.formFields supports single controls, deduplicates IDs and scripts, and
     store: memoryStore({ 'content/settings/site.json': json({ title: 'Plain' }), 'content/pages/index.json': json({ title: 'Start', status: 'published' }) }),
   });
   assert.ok(!plain.files.some((f) => f.path === '_werft/form.js'));
+});
+
+test('field names stay stable across languages and single-control rendering, IDs never collide with hint/error IDs, and werft check flags missing consent privacy links', async () => {
+  const formDef = {
+    title: 'Kontakt',
+    receive: true,
+    fields: [
+      { type: 'email', label: 'Zweite E-Mail', hint: 'Optional' },
+      { type: 'email', label: 'Haupt-E-Mail', name: 'email', hint: 'Für Antworten' },
+      { type: 'text', label: 'Hinweis-Feld', name: 'email_hint' },
+      { type: 'consent', required: true },
+    ],
+  };
+  const theme = {
+    blocks: {
+      oneByOne: {
+        label: 'Einzeln',
+        fields: [fields.relation('form', 'Formular', 'forms')],
+        render: (s, ctx) => {
+          const form = ctx.form(s.form);
+          return ctx.html`<form method="post" action="/api/werft/forms/${form.slug}">${form.fields.map((f) => ctx.formFields(f))}${ctx.formHidden(form)}<button type="submit">Senden</button></form>`;
+        },
+      },
+      whole: {
+        label: 'Ganz',
+        fields: [fields.relation('form', 'Formular', 'forms')],
+        render: (s, ctx) => {
+          const form = ctx.form(s.form);
+          return ctx.html`<form method="post" action="/api/werft/forms/${form.slug}">${ctx.formFields(form)}${ctx.formHidden(form)}<button type="submit">Senden</button></form>`;
+        },
+      },
+    },
+    renderPage: (page, ctx) => ctx.html`<!doctype html><html lang="${ctx.lang}"><head><title>${page.title}</title></head><body><main><h1>${page.title}</h1>${ctx.blocks(page.sections)}</main></body></html>`,
+  };
+  const entries = {
+    'content/settings/site.json': json({ title: 'Site' }),
+    'content/pages/index.json': json({ title: 'Start', status: 'published', sections: [{ type: 'oneByOne', form: 'kontakt' }] }),
+    'content/pages/ganz.json': json({ title: 'Ganz', status: 'published', sections: [{ type: 'whole', form: 'kontakt' }] }),
+    'content/pages/datenschutz.json': json({ title: 'Datenschutz', status: 'published', sections: [] }),
+    'content/forms/kontakt.json': json(formDef),
+    'content/en/pages/index.json': json({ title: 'Home', status: 'published', sections: [{ type: 'oneByOne', form: 'kontakt' }] }),
+  };
+  const built = await build({ site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'] }, theme, store: memoryStore(entries) });
+  const namesOf = (htmlText) => [...htmlText.matchAll(/\bname="([^"_][^"]*)"/g)].map((m) => m[1]);
+  const idsOf = (htmlText) => [...htmlText.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  const deSingle = built.files.find((f) => f.path === 'index.html').text;
+  const deWhole = built.files.find((f) => f.path === 'ganz/index.html').text;
+  const enSingle = built.files.find((f) => f.path === 'en/index.html').text;
+
+  // Explicit `email` is reserved first so the unnamed email gets `email_2`, and single-field,
+  // whole-form, German and English rendering all produce the exact same field names.
+  assert.deepEqual(namesOf(deSingle), ['email_2', 'email', 'email_hint', 'einwilligung']);
+  assert.deepEqual(namesOf(deWhole), ['email_2', 'email', 'email_hint', 'einwilligung']);
+  assert.deepEqual(namesOf(enSingle), ['email_2', 'email', 'email_hint', 'einwilligung']);
+
+  // Control, hint and error IDs share one page-level registry so `email` + hint and `email_hint` never collide.
+  const ids = idsOf(deSingle);
+  assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(', ')}`);
+  const checked = check({
+    files: built.files.map((f) => ({ path: f.path, size: Buffer.byteLength(f.text), text: f.text })),
+    site: { name: 'Site', languages: ['de', 'en'] },
+    redirects: built.redirects,
+    sources: Object.entries(entries).map(([path, text]) => ({ path, text })),
+  });
+  assert.deepEqual(checked.findings, []);
+
+  // werft check reports a consent field with no privacy_url when no published datenschutz/privacy page exists.
+  const noPrivacySources = Object.entries(entries)
+    .filter(([p]) => p !== 'content/pages/datenschutz.json')
+    .map(([path, text]) => ({ path, text }));
+  const findings = checkContent({ site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'] }, theme, sources: noPrivacySources });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, 'content/forms/kontakt.json');
+  assert.equal(findings[0].field, 'fields[3].privacy_url');
+  // A draft datenschutz page does not count as a published privacy page either.
+  const draftPrivacy = [...noPrivacySources, { path: 'content/pages/datenschutz.json', text: json({ title: 'Datenschutz', status: 'draft', sections: [] }) }];
+  assert.equal(checkContent({ site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'] }, theme, sources: draftPrivacy }).length, 1);
+  // Explicit unsafe privacy_url is also reported.
+  const unsafePrivacy = noPrivacySources.map((s) => (s.path === 'content/forms/kontakt.json'
+    ? { ...s, text: json({ ...formDef, fields: [{ type: 'consent', privacy_url: 'javascript:alert(1)', required: true }] }) }
+    : s));
+  assert.equal(checkContent({ site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'] }, theme, sources: unsafePrivacy })[0].field, 'fields[0].privacy_url');
 });

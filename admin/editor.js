@@ -4,7 +4,7 @@
 // list entries added, moved and removed once the layout is unlocked. "Formular" shows the same
 // content as large, plain forms beside a live preview (form-view.js). Changes stay in the browser
 // until "Speichern", which stores every changed file in one commit through the gateway.
-import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection } from 'werft/schema';
+import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isScheduled, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
@@ -876,7 +876,7 @@ const formContext = (onChange, source) => ({
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: sections get visual previews, other typed lists
   // (such as form fields) open a plain choice dialog.
-  pickItem: (field, path) => (path.length === 1 && field.name === 'sections' ? pickSection(field) : pickType(field)),
+  pickItem: (field, path, existing) => (path.length === 1 && field.name === 'sections' ? pickSection(field) : pickType(field, existing)),
   canPickItem: (field, path) => (path.length !== 1 || field.name !== 'sections' || hasSectionChoices(field)),
 });
 
@@ -1223,7 +1223,7 @@ function pickSection(field) {
 }
 
 // Resolves with a new entry of a typed list (such as form fields), or null when cancelled.
-function pickType(field) {
+function pickType(field, existing = []) {
   const dialog = $('#ve-types');
   const list = dialog.querySelector('.ve-type-list');
   const title = dialog.querySelector('#ve-types-title');
@@ -1231,7 +1231,11 @@ function pickType(field) {
   let resolve;
   const picked = new Promise((r) => { resolve = r; });
   const choose = (type) => {
-    resolve({ [field.typeKey ?? 'type']: type.name, ...emptyValue({ widget: 'object', fields: type.fields }) });
+    const item = { [field.typeKey ?? 'type']: type.name, ...emptyValue({ widget: 'object', fields: type.fields }) };
+    if (field.name === 'fields' && type.fields?.some((f) => f.name === 'name') && !item.name) {
+      item.name = nextFormFieldName(type.name, existing);
+    }
+    resolve(item);
     dialog.close();
   };
   dialog.addEventListener('close', () => resolve(null), { once: true });
