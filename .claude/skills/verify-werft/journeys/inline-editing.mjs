@@ -65,7 +65,7 @@ try {
     await frame.getByRole('heading', { name: /^Willkommen/ }).click();
     await page.locator('#ve-overlay .ve-field-bar').waitFor(wait);
     // The section is outlined; its tools wait until the text is done.
-    await page.locator('#ve-overlay .ve-section').waitFor(wait);
+    await frame.locator('[data-ve-outline~="section"]').waitFor(wait);
     expect(await page.locator('.ve-section-bar').count() === 0, 'the section tools cover the text bar');
     const editable = await frame.getByRole('heading', { name: /^Willkommen/ }).evaluate((n) => n.isContentEditable && n.ownerDocument.activeElement === n);
     expect(editable, 'the heading is not edited in place');
@@ -157,10 +157,10 @@ try {
       // The frame is drawn 1200 px wide and scaled to the room: the text's place on screen.
       const k = frameBox.width / document.querySelector('#ve-frame').offsetWidth;
       const r = field.getBoundingClientRect();
-      const box = document.querySelector('#ve-overlay .ve-active').getBoundingClientRect();
+      const box = doc.querySelector('[data-ve-outline~="active"]').getBoundingClientRect();
       return {
         scrollWidth: doc.documentElement.scrollWidth, clientWidth: doc.documentElement.clientWidth, scrollX: doc.defaultView.scrollX, scale: k,
-        field: { left: Math.round(frameBox.left + r.left * k), right: Math.round(frameBox.left + r.right * k) }, overlay: { left: Math.round(box.left), right: Math.round(box.right) },
+        field: { left: Math.round(frameBox.left + r.left * k), right: Math.round(frameBox.left + r.right * k) }, overlay: { left: Math.round(frameBox.left + box.left * k), right: Math.round(frameBox.left + box.right * k) },
         frameRight: Math.round(frameBox.right), editorScroll: document.documentElement.scrollWidth - innerWidth,
       };
     });

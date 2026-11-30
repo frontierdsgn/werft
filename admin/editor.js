@@ -423,12 +423,19 @@ const frameStyle = doc.createElement('style');
 frameStyle.textContent = `html.ve-editing [data-werft-field][contenteditable]{cursor:text;outline:none}
   html.ve-editing a,html.ve-editing button,html.ve-editing summary{cursor:default}
   html.ve-editing [data-werft-image],html.ve-editing [data-werft-part]{cursor:pointer}
-  html.ve-editing :is([data-werft-image],[data-werft-section]):focus-visible{outline:3px solid #2563eb!important;outline-offset:3px}
   html.ve-editing,html.ve-editing body{overflow-x:hidden}
   html.ve-editing [data-werft-field]{overflow-wrap:anywhere}
   html.ve-editing [data-werft-field]:is(:empty,[data-ve-empty]){min-width:6em;min-height:1lh}
   html.ve-editing span[data-werft-field]:is(:empty,[data-ve-empty]),html.ve-editing a[data-werft-field]:is(:empty,[data-ve-empty]){display:inline-block}
   html.ve-editing [data-werft-field]:is(:empty,[data-ve-empty])::before{content:attr(data-ve-placeholder);opacity:.5;font-style:italic;pointer-events:none}
+  html.ve-editing [data-ve-outline]{outline:calc(2 * var(--ve-outline-px)) solid #3d6fff!important;outline-offset:calc(-2 * var(--ve-outline-px))!important}
+  html.ve-editing [data-ve-outline~="section-hover"]{outline-style:dashed!important}
+  html.ve-editing [data-ve-outline~="item"]{outline-style:dashed!important;outline-offset:calc(2 * var(--ve-outline-px))!important}
+  html.ve-editing [data-ve-outline~="field"]{outline:var(--ve-outline-px) solid rgba(61,111,255,.6)!important;outline-offset:calc(3 * var(--ve-outline-px))!important}
+  html.ve-editing [data-ve-outline~="active"],html.ve-editing [data-ve-outline~="invalid"]{outline-offset:calc(3 * var(--ve-outline-px))!important}
+  html.ve-editing [data-ve-outline~="warning"]{outline-color:#b7791f!important}
+  html.ve-editing [data-ve-outline~="invalid"]{outline-color:#d92d20!important}
+  html.ve-editing :is([data-werft-image],[data-werft-section]):focus-visible{outline:3px solid #2563eb!important;outline-offset:3px!important}
   .ve-preview-note,.ve-unknown-section{margin:0;padding:10px 16px;background:#1f1c19;color:#fff;font:600 15px/1.4 system-ui,sans-serif}
   .ve-preview-note{position:sticky;top:0;z-index:1000}
   [data-werft-focus]{outline:4px solid #2563eb!important;outline-offset:4px}`;
@@ -715,14 +722,24 @@ doc.addEventListener('focusout', () => {
   }, 150);
 });
 
-doc.addEventListener('mousemove', (event) => {
-  const node = event.target;
+let previewPointer;
+function updateHover(node) {
   const next = {
     section: sectionOf(node), item: itemOf(node),
-    field: inlineOn() ? (fieldOf(node) ?? node.closest?.('[data-werft-part]')) : null,
-    image: inlineOn() ? node.closest?.('[data-werft-image]') : null,
+    field: inlineOn() ? (fieldOf(node) ?? node?.closest?.('[data-werft-part]') ?? null) : null,
+    image: inlineOn() ? (node?.closest?.('[data-werft-image]') ?? null) : null,
   };
-  if (next.section !== hover.section || next.item !== hover.item || next.field !== hover.field || next.image !== hover.image) { hover = next; paint(); }
+  if (next.section === hover.section && next.item === hover.item && next.field === hover.field && next.image === hover.image) return false;
+  hover = next;
+  return true;
+}
+doc.addEventListener('mousemove', (event) => {
+  previewPointer = [event.clientX, event.clientY];
+  if (updateHover(event.target)) paint();
+});
+frame.addEventListener('mouseleave', () => {
+  previewPointer = undefined;
+  if (updateHover(null)) paint();
 });
 // The outer window's animation callbacks can run before the iframe dispatches scroll.
 doc.addEventListener('scroll', paintOnScroll, { capture: true, passive: true });
@@ -804,6 +821,7 @@ function fitFrame() {
   const metrics = frameMetrics({ width: canvas.clientWidth, height: canvas.clientHeight, mobile: device === 'mobile', phone: isPhone() });
   if (!metrics) return;
   frameScale = metrics.scale;
+  doc.documentElement.style.setProperty('--ve-outline-px', `${1 / frameScale}px`);
   Object.assign(frame.style, { width: `${metrics.width}px`, height: `${metrics.height}px`, transform: metrics.scale === 1 ? '' : `scale(${metrics.scale})` });
   paint();
 }
@@ -818,6 +836,7 @@ function paint() {
 }
 function paintOnScroll() {
   if (!inlineOn()) return;
+  updateHover(previewPointer ? doc.elementFromPoint(...previewPointer) : null);
   if (paintFrame !== null) cancelAnimationFrame(paintFrame);
   paintFrame = null;
   paintNow();
@@ -826,7 +845,7 @@ function rectOf(els, { scaled = true } = {}) {
   return viewportRect(els, scaled ? frameScale : 1);
 }
 function box(rect, className) {
-  const node = el('div', { className: `ve-box ${className}` });
+  const node = el('div', { className });
   Object.assign(node.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
   return node;
 }
@@ -835,12 +854,42 @@ function place(node, x, y) {
   node.style.top = `${Math.max(4, Math.min(y, overlay.clientHeight - node.offsetHeight - 4))}px`;
 }
 
+function visibleHoverRect(elements) {
+  const rect = rectOf(elements);
+  return rect && rect.left < overlay.clientWidth && rect.left + rect.width > 0
+    && rect.top < overlay.clientHeight && rect.top + rect.height > 0 ? rect : null;
+}
+
+function hoverChip(className, text, x, y) {
+  if (x < 0 || y < 0 || x >= overlay.clientWidth || y >= overlay.clientHeight) return;
+  const chip = el('div', { className }, text);
+  Object.assign(chip.style, { left: `${x}px`, top: `${y}px` });
+  overlay.append(chip);
+}
+
 const pageData = () => (current ? dataOf(`page:${current}`) : null);
 const pageSections = () => schemaAt(`page:${current}`, ['sections']);
 const hasSectionChoices = (field) => field?.types?.some(({ name }) =>
   allowsSection(field, name) && (name !== 'pattern' || slugsIn('patterns').length > 0));
 
+// Draw on the marked nodes so their outlines scroll with the theme even on compositor-only frames.
+let outlined = new Map();
 function paintNow() {
+  const next = new Map();
+  paintControls((elements, state) => {
+    for (const element of elements) {
+      next.set(element, next.has(element) ? `${next.get(element)} ${state}` : state);
+    }
+  });
+  for (const element of outlined.keys()) {
+    if (!next.has(element)) element.removeAttribute('data-ve-outline');
+  }
+  for (const [element, state] of next) {
+    if (outlined.get(element) !== state) element.setAttribute('data-ve-outline', state);
+  }
+  outlined = next;
+}
+function paintControls(outline) {
   overlay.replaceChildren();
   formHandle?.select?.(structureOn() ? selected : null);
   const page = pageData();
@@ -866,18 +915,19 @@ function paintNow() {
     return `${label}${expired ? ` · ${t('status.expired')}` : ''}${isFixedSection(field, section) ? ` · ${t('section.fixed')}` : ''}`;
   };
   // The section under the pointer, outlined and named.
-  const hovered = structureOn() && hover.section != null && hover.section !== selected && rectOf(model.sections.get(hover.section) ?? []);
+  const hoverSection = structureOn() && hover.section != null && hover.section !== selected
+    ? model.sections.get(hover.section) ?? [] : [];
+  const hovered = visibleHoverRect(hoverSection);
   if (hovered && page.sections[hover.section]) {
-    overlay.append(box(hovered, 've-section ve-hover'));
-    const chip = el('div', { className: 've-chip ve-chip-soft' }, sectionLabel(hover.section));
-    overlay.append(chip);
-    place(chip, hovered.left + 8, hovered.top + 8);
+    outline(hoverSection, 'section-hover');
+    hoverChip('ve-chip ve-chip-soft', sectionLabel(hover.section), hovered.left + 8, hovered.top + 8);
   }
   // The selected section: its name, its tools (words in their tooltips) and "+ Abschnitt" on both
   // edges; while one of its texts is edited, only its outline (the text's bar is enough).
   const index = structureOn() && selected != null && page.sections[selected] ? selected : null;
-  const sectionRect = index != null && rectOf(model.sections.get(index) ?? []);
-  if (sectionRect) overlay.append(box(sectionRect, 've-section'));
+  const selectedSection = index != null ? model.sections.get(index) ?? [] : [];
+  const sectionRect = rectOf(selectedSection);
+  if (sectionRect) outline(selectedSection, 'section');
   if (sectionRect && !active) {
     const section = page.sections[index];
     const def = schemaAt(`page:${current}`, ['sections', index]);
@@ -925,14 +975,14 @@ function paintNow() {
   // A list entry, when the layout may be changed.
   const item = hover.item;
   if (item?.el.isConnected) {
-    const rect = rectOf([item.el]);
+    const rect = visibleHoverRect([item.el]);
     const list = getAt(dataOf(item.source), item.path.slice(0, -1));
     const listDef = schemaAt(item.source, item.path.slice(0, -1));
     const i = item.path.at(-1);
     if (rect && Array.isArray(list)) {
       const status = listStatus(list.length, listDef);
       const { errors } = fieldIssues(list, listDef, validateField, { includeEmpty: true });
-      overlay.append(box(rect, errors.length ? 've-item ve-invalid' : 've-item'));
+      outline([item.el], errors.length ? 'item invalid' : 'item');
       const up = button('↑', t('item.moveUp'), () => change(() => list.splice(i - 1, 0, ...list.splice(i, 1))));
       const down = button('↓', t('item.moveDown'), () => change(() => list.splice(i + 1, 0, ...list.splice(i, 1))));
       const dup = button('⧉', t('item.duplicate'), () => change(() => list.splice(i + 1, 0, structuredClone(list[i]))));
@@ -960,8 +1010,7 @@ function paintNow() {
       invalidLists.set(key, fieldIssues(list, listDef, validateField, { includeEmpty: validatedPaths.has(fileOf(entry.source)) }).errors.length > 0);
     }
     if (!invalidLists.get(key)) continue;
-    const rect = rectOf([entry.el]);
-    if (rect) overlay.append(box(rect, 've-field-invalid'));
+    outline([entry.el], 'invalid');
   }
 
   for (const [id, entries] of model.fields) {
@@ -973,24 +1022,21 @@ function paintNow() {
     if (!errors.length) continue;
     for (const entry of entries) {
       if (!entry.el?.isConnected || entry.el === active?.el) continue;
-      const rect = rectOf([entry.el]);
-      if (rect) overlay.append(box(rect, 've-field-invalid'));
+      outline([entry.el], 'invalid');
     }
   }
 
   if (hover.image && hover.image !== active?.el) {
-    const rect = rectOf([hover.image]);
+    const rect = visibleHoverRect([hover.image]);
     if (rect) {
-      overlay.append(box(rect, 've-image'));
-      const tag = el('div', { className: 've-chip ve-image-chip' }, t('image.clickToChange'));
-      overlay.append(tag);
-      place(tag, rect.left + 8, rect.top + rect.height - 34);
+      outline([hover.image], 'image');
+      hoverChip('ve-chip ve-image-chip', t('image.clickToChange'), rect.left + 8, rect.top + rect.height - 34);
     }
   }
   if (hover.field && hover.field !== active?.el) {
     const part = hover.field.dataset.werftPart;
-    const rect = rectOf(part !== undefined ? [...doc.querySelectorAll(`[data-werft-part="${part}"]`)] : [hover.field]);
-    if (rect) overlay.append(box(rect, 've-field'));
+    const elements = part !== undefined ? [...doc.querySelectorAll(`[data-werft-part="${part}"]`)] : [hover.field];
+    if (visibleHoverRect(elements)) outline(elements, 'field');
   }
   if (active?.el.isConnected) {
     const rect = rectOf([active.el]);
@@ -999,8 +1045,8 @@ function paintNow() {
       const value = getAt(dataOf(active.source), active.path);
       const counter = lengthStatus(value, def, visibleLength);
       const { errors, warnings } = fieldIssues(value, def, validateField, { includeEmpty: active.started || validatedPaths.has(fileOf(active.source)) });
-      const stateClass = errors.length ? ' ve-invalid' : (warnings.length || counter?.state === 'warning') ? ' ve-warning' : '';
-      overlay.append(box(rect, `ve-active${stateClass}`));
+      const state = errors.length ? 'active invalid' : (warnings.length || counter?.state === 'warning') ? 'active warning' : 'active';
+      outline([active.el], state);
       const owner = ownerOf(active.source, active.path);
       // A text of a part within a section (a link, an entry) is named with that part.
       const inPart = owner && owner.path.length > (/^(page|pattern):/.test(active.source) ? 2 : 0);
@@ -1969,7 +2015,6 @@ document.addEventListener('click', (event) => {
 });
 window.addEventListener('beforeunload', (event) => { if (!signingOut && isDirty()) event.preventDefault(); });
 document.addEventListener('werft:reload', (event) => { if (saving || isDirty()) event.preventDefault(); });
-$('#ve-stage').addEventListener('mouseleave', () => { hover = {}; paint(); });
 $('#ve-stage').addEventListener('click', (event) => { if (event.target.id === 've-stage') { selected = null; paint(); } });
 
 // ---- Sidebar: a drawer beside the entry ("Seiten"), the first screen on a phone ----
