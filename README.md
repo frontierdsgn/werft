@@ -1386,6 +1386,13 @@ not happen), and does nothing otherwise. It needs a signed-in user or the tick k
 
 Dates are entered in the editor's time zone and stored in UTC.
 
+`werft check` reports invalid date and datetime values, including scheduling dates, even when
+the field has no date limits. A build treats an unreadable end date as having no scheduled
+expiry and hides entries with an unreadable publish date.
+
+The editor blocks saving changed content with an invalid date. If an optional date field looks
+empty, pick a date and then clear it to remove the stored value.
+
 ### E-mail
 
 The gateway sends e-mail through a driver ([mail.js](gateway/mail.js)) that the environment

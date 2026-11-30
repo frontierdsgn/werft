@@ -295,6 +295,50 @@ test('werft check accepts empty fields and a new section as the editor saves the
   assert.match(result.stdout, /0 errors, 0 warnings in 1 pages/);
 });
 
+test('werft check validates dates without bounds, including built-in scheduling fields', (t) => {
+  const page = 'content/pages/index.json';
+  const pattern = 'content/patterns/banner.json';
+  const post = 'content/posts/story.json';
+  const local = '2099-06-15T12:30';
+  const utc = new Date(local).toISOString();
+  const data = {
+    [page]: { title: 'Home', status: 'published', unpublish_date: utc, sections: [
+      { type: 'event', day: '2028-02-29', starts: local, unpublish_date: utc },
+    ] },
+    [pattern]: { title: 'Banner', unpublish_date: local, sections: [{ type: 'event', unpublish_date: utc }] },
+    [post]: { title: 'Story', status: 'published', unpublish_date: utc },
+  };
+  const root = site(t, {
+    content: Object.fromEntries(Object.entries(data).map(([file, value]) => [file, JSON.stringify(value)])),
+    theme: `blocks: { event: { fields: [
+      { name: 'day', widget: 'datetime', type: 'date' },
+      { name: 'starts', widget: 'datetime' },
+    ], render: () => '' } },
+    postTypes: [{ name: 'posts', fields: [{ name: 'title', widget: 'string' }] }],`,
+  });
+  const valid = werft('check', root, '--strict');
+  assert.equal(valid.status, 0, valid.stdout + valid.stderr);
+
+  data[page].unpublish_date = 'not-a-date';
+  Object.assign(data[page].sections[0], { day: '2027-02-29', starts: '2099-06-15T25:30', unpublish_date: 'not-a-date' });
+  data[pattern].unpublish_date = 'not-a-date';
+  data[pattern].sections[0].unpublish_date = 'not-a-date';
+  data[post].unpublish_date = 'not-a-date';
+  for (const [file, value] of Object.entries(data)) fs.writeFileSync(path.join(root, file), JSON.stringify(value));
+  const invalid = werft('check', root, '--strict');
+  assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr);
+  assert.deepEqual([...invalid.stdout.matchAll(/error schema: Hier muss ein gültiges Datum stehen\.\n  at (.*)/g)]
+    .map(([, location]) => location).sort(), [
+    `${page} (sections[0].day)`,
+    `${page} (sections[0].starts)`,
+    `${page} (sections[0].unpublish_date)`,
+    `${page} (unpublish_date)`,
+    `${pattern} (sections[0].unpublish_date)`,
+    `${pattern} (unpublish_date)`,
+    `${post} (unpublish_date)`,
+  ]);
+});
+
 test('werft check accepts a saved file field and reports malformed metadata', (t) => {
   const document = '%PDF-1.4';
   const page = 'content/pages/index.json';
