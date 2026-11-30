@@ -27,8 +27,10 @@ export function classify(path, { contentDir = 'content', postType, postTypes = p
   if (lang) path = `${contentDir}/${path.slice(contentDir.length + lang.length + 2)}`;
   if (path === `${contentDir}/settings/site.json`) return 'settings';
   if (path.startsWith(`${contentDir}/settings/`)) return 'structure';
-  if (postTypes.some((t) => path.startsWith(`${contentDir}/${t}/`))) return 'post';
-  if (['pages', 'patterns', 'forms', ...taxonomies].some((d) => path.startsWith(`${contentDir}/${d}/`))) return 'content';
+  for (const [kind, folders] of [['post', postTypes], ['content', ['pages', 'patterns', 'forms', ...taxonomies]]]) {
+    const folder = folders.map((name) => `${contentDir}/${name}/`).find((dir) => path.startsWith(dir));
+    if (folder) return /^[^/]+\.json$/.test(path.slice(folder.length)) ? kind : 'code';
+  }
   // Active file types (HTML, SVG, scripts) are code even inside a media directory.
   if (mediaDirs.some((d) => path.startsWith(`${d}/`)) && mediaType(path)) return 'media';
   return 'code';

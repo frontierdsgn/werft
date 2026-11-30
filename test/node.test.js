@@ -57,6 +57,14 @@ test('a directory redirect keeps a single leading slash after normalizing the pa
   assert.deepEqual([res.statusCode, res.headers.location], [301, '/admin/']);
 });
 
+test('limits chunked control requests while reading from the socket', async () => {
+  const res = await request('/api/werft/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    chunks: ['{"pad":"', 'x'.repeat(65536), '"}'],
+  });
+  assert.equal(res.statusCode, 413);
+});
+
 test('limits chunked forms and saves while reading from the socket', async () => {
   const form = await request('/api/werft/forms/contact', {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -91,6 +99,7 @@ test('serves the site and nothing beside its output directory', async () => {
 
 test('rejects malformed URLs with 400 and ignores a malformed Host header', async () => {
   assert.equal((await fetch(`${base}/%ZZ`)).status, 400);
+  assert.equal((await fetch(`${base}/%00`)).status, 400);
   assert.equal((await fetch(`${base}/api/werft/%ZZ`)).status, 400);
   const status = await new Promise((resolve, reject) => {
     http.get(base, { headers: { host: '[' } }, (response) => {

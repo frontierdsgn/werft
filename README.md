@@ -1257,11 +1257,13 @@ client's address; that address keeps its failures.
   about 100 tries a day per account.
 - An e-mail address without an account counts the same and is hashed as often as the first user's
   password, so neither the replies nor their timing show which accounts exist.
-- A browser that signed in to an account keeps a device token for it, also after "Abmelden" (not
-  after its data is cleared). Its attempts count against that token only, so guessing from
-  elsewhere does not lock the owner out of their usual browser; on a shared computer the next
-  person gets the token's tries besides the account's. On a new browser the owner waits like the
-  guesser: as long as someone keeps guessing, that can be all the time.
+- A browser that signed in keeps a device token for the account after a regular sign-out. Attempts
+  with that token count against the device and the client's address. A password change or signing
+  out everywhere ends the device's recognition.
+
+The gateway accepts passwords up to 1024 UTF-8 bytes. Control requests, including sign-in and
+bulk file reads, are limited to 64 KiB. Each bulk file read accepts up to 200 distinct paths.
+The editor batches its file reads within these limits. Commit history omits commits that changed protected `.werft` files, including commits that also changed public files.
 
 Where the counts live:
 
@@ -1319,7 +1321,7 @@ the phone (TOTP, as Google Authenticator, Microsoft Authenticator or 2FAS make t
   password switch it on. Then it shows ten recovery codes once, to copy, download or print: each
   replaces the app's code once, for when the phone is not at hand. New codes (the old ones end) and
   switching it off need the password; switching on or off ends the account's other sessions.
-- Signing in: the password earns a ticket for five minutes, the code the session (also after a
+- Signing in: the password earns a single-use ticket for five minutes, the code the session (also after a
   [new password by e-mail](#forgotten-passwords), so the mailbox alone is not enough). Wrong codes count
   like wrong passwords ([Sign-in](#sign-in): 5, then a growing wait). On a recognized browser,
   they count against that account and device together. A code works once in each
@@ -1503,10 +1505,14 @@ for each form that posts to the gateway. By default the gateway commits each sub
 `.werft/submissions/<form>/<time>-<random>.json` to the branch `werft-submissions`, which it creates
 with the first one; the site's own branch and history stay untouched. Administrators and editors
 read them in the editor under "Einsendungen" (shown when the site has a form), download them as
-CSV and delete them. In the CSV, a cell that starts with `=`,
-`+`, `-`, `@`, a tab or a line break gets a leading `'`, so a visitor's text never becomes a
+CSV and delete them. In the CSV, a cell that begins with a tab or line break, or whose
+first non-whitespace character is `=`, `+`, `-` or `@`, gets a leading `'`, so a visitor's text never becomes a
 spreadsheet formula. Submissions hold personal data: keep the
 repository private.
+
+JSON submissions keep strings, convert booleans to text, and keep only string elements in arrays.
+Other JSON values count as empty. A translated form without fields uses the default form's field
+definitions, including required fields.
 
 Deleting is final: the gateway replaces `werft-submissions` with one new commit holding the
 remaining submissions and no history, so no branch leads to a deleted submission any more. Copies
@@ -1623,7 +1629,7 @@ In the editor, each form has "E-Mail bei neuer Einsendung" (the field `notify` o
 #### E-mail only
 
 Turn off "Einsendungen speichern" in the form or set `"store": false` in its JSON. Leave
-`"receive": true`, configure an e-mail driver and set at least one valid `notify.to` address.
+`"receive": true`, configure an e-mail driver and set 1 to 20 distinct, valid `notify.to` addresses.
 Deleting a form is refused if it would make a translation receive mail-only submissions without that setup.
 The same form stays on the site. The team gets the submitted fields by e-mail. The gateway
 writes no submission fields or submission file, and there is nothing new to read or export
@@ -1686,7 +1692,7 @@ external requests or cookies.
 |---|---|---|
 | Sign-in and account details | The gateway checks passwords and two-factor codes. The site's git branch stores names, e-mail addresses, roles, language, password hashes and, when enabled, encrypted two-factor secrets and hashed recovery codes in `.werft/users.json`. Editor saves record the editor's name and e-mail as commit author. | Accounts stay until removed. Past versions and authors remain in git history. |
 | Active sessions | The browser's open editor holds the access token. The browser holds the refresh token in the `werft_refresh` cookie, scoped to `/api/werft/`. The tokens contain the account's e-mail address. | Access token valid for 12 hours, refresh token for 30 days. Renewal issues new tokens. |
-| Sign-outs, preview links and alerts | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address; `.werft/alerts.json` on the same branch holds keys of reported publish failures. | The next write drops expired session and preview entries and keeps at most the 50 newest alert keys. All-device sign-outs count for 30 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
+| Sign-outs, preview links and alerts | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, consumed two-factor tickets, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address; `.werft/alerts.json` on the same branch holds keys of reported publish failures. | The next write drops expired session and preview entries and keeps at most the 50 newest alert keys. All-device sign-outs count for 365 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
 | Editor browser data | Local storage holds the remembered e-mail addresses and device tokens, editor preferences and unsaved edits. | Device tokens are valid for 365 days. The browser can keep their records and preferences until its site data is cleared. Saving, discarding or signing out removes the corresponding unsaved edits. |
 | Accepted form submissions with storage enabled | The gateway commits the form name, time and submitted fields to `.werft/submissions/` on `werft-submissions`. The saved file excludes the request's IP address and referrer. A file name can include a short keyed hash of the visitor's e-mail for confirmations. | Until deleted by an editor or administrator. Deleting rewrites the branch without its old history. Clones, CSV downloads, e-mails and old git objects can still hold copies. |
 | Confirmations for email-only forms | Only the UTC day and a keyed hash of that day and the lowercase address, as an empty file on `werft-submissions`. | Until the first successful submission or cleanup tick after the UTC day ends. Unreachable Git objects and clones can still hold the marker. |

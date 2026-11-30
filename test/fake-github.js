@@ -108,6 +108,14 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
       for (const [key, expression] of Object.entries(variables)) {
         if (!/^e\d+$/.test(key)) continue;
         const [commit, ...rest] = expression.split(':');
+        if (query.includes('{ oid }')) {
+          let oid = objects.get(commit)?.tree;
+          for (const part of rest.join(':').split('/')) {
+            oid = objects.get(oid)?.entries?.find((entry) => entry.path === part)?.sha;
+          }
+          result[`f${key.slice(1)}`] = oid ? { oid } : null;
+          continue;
+        }
         const sha = objects.get(commit) && flatten(objects.get(commit).tree).get(rest.join(':'));
         result[`f${key.slice(1)}`] = sha ? { __typename: 'Blob', text: Buffer.from(objects.get(sha).data, 'base64').toString(), isBinary: false, isTruncated: false } : null;
       }
@@ -193,7 +201,7 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
       const pages = Math.max(1, Math.ceil(all.length / perPage));
       const last = new URL(url); last.searchParams.set('page', String(pages));
       const link = pages > 1 ? { link: `<${last}>; rel="last"` } : {};
-      return json(all.slice((page - 1) * perPage, page * perPage).map((sha) => { const c = objects.get(sha); return { sha, commit: { message: c.message, author: c.author, committer: c.committer } }; }), 200, link);
+      return json(all.slice((page - 1) * perPage, page * perPage).map((sha) => { const c = objects.get(sha); return { sha, parents: c.parents.map((sha) => ({ sha })), commit: { message: c.message, author: c.author, committer: c.committer } }; }), 200, link);
     }
     return json({ message: `fake: ${method} ${path} not implemented` }, 501);
   }

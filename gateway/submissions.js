@@ -23,9 +23,9 @@
 // and address hash on the same branch, outside the submission files.
 import { resolveFormFieldNames } from '../lib/forms.js';
 import { editable } from './roles.js';
-import { isAddress } from './mail.js';
+import { isAddress, MAX_RECIPIENTS } from './mail.js';
 import { say as messagesFor, messages } from './messages.js';
-import { readBody } from './body.js';
+import { readBody, readControlBody } from './body.js';
 
 export const SUBMISSIONS_BRANCH = 'werft-submissions';
 export const SUBMISSIONS_DIR = '.werft/submissions';
@@ -101,8 +101,9 @@ async function readFields(request) {
     const body = await request.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Expected a JSON object');
     for (const [name, value] of Object.entries(body)) {
-      const stringify = (v) => name === '_gotcha' && v === false ? '' : String(v ?? '');
-      fields[name] = Array.isArray(value) ? value.map(stringify) : stringify(value);
+      if (Array.isArray(value)) fields[name] = value.filter((item) => typeof item === 'string');
+      else if (typeof value === 'boolean' && !(name === '_gotcha' && value === false)) fields[name] = String(value);
+      else fields[name] = typeof value === 'string' ? value : '';
     }
     return fields;
   }
@@ -130,7 +131,8 @@ export function submissions({ storage, branch, site, now, secret, mail, turnstil
   };
   const readMany = (sha, paths) => (storage.readMany ? storage.readMany(sha, paths) : Promise.all(paths.map((p) => storage.read(sha, p))));
   const recipients = (form) => String(form.notify?.to ?? '').split(/[\s,;]+/).filter(isAddress);
-  const canSend = (to) => !!mail && to.length > 0 && (mail.kind !== 'log' || allowLogMail);
+  const canSend = (to) => !!mail && to.length > 0
+    && new Set(to.map((address) => address.toLowerCase())).size <= MAX_RECIPIENTS && (mail.kind !== 'log' || allowLogMail);
 
   async function validSettings(changes, paths, sha) {
     const dirs = formDirs();
@@ -332,7 +334,7 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
           .then(parse, (e) => { console.error('werft forms: translated form not read:', e.message); return null; });
       }
     }
-    const declared = local?.fields ?? form.fields;
+    const declared = Array.isArray(local?.fields) && local.fields.length ? local.fields : form.fields;
     if (Array.isArray(declared)) {
       for (const [field, name] of resolveFormFieldNames(declared)) {
         if (field.required !== true) continue;
@@ -400,7 +402,7 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
     const t = messagesFor(request);
     if (!editable(user.role).includes('content')) return json({ message: t('submissions.notAllowed') }, 403);
     if (request.method === 'POST') {
-      const body = await request.json().catch(() => null);
+      const body = await new Response(await readControlBody(request)).json().catch(() => null);
       if (!Array.isArray(body?.delete) || !body.delete.length || body.delete.some((ref) => typeof ref !== 'string')) {
         return json({ message: t('submissions.noneChosen') }, 422);
       }

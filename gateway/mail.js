@@ -22,7 +22,7 @@ import { cloudflareMail } from './mail-cloudflare.js';
 import { brevoMail } from './mail-brevo.js';
 import { resendMail } from './mail-resend.js';
 
-const MAX_RECIPIENTS = 20;
+export const MAX_RECIPIENTS = 20;
 const MAX_SUBJECT = 200;
 const MAX_TEXT = 100000;
 // No spaces, control characters or the characters that delimit addresses in a header; a dot in the

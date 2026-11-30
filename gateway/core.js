@@ -41,7 +41,7 @@ import { menuFields, siteFields } from '../lib/schema.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
 import { isAddress } from './mail.js';
-import { readBody } from './body.js';
+import { readBody, readControlBody } from './body.js';
 import { validPath } from './paths.js';
 
 const PREFIX = '/api/werft';
@@ -60,12 +60,25 @@ const decoder = new TextDecoder();
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 const error = (status, message) => json({ message }, status);
-async function jsonObject(request) {
-  const body = await request.json().catch(() => null);
+const methodNotAllowed = (request, allow) => json({ message: say(request)('method.notAllowed') }, 405, { allow });
+async function jsonObject(bytes) {
+  const body = await new Response(bytes).json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw Object.assign(new Error('Die Anfrage muss ein gültiges JSON-Objekt enthalten.'), { status: 400 });
   }
   return body;
+}
+
+const controlJson = async (request) => jsonObject(await readControlBody(request));
+
+function checkPasswordLength(body, t) {
+  const passwords = [body.password, body.current_password].filter((value) => value !== undefined);
+  if (passwords.some((value) => typeof value !== 'string')) {
+    throw Object.assign(new Error(t('password.tooShort')), { status: 422 });
+  }
+  if (passwords.some((value) => encoder.encode(value).length > 1024)) {
+    throw Object.assign(new Error(t('password.tooLong')), { status: 422 });
+  }
 }
 
 function decodePath(value) {
@@ -152,14 +165,14 @@ export function createGateway(options) {
       const t = now();
       const next = {
         ended: Object.fromEntries(Object.entries(ended).filter(([, exp]) => exp * 1000 > t)),
-        users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - REFRESH_TTL * 1000)),
+        users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - DEVICE_TTL * 1000)),
         previews: Object.fromEntries(Object.entries(previews).filter(([, link]) => link.exp * 1000 > t)),
       };
-      change(next);
+      if (change(next) === false) return false;
       try {
         const result = await storage.commit({ branch: SESSIONS_BRANCH, parent: sha, message, author: { name: user.name ?? user.email, email: user.email }, changes: [{ path: SESSIONS_FILE, data: encoder.encode(`${JSON.stringify(next, null, 2)}\n`) }] });
         sessionsCache = { sha: result.sha, at: now(), ...next };
-        return;
+        return true;
       } catch (e) {
         if (e.status !== 409 || attempt === 3) throw e;
       }
@@ -219,11 +232,13 @@ export function createGateway(options) {
 
   // The tokens of a new session, or of a renewed one: same sid, and iat stays the time the session
   // began, so a renewal racing "everywhere" cannot carry a session past it.
+  async function issuedAt(user) {
+    const { users } = await loadSessions(true);
+    return Math.max(now(), (users[user.email.toLowerCase()] ?? -1) + 1);
+  }
+
   async function issueTokens(request, user, sid = base64url.encode(crypto.getRandomValues(new Uint8Array(12))), iat) {
-    if (iat === undefined) {
-      const { users } = await loadSessions(true);
-      iat = Math.max(now(), (users[user.email.toLowerCase()] ?? -1) + 1);
-    }
+    iat ??= await issuedAt(user);
     const stamp = await stampOf(user);
     const t = Math.floor(now() / 1000);
     const common = { sub: user.email, stamp, sid, iat };
@@ -236,7 +251,7 @@ export function createGateway(options) {
 
   async function userFromToken(token, typ = 'access') {
     const payload = await readToken(secret, token, now());
-    if (payload?.typ !== typ) return null;
+    if (payload?.typ !== typ || (typ === 'device' && !Number.isSafeInteger(payload.iat))) return null;
     const user = findUser((await loadUsers()).users, payload.sub);
     if (!user || (await stampOf(user)) !== payload.stamp) return null;
     return sessionEnded(await loadSessions(typ === 'refresh'), payload) ? null : { ...user, payload };
@@ -252,16 +267,16 @@ export function createGateway(options) {
   // what: tooMany.signIns, tooMany.attempts or tooMany.requests (gateway/messages.js).
   const tooMany = (t, wait, what = 'tooMany.signIns') => json({ message: t(what, { minutes: Math.ceil(wait / 60000) }) }, 429, { 'retry-after': String(Math.ceil(wait / 1000)) });
 
-  // A browser that signed in to an account gets a device token for it; its later attempts count
-  // against that token instead of the account and the address, so guesses from elsewhere do not
-  // lock the owner out.
+  // A recognized browser shares the address limit and has a device bucket independent of the account.
   async function session(request, body, address) {
     if (body.ticket !== undefined) return secondFactor(request, body, address);
     const t = say(request);
+    checkPasswordLength(body, t);
     const email = String(body.email ?? '').trim().toLowerCase();
-    const device = await readToken(secret, body.device, now()).catch(() => null);
-    const keys = device?.typ === 'device' && device.sub === email ? [['device', device.id]]
-      : [['account', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])];
+    const recognized = typeof body.device === 'string' && await userFromToken(body.device, 'device');
+    const deviceId = recognized?.payload?.sub === email ? recognized.payload.id : null;
+    const client = addressKey(address);
+    const keys = [deviceId ? ['device', deviceId] : ['account', email], ...(client ? [['address', client]] : [])];
     const attempt = await attempts.attempt(keys);
     if (attempt.wait) return tooMany(t, attempt.wait);
     let user;
@@ -269,8 +284,8 @@ export function createGateway(options) {
     if (!user) { await attempt.failed(); return error(401, t('signIn.wrong')); }
     await attempt.succeeded();
     // With two-factor sign-in the password only earns a ticket for five minutes; the code earns the session.
-    if (user.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: user.email, stamp: await stampOf(user), device: device?.typ === 'device' && device.sub === email ? device.id : undefined, exp: Math.floor(now() / 1000) + 300 }) });
-    return started(request, user, device?.typ === 'device' && device.sub === email ? device.id : null);
+    if (user.totp) return factorTicket(user, deviceId);
+    return started(request, user, deviceId);
   }
 
   // ---- Two-factor sign-in (totp.js) ----
@@ -281,19 +296,28 @@ export function createGateway(options) {
   // The second step of a sign-in: the ticket and a code from the app, or a recovery code, which is
   // then used up. Codes are throttled like passwords; a code used once does not work
   // again in this process.
+  async function factorTicket(user, device) {
+    const sid = `mfa:${crypto.randomUUID()}`;
+    const ticket = await signToken(secret, {
+      typ: 'mfa', sid, sub: user.email, stamp: await stampOf(user), device: device ?? undefined,
+      exp: Math.floor(now() / 1000) + 300,
+    });
+    return json({ second_factor: true, ticket });
+  }
+
   const usedSteps = new Map();
   async function secondFactor(request, body, address) {
     const t = say(request);
     const ticket = await readToken(secret, body.ticket, now()).catch(() => null);
     // The admin goes back to the password on this code.
     const again = () => json({ message: t('signIn.again'), code: 'signin_again' }, 401);
-    if (ticket?.typ !== 'mfa') return again();
+    if (ticket?.typ !== 'mfa' || !ticket.sid || (await loadSessions(true)).ended[ticket.sid]) return again();
     const { users, sha: parent } = await loadUsers();
     const user = findUser(users, ticket.sub);
     if (!user?.totp || (await stampOf(user)) !== ticket.stamp) return again();
     const email = user.email.toLowerCase();
-    const keys = ticket.device ? [['totp', `${email}:${ticket.device}`]]
-      : [['totp', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])];
+    const client = addressKey(address);
+    const keys = [['totp', ticket.device ? `${email}:${ticket.device}` : email], ...(client ? [['address', client]] : [])];
     const attempt = await attempts.attempt(keys);
     if (attempt.wait) return tooMany(t, attempt.wait, 'tooMany.attempts');
     const code = String(body.code ?? '').trim();
@@ -317,6 +341,16 @@ export function createGateway(options) {
       throw e;
     }
     if (!ok) { await attempt.failed(); return error(401, t('twoFactor.wrongCode')); }
+    try {
+      const consumed = await endSessions(user, (next) => {
+        if (next.ended[ticket.sid]) return false;
+        next.ended[ticket.sid] = ticket.exp;
+      }, 'Zwei-Faktor-Anmeldung bestätigt');
+      if (!consumed) { attempt.cancel(); return again(); }
+    } catch (e) {
+      attempt.cancel();
+      throw e;
+    }
     await attempt.succeeded();
     return started(request, user, ticket.device ?? null);
   }
@@ -327,7 +361,8 @@ export function createGateway(options) {
   // new codes ends the user's other sessions; this one goes on with new tokens.
   async function twoFactorApi(request, user) {
     const t = say(request);
-    const body = await jsonObject(request);
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
     const { users, sha: parent } = await loadUsers();
     const existing = findUser(users, user.email);
     if (!existing || (await stampOf(existing)) !== user.payload.stamp) return error(401, t('signIn.required'));
@@ -378,8 +413,9 @@ export function createGateway(options) {
   async function started(request, user, deviceId) {
     const email = user.email.toLowerCase();
     const id = deviceId ?? base64url.encode(crypto.getRandomValues(new Uint8Array(12)));
-    const deviceToken = await signToken(secret, { typ: 'device', sub: email, id, exp: Math.floor(now() / 1000) + DEVICE_TTL });
-    const { body: tokens, headers } = await issueTokens(request, user);
+    const iat = await issuedAt(user);
+    const deviceToken = await signToken(secret, { typ: 'device', sub: email, id, iat, stamp: await stampOf(user), exp: Math.floor(now() / 1000) + DEVICE_TTL });
+    const { body: tokens, headers } = await issueTokens(request, user, undefined, iat);
     return json({ ...tokens, device: deviceToken, user: publicUser(user) }, 200, headers);
   }
 
@@ -398,7 +434,8 @@ export function createGateway(options) {
   // as werft 0.5 kept it, from the body.
   async function accessToken(request) {
     const type = request.headers.get('content-type') ?? '';
-    const body = type.includes('json') ? await jsonObject(request) : Object.fromEntries(new URLSearchParams(await request.text()));
+    const bytes = await readControlBody(request);
+    const body = type.includes('json') ? await jsonObject(bytes) : Object.fromEntries(new URLSearchParams(decoder.decode(bytes)));
     if (body.grant_type !== 'refresh_token') return json({ error: 'unsupported_grant_type' }, 400);
     const user = await userFromToken(cookieToken(request) || body.refresh_token, 'refresh');
     if (!user) return json({ error: 'invalid_grant' }, 400, { 'set-cookie': cookie(request, '', 0) });
@@ -410,7 +447,7 @@ export function createGateway(options) {
   async function signOut(request) {
     const t = say(request);
     const user = (await authenticate(request)) ?? (await userFromToken(cookieToken(request), 'refresh'));
-    const everywhere = (await request.json().catch(() => null))?.everywhere === true;
+    const everywhere = (await new Response(await readControlBody(request)).json().catch(() => null))?.everywhere === true;
     // The cookie goes in any case; a failure says so, and the open page can try again with its
     // access token.
     const clear = { 'set-cookie': cookie(request, '', 0) };
@@ -470,24 +507,26 @@ export function createGateway(options) {
       if (!['create', 'update', 'delete'].includes(file.operation)) return error(422, 'Unbekannte Dateiaktion.');
       if (!visible(path)) return error(403, t('denied.private'));
       const media = file.operation !== 'delete' && classify(path, site) === 'media';
-      const content = file.content ?? '';
+      const content = file.content;
+      if (file.operation !== 'delete' && typeof content !== 'string') return error(422, t('save.invalidContent', { path }));
       const tooLarge = () => error(413, t('save.mediaTooLarge', { path, bytes: maxMedia }));
       if (media && content.length > 4 * Math.ceil(maxMedia / 3)) return tooLarge();
       const data = file.operation === 'delete' ? null : fromBase64(content);
-      if (file.operation !== 'delete' && data === null) return error(422, `Die Dateidaten für „${path}“ sind ungültig.`);
+      if (file.operation !== 'delete' && data === null) return error(422, t('save.invalidContent', { path }));
       if (media && data.byteLength > maxMedia) return tooLarge();
-      const source = file.from_path && file.from_path !== path ? file.from_path : path;
+      if (file.from_path !== undefined && file.operation !== 'update') return error(422, t('unknownAction'));
+      const source = file.from_path === undefined ? path : file.from_path;
       if (!validPath(source)) return invalidPath(t, source);
       if (!visible(source)) return error(403, t('denied.private'));
       // Each path once per save, so no change can slip past the checks of another.
       for (const p of new Set([source, path])) { if (touched.has(p)) return error(422, `${p} appears twice.`); touched.add(p); }
       const existing = blobOf(source);
-      // A new file, or a renamed one, must not replace a file that is already there.
-      if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
       if (file.operation !== 'create') {
         if (!existing) return error(404, `${source} does not exist.`);
         if (file.sha && file.sha !== existing.sha) return error(409, t('conflict.save'));
       }
+      // A new file, or a renamed one, must not replace a file that is already there.
+      if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
       // Who added a post and whether it was published only matter to authors and contributors, and
       // each costs a storage request.
       const ownPostsOnly = ['author', 'contributor'].includes(user.role) && file.operation !== 'create' && classify(source, site) === 'post';
@@ -523,12 +562,17 @@ export function createGateway(options) {
     }
     if (!await forms.validSettings(changes, files.map((f) => f.path), head.sha)) return error(422, t('submissions.mailRequired'));
     if (!changes.length) return error(422, 'No changes.');
-    const message = String(body.message ?? 'Update content').slice(0, 2000);
+    const requestedMessage = body.message === undefined ? 'Update content' : body.message;
+    if (typeof requestedMessage !== 'string' || !requestedMessage.trim() || /[\u0000-\u001f\u007f-\u009f]/.test(requestedMessage)) {
+      return error(422, t('save.invalidMessage'));
+    }
+    const message = requestedMessage.slice(0, 2000);
     let result;
     try {
       result = await storage.commit({ branch, parent: head.sha, message, author: { name: user.name ?? user.email, email: user.email }, changes });
     } catch (e) {
       if (e.status === 409) return error(409, t('conflict.save'));
+      if (e.invalidPath) return invalidPath(t, e.invalidPath);
       throw e;
     }
     await onCommit?.({ ...result, message, author: user.email, paths: changes.map((c) => c.path) });
@@ -549,19 +593,25 @@ export function createGateway(options) {
     if (!match) return error(404, 'Not found');
     const sub = match[1];
     const q = url.searchParams;
+    if (sub === '/commits' || sub.startsWith('/git/trees/') || sub.startsWith('/raw/')) {
+      const raw = sub.startsWith('/raw/');
+      if (method !== 'GET' && !(raw && method === 'HEAD')) return methodNotAllowed(request, raw ? 'GET, HEAD' : 'GET');
+    }
     if (sub.startsWith('/git/trees/')) {
       const sha = await resolveRef(decodePath(sub.slice(11)));
       const page = queryInteger(q, 'page', 1, 1);
-      const tree = page > 1 ? [] : (await treeAt(sha)).map(({ path, mode, sha: s, size }) => ({ path, mode, type: 'blob', sha: s, size }));
+      const entries = await treeAt(sha);
+      const tree = page > 1 ? [] : entries.map(({ path, mode, sha: s, size }) => ({ path, mode, type: 'blob', sha: s, size }));
       return json({ sha, tree, truncated: false, page, total_count: tree.length });
     }
     if (sub === '/file-contents' && method === 'POST') {
+      const t = say(request);
+      const { files: paths = [] } = await controlJson(request);
+      if (!Array.isArray(paths) || paths.length > 200 || new Set(paths).size !== paths.length) return error(422, t('files.invalidList'));
+      const invalid = paths.findIndex((p) => !validPath(p));
+      if (invalid >= 0) return invalidPath(t, paths[invalid]);
       const sha = await resolveRef(q.get('ref'));
       const files = await treeAt(sha);
-      const { files: paths = [] } = await jsonObject(request);
-      if (!Array.isArray(paths)) return error(422, '„files“ muss eine Liste sein.');
-      const invalid = paths.findIndex((p) => !validPath(p));
-      if (invalid >= 0) return invalidPath(say(request), paths[invalid]);
       const entries = paths.map((p) => files.find((f) => f.path === p) ?? null);
       const contents = await readMany(sha, entries.filter(Boolean).map((e) => e.path));
       return json(entries.map((entry) => {
@@ -574,20 +624,22 @@ export function createGateway(options) {
       const path = decodePath(sub.slice(5));
       if (!validPath(path)) return invalidPath(say(request), path);
       const bytes = visible(path) && await storage.read(await resolveRef(q.get('ref')), path);
+      if (method === 'HEAD') return new Response(null, bytes ? { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } } : { status: 404 });
       return bytes ? new Response(bytes, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }) : error(404, 'Not found');
     }
     if (sub === '/contents' && method === 'POST') {
       const t = say(request);
       const body = await readBody(request, MAX_SAVE_BYTES);
       if (body === null) return error(413, t('save.bodyTooLarge'));
-      return changeFiles(t, user, await jsonObject(new Response(body)));
+      return changeFiles(t, user, await jsonObject(body));
     }
     if (sub === '/commits') {
       const path = q.get('path') ?? '';
       if (path && !validPath(path)) return invalidPath(say(request), path);
       if (path && !visible(path)) return json([]);
       const limit = Math.min(queryInteger(q, 'limit', 30, 0), 100);
-      return json((await storage.log({ branch, path, limit })).map(giteaCommit));
+      if (!limit) return json([]);
+      return json((await storage.log({ branch, path, limit, skipPrivate: true })).map(giteaCommit));
     }
     return error(404, 'Not found');
   }
@@ -605,13 +657,22 @@ export function createGateway(options) {
   // password; nothing else and nobody else's. Checking the current password counts like a sign-in
   // attempt. A new password ends the user's other sessions (see stampOf); this one goes on with new
   // tokens.
+  const singleLine = (text) => typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
+  const validEmail = (email) => singleLine(email) && isAddress(email.trim());
+  const nameError = (name) => {
+    if (name === undefined) return null;
+    if (!singleLine(name) || !name.trim()) return 'account.nameMissing';
+    return name.trim().length > 100 ? 'account.nameTooLong' : null;
+  };
+
   async function account(request, user) {
     const t = say(request);
-    const body = await jsonObject(request);
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
     const other = body.email !== undefined && String(body.email).trim().toLowerCase() !== user.email.toLowerCase();
     if (other || Object.keys(body).some((k) => !['email', 'name', 'locale', 'password', 'current_password'].includes(k))) return error(403, t('account.onlyOwn'));
-    if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) return error(422, t('account.nameMissing'));
-    if (body.name?.trim().length > 100) return error(422, t('account.nameTooLong'));
+    const invalidName = nameError(body.name);
+    if (invalidName) return error(422, t(invalidName));
     if (body.locale !== undefined && body.locale !== null && !(typeof body.locale === 'string' && Object.hasOwn(MESSAGES, body.locale))) return error(422, t('account.localeUnknown'));
     if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < 10)) return error(422, t('password.tooShort'));
     // The entry as it is now, and the commit it was read from: a change in between (an administrator
@@ -661,15 +722,17 @@ export function createGateway(options) {
     const dir = `/${site.admin ?? 'admin'}/`;
     if (origin) return `${origin}${dir}`;
     const bytes = await storage.read(sha ?? (await storage.head(branch)).sha, `${site.contentDir}/settings/site.json`);
-    const url = (() => { try { return JSON.parse(decoder.decode(bytes)).url; } catch { return null; } })();
-    return /^https?:\/\//.test(url ?? '') ? new URL(dir, url).href : null;
+    try {
+      const url = JSON.parse(decoder.decode(bytes)).url;
+      return /^https?:\/\//.test(url ?? '') ? new URL(dir, url).href : null;
+    } catch { return null; }
   }
 
   async function forgotPassword(request, body, { address, origin, waitUntil }) {
     const t = say(request);
+    if (!validEmail(body.email)) return error(422, t('email.invalid'));
     if (!mail) return error(503, t('reset.noMail'));
-    const email = String(body.email ?? '').trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+$/.test(email)) return error(422, t('email.invalid'));
+    const email = body.email.trim().toLowerCase();
     const attempt = await attempts.attempt([['reset', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])]);
     if (attempt.wait) return tooMany(t, attempt.wait, 'tooMany.requests');
     await attempt.failed();
@@ -697,6 +760,7 @@ export function createGateway(options) {
 
   async function resetPassword(request, body) {
     const t = say(request);
+    checkPasswordLength(body, t);
     const payload = await readToken(secret, body.token, now()).catch(() => null);
     const { users, sha: parent } = await loadUsers();
     const user = payload?.typ === 'reset' && findUser(users, payload.sub);
@@ -711,7 +775,7 @@ export function createGateway(options) {
     }
     await attempts.clear('account', user.email.toLowerCase());
     // With two-factor sign-in the link sets the password only; the code still earns the session.
-    if (updated.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: updated.email, stamp: await stampOf(updated), exp: Math.floor(now() / 1000) + 300 }) });
+    if (updated.totp) return factorTicket(updated);
     const { body: tokens, headers } = await issueTokens(request, updated);
     return json({ ...tokens, user: publicUser(updated) }, 200, headers);
   }
@@ -737,8 +801,9 @@ export function createGateway(options) {
 
   async function previewsApi(request, url, user) {
     const t = say(request);
-    const body = request.method === 'POST' ? await jsonObject(request) : {};
-    const path = String(body.path ?? url.searchParams.get('path') ?? '').replace(/^\/+/, '');
+    const body = request.method === 'POST' ? await controlJson(request) : {};
+    const path = body.path === undefined ? url.searchParams.get('path') : body.path;
+    if (!validPath(path)) return invalidPath(t, path);
     if (!options.render) return error(501, t('preview.unavailable'));
     const reason = await mayChange(user, path);
     if (reason) return error(403, t(reason));
@@ -796,12 +861,19 @@ export function createGateway(options) {
 
   async function usersApi(request, user) {
     const t = say(request);
+    if (!['GET', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, POST');
     if (user.role !== 'administrator') return error(403, t('users.adminsOnly'));
     const { users, sha: parent } = await loadUsers();
     if (request.method === 'GET') return json({ users: users.map(publicUser), roles: ROLES });
-    const body = await jsonObject(request);
-    const email = String(body.email ?? '').trim();
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
+    if (body.action !== undefined && !['signout', 'delete', 'two-factor-off'].includes(body.action)) return error(422, t('unknownAction'));
+    if (!singleLine(body.email) || !body.email.trim()) return error(422, t('email.invalid'));
+    const invalidName = nameError(body.name);
+    if (invalidName) return error(422, t(invalidName));
+    const email = body.email.trim();
     const existing = findUser(users, email);
+    if (!existing && body.action === undefined && !isAddress(email)) return error(422, t('email.invalid'));
     let next;
     if (body.action === 'signout') {
       if (!existing) return error(404, t('users.unknown'));
@@ -825,13 +897,11 @@ export function createGateway(options) {
       const { totp, recovery, ...rest } = existing;
       next = users.map((u) => (u === existing ? rest : u));
     } else {
-      if (!/^[^@\s]+@[^@\s]+$/.test(email)) return error(422, t('email.invalid'));
       if (body.role !== undefined && (typeof body.role !== 'string' || !Object.hasOwn(ROLES, body.role))) return error(422, t('users.unknownRole'));
       if (!existing && body.password === undefined) return error(422, t('users.passwordMissing'));
       if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < 10)) return error(422, t('password.tooShort'));
-      if (body.name !== undefined && typeof body.name !== 'string') return error(422, t('account.nameMissing'));
       if (existing?.email === user.email && body.role !== undefined && body.role !== 'administrator') return error(422, t('users.keepAdmin'));
-      const updated = { ...existing, email: existing?.email ?? email, name: body.name ?? existing?.name ?? email, role: body.role ?? existing?.role ?? 'contributor' };
+      const updated = { ...existing, email: existing?.email ?? email, name: body.name?.trim() ?? existing?.name ?? email, role: body.role ?? existing?.role ?? 'contributor' };
       if (body.password !== undefined) updated.password = await hashPassword(body.password, options.iterations);
       next = existing ? users.map((u) => (u === existing ? updated : u)) : [...users, updated];
     }
@@ -980,14 +1050,15 @@ export function createGateway(options) {
     const path = url.pathname.slice(PREFIX.length);
     try {
       if (path === '/login/oauth/access_token' && request.method === 'POST') return await accessToken(request);
-      if (path === '/session' && request.method === 'POST') return await session(request, await jsonObject(request), address);
+      if (path === '/session' && request.method === 'POST') return await session(request, await controlJson(request), address);
       if (path === '/session' && request.method === 'DELETE') return await signOut(request);
       if (path.startsWith('/preview/') && request.method === 'GET') return await showPreview(request, path.slice(9));
-      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, await jsonObject(request), { address, origin, waitUntil });
-      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, await jsonObject(request));
+      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, await controlJson(request), { address, origin, waitUntil });
+      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, await controlJson(request));
       if (path === '/tick' && options.tickKey && url.searchParams.get('key')
         && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url, origin);
       if (path.startsWith('/forms/')) return await forms.receive(request, url, decodePath(path.slice(7)));
+      if (['/status', '/live'].includes(path) && request.method !== 'GET') return methodNotAllowed(request, 'GET');
       if (path === '/status') return json({ ok: true, storage: storage.kind, branch, has_users: (await loadUsers()).users.length > 0, mail: !!mail });
       const user = await authenticate(request);
       if (!user) return error(401, say(request)('signIn.required'));

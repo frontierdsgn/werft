@@ -91,9 +91,30 @@ function encodeBase64(bytes) {
   return btoa(out);
 }
 
-const { tree } = await api(`${REPO}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+async function readFiles(paths, ref) {
+  const request = (files) => api(`${REPO}/file-contents?ref=${encodeURIComponent(ref)}`, { method: 'POST', body: { files } });
+  const encoder = new TextEncoder();
+  const overhead = encoder.encode(JSON.stringify({ files: [] })).length;
+  const results = [];
+  let batch = [];
+  let bytes = overhead;
+  for (const path of paths) {
+    const size = encoder.encode(JSON.stringify(path)).length;
+    if (batch.length && (batch.length === 200 || bytes + size + 1 > 64 * 1024)) {
+      results.push(...await request(batch));
+      batch = [];
+      bytes = overhead;
+    }
+    bytes += size + (batch.length ? 1 : 0);
+    batch.push(path);
+  }
+  if (batch.length) results.push(...await request(batch));
+  return results;
+}
+
+const { tree, sha: treeRef } = await api(`${REPO}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
 const contentPaths = tree.map((e) => e.path).filter((p) => p.startsWith(`${contentDir}/`) && p.endsWith('.json'));
-for (const f of (await api(`${REPO}/file-contents?ref=${encodeURIComponent(branch)}`, { method: 'POST', body: { files: contentPaths } })).filter(Boolean)) {
+for (const f of (await readFiles(contentPaths, treeRef)).filter(Boolean)) {
   const text = decodeBase64(f.content);
   files.set(f.path, { sha: f.sha, saved: canon(JSON.parse(text)), data: JSON.parse(text) });
 }
@@ -2410,10 +2431,10 @@ async function findDeleted(limit) {
   const redirected = new Set((files.get(fileOf('redirects'))?.data?.redirects ?? []).map((r) => r.from));
   const moved = (path) => { const e = entryAt(path); return e?.kind === 'page' && [pageAddress(e.slug, e.lang ?? defaultLang), `${base}${langPrefix(e.lang ?? defaultLang)}${pageFile(e.slug)}`].some((a) => redirected.has(a)); };
   const found = deletedEntries(snapshots, { isEntry: mayRestore, exists: (path) => files.has(path) || moved(path) });
-  // The last versions, one request per commit that holds some.
+  // The last versions, grouped by the commit that holds them.
   for (const sha of new Set(found.map((e) => e.from))) {
     const list = found.filter((e) => e.from === sha);
-    const contents = await api(`${REPO}/file-contents?ref=${sha}`, { method: 'POST', body: { files: list.map((e) => e.path) } });
+    const contents = await readFiles(list.map((e) => e.path), sha);
     list.forEach((e, i) => { try { e.data = JSON.parse(decodeBase64(contents[i].content)); } catch { e.data = null; } });
   }
   const entries = found.filter((e) => e.data).map((e) => {

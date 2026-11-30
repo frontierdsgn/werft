@@ -38,6 +38,21 @@ test('signs in against the users file in the site directory', async () => {
   assert.equal((await response.json()).user.role, 'administrator');
 });
 
+test('limits streamed control requests in the Pages Function', async () => {
+  const { call } = await setup();
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const chunk of ['{"pad":"', 'x'.repeat(65536), '"}']) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+  const response = await call('/api/werft/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body, duplex: 'half',
+  });
+  assert.equal(response.status, 413);
+});
+
 test('calls the deploy hook when a scheduled entry is due, if there is one', async () => {
   const withHook = await setup({ WERFT_DEPLOY_HOOK: 'https://api.cloudflare.test/hook', WERFT_TICK_KEY: 'k'.repeat(32) });
   assert.equal((await withHook.call(`/api/werft/tick?key=${'x'.repeat(32)}`)).status, 401, 'a wrong key does not count');
