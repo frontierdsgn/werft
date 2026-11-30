@@ -145,6 +145,8 @@ language).
   (`kontakt/`) stays as it is.
 - Undo and redo below the page (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) cover the page and the panel.
   "Benutzer" (administrators only) changes users at once, without "Speichern".
+- Undoing an upload from a field excludes the file from the next save if nothing uses it.
+  Uploads from "Bilder und Dateien" can be saved on their own.
 - "Mein Konto" (every role): one's own name, the [admin's language](#the-admins-language), one's
   own password (with the current one; wrong guesses count against the session like
   [sign-in](#sign-in) attempts, 5 then a growing wait; the other devices are then signed out) and

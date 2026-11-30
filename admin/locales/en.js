@@ -320,6 +320,7 @@ export default {
   'image.clickToChange': 'Click: change image',
   'image.uploadNew': 'Upload new image …',
   'image.takePhoto': 'Take photo …',
+  'image.targetGone': 'The image field changed. Please select the photo again.',
   'image.preparing': 'Preparing image …',
   'file': 'File',
   'file.pick': 'Choose file',
