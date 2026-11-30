@@ -249,6 +249,19 @@ test('local git refuses ignored paths and rolls back failed saves', { skip: kind
   assert.ok(!fs.existsSync(path.join(local.root, 'site/added')));
 });
 
+test('requires a string payload when creating or updating a file', async () => {
+  const token = await signIn('admin@example.test', 'admin-password');
+  const from = 'content/pages/index.json';
+  const { data: [old] } = await call('/file-contents', { token, method: 'POST', body: { files: [from] } });
+  const save = (file) => call('/contents', { token, method: 'POST', body: { files: [file] } });
+  for (const content of [undefined, null, 0, {}]) {
+    assert.equal((await save({ operation: 'create', path: 'new.txt', content })).status, 422);
+    assert.equal((await save({ operation: 'update', path: from, sha: old.sha, content })).status, 422);
+  }
+  assert.equal((await save({ operation: 'create', path: 'empty.txt', content: '' })).status, 201);
+  assert.equal(store.working('empty.txt'), '');
+});
+
 test('accepts an unchanged save', async () => {
   const token = await signIn('admin@example.test', 'admin-password');
   const path = 'content/pages/index.json';

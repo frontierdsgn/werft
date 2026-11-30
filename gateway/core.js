@@ -507,11 +507,12 @@ export function createGateway(options) {
       if (!['create', 'update', 'delete'].includes(file.operation)) return error(422, 'Unbekannte Dateiaktion.');
       if (!visible(path)) return error(403, t('denied.private'));
       const media = file.operation !== 'delete' && classify(path, site) === 'media';
-      const content = file.content ?? '';
+      const content = file.content;
+      if (file.operation !== 'delete' && typeof content !== 'string') return error(422, t('save.invalidContent', { path }));
       const tooLarge = () => error(413, t('save.mediaTooLarge', { path, bytes: maxMedia }));
       if (media && content.length > 4 * Math.ceil(maxMedia / 3)) return tooLarge();
       const data = file.operation === 'delete' ? null : fromBase64(content);
-      if (file.operation !== 'delete' && data === null) return error(422, `Die Dateidaten für „${path}“ sind ungültig.`);
+      if (file.operation !== 'delete' && data === null) return error(422, t('save.invalidContent', { path }));
       if (media && data.byteLength > maxMedia) return tooLarge();
       if (file.from_path !== undefined && file.operation !== 'update') return error(422, t('unknownAction'));
       const source = file.from_path === undefined ? path : file.from_path;
