@@ -552,12 +552,14 @@ when an editor's save caused it; warnings do not.
 
 ### Checking the gateway
 
-Run `werft smoke` after installing the site's dependencies. For example, set the site's gate
+Run `werft smoke` in a Git working tree after installing the site's dependencies. Dependencies
+can be installed in the site directory or an ancestor directory. For example, set the site's gate
 script to `"gate": "werft check && werft smoke"`. The smoke check starts the dev server on loopback
 with a temporary copy of the checkout, signs in as a throwaway administrator, reads the editor's
 file list, saves a draft and posts one submission to each form that takes submissions
 (`"receive": true`, using the same language fallback as the gateway). It exits with 1 on failure
-and prints the failing step and the gateway's error response.
+and prints the failing step with the gateway or build error. The rebuild after saving the draft
+must also succeed.
 
 The check leaves the site's working tree, branch and submissions unchanged. It needs no external
 network or credentials. Mail uses the local dev log driver and Turnstile is disabled.
