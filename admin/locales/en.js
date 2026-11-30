@@ -560,6 +560,7 @@ export default {
 // werft's own field labels, hints and choices (lib/schema.js, lib/fields.js) in English, by their
 // German text. A theme's labels are the theme's and stay as written, unless they are one of these.
 export const fields = {
+  'Feldnamen dürfen nicht mit „_“ beginnen oder „cf-turnstile-response“ lauten.': 'Field names cannot start with “_” or be “cf-turnstile-response”.',
   'Name der Website': 'Name of the website',
   Beschreibung: 'Description',
   'Anhang an jeden Seitentitel': 'Added to every page title',
