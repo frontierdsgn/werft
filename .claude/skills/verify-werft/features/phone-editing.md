@@ -8,7 +8,7 @@ innerWidth` on every screen, shows the page behind "Vorschau" (a tapped section 
 saving an invalid field from there switches back and reveals it), and offers camera upload
 (`capture="environment"`) for image fields. "← Inhalte" in the top bar goes back to the list.
 
-Desktop at 1440 × 900: the sidebar is a 304 px drawer behind "Seiten" that closes after a choice,
+Desktop at 1440 × 900: the sidebar is a 305 px drawer (304 px and its border) behind "Seiten" that closes after a choice,
 the page stands beside the panel, a click on a section shows its tool bar, and there are no
 phone-only controls.
 

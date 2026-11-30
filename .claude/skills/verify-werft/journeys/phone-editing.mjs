@@ -458,7 +458,8 @@ async function runDesktopCheck(browser) {
     await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true }).click();
     await page.locator('#ve-side').waitFor({ state: 'visible', timeout: 10000 });
     const sideBox = await page.locator('#ve-side').boundingBox();
-    expect(Math.round(sideBox.width) === 304, `desktop drawer width expected 304, got ${sideBox.width}`);
+    // 304 px and its 1 px border.
+    expect(Math.round(sideBox.width) === 305, `desktop drawer width expected 305, got ${sideBox.width}`);
     await page.screenshot({ path: path.join(dir, '01-desktop-drawer.png') });
     await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
     await page.locator('#ve-side').waitFor({ state: 'hidden', timeout: 10000 });

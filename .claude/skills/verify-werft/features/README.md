@@ -24,7 +24,8 @@ evidence and cleanup.
   `dev-reload` (expects a Start heading beginning with "Willkommen" and leaves Start renamed) after
   every journey that opens `/^Start/`. `page-templates` serves the fixture under `/website/`, where
   media paths stored from `/` (documents) no longer resolve, and `phone-editing` changes the Start
-  heading: run `links`, `page-templates`, `phone-editing` on a second run.
+  heading and gives the theme a `hero` block that `page-templates` replaces: run `phone-editing` and
+  then `links` on a second run, and `page-templates` on a third.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
 - CLI through `node <checkout>/bin/werft.js …` in the run's site, as a site's `npx werft …` would.
 - Journeys may run again on the same run: they use fresh values (a timestamp) and restore what they
