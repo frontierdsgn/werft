@@ -7,7 +7,7 @@ import { html } from '../lib/index.js';
 // The admin imports `werft`, which its import map points at the copied lib/; here it is lib/.
 const lib = new URL('../lib/index.js', import.meta.url).href;
 registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
-const { pageRenderer, editableOn, textOf, unmark } = await import('../admin/visual-map.js');
+const { pageRenderer, editableOn, textOf, unmark, viewportRect } = await import('../admin/visual-map.js');
 
 const theme = {
   blocks: {
@@ -113,4 +113,19 @@ test('textOf keeps breaks between lines from contenteditable paste', () => {
     'First\nsecond\nthird\nlast');
   assert.equal(textOf(element('h2', element('div', text('First')), element('div', element('br')), element('div', text('last')))),
     'First\n\nlast');
+});
+
+test('overlay geometry scales fresh viewport positions for flowing and pinned elements', () => {
+  const element = (left, top, width, height) => ({
+    isConnected: true,
+    getBoundingClientRect() { return { left, top, width, height, right: left + width, bottom: top + height }; },
+  });
+  let flowing = element(20, 120, 400, 180);
+  const pinned = element(10, 0, 360, 40);
+  const hidden = element(0, -500, 0, 0);
+  const detached = { isConnected: false };
+  assert.deepEqual(viewportRect([flowing, pinned, hidden, detached], 0.5), { left: 5, top: 0, width: 205, height: 150 });
+  flowing = element(20, -40, 400, 180);
+  assert.deepEqual(viewportRect([flowing, pinned], 0.5), { left: 5, top: -20, width: 205, height: 90 });
+  assert.equal(viewportRect([hidden, detached], 1), null);
 });

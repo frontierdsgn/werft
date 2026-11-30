@@ -14,7 +14,7 @@ import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile,
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
-import { pageRenderer, editableOn, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
+import { pageRenderer, editableOn, mapDocument, viewportRect, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
 import { toMarkdown, trimRichText, formatBar, editableAsRich, restoreLinks } from './visual-rich.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
@@ -724,7 +724,8 @@ doc.addEventListener('mousemove', (event) => {
   };
   if (next.section !== hover.section || next.item !== hover.item || next.field !== hover.field || next.image !== hover.image) { hover = next; paint(); }
 });
-win.addEventListener('scroll', () => paint(), { passive: true });
+// The outer window's animation callbacks can run before the iframe dispatches scroll.
+doc.addEventListener('scroll', paintOnScroll, { capture: true, passive: true });
 win.addEventListener('resize', () => paint());
 doc.addEventListener('submit', (event) => event.preventDefault(), true);
 doc.addEventListener('click', (event) => {
@@ -810,21 +811,19 @@ new ResizeObserver(fitFrame).observe(canvas);
 
 // ---- Overlay: outlines and tool bars over the page frame ----
 const overlay = $('#ve-overlay');
-let painting = false;
+let paintFrame = null;
 function paint() {
-  if (painting) return;
-  painting = true;
-  requestAnimationFrame(() => { painting = false; paintNow(); });
+  if (paintFrame !== null) return;
+  paintFrame = requestAnimationFrame(() => { paintFrame = null; paintNow(); });
 }
-// Where elements of the page are, over the frame (scaled with it); `scaled: false` in the page's
-// own pixels.
+function paintOnScroll() {
+  if (!inlineOn()) return;
+  if (paintFrame !== null) cancelAnimationFrame(paintFrame);
+  paintFrame = null;
+  paintNow();
+}
 function rectOf(els, { scaled = true } = {}) {
-  const rects = els.filter((n) => n?.isConnected).map((n) => n.getBoundingClientRect()).filter((r) => r.width || r.height);
-  if (!rects.length) return null;
-  const k = scaled ? frameScale : 1;
-  const left = Math.min(...rects.map((r) => r.left));
-  const top = Math.min(...rects.map((r) => r.top));
-  return { left: left * k, top: top * k, width: (Math.max(...rects.map((r) => r.right)) - left) * k, height: (Math.max(...rects.map((r) => r.bottom)) - top) * k };
+  return viewportRect(els, scaled ? frameScale : 1);
 }
 function box(rect, className) {
   const node = el('div', { className: `ve-box ${className}` });
