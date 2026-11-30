@@ -247,6 +247,20 @@ in German.
 
 ## Install
 
+Start a new site from a working skeleton:
+
+```sh
+npx @frontierdsgn/werft init [dir] [--project <name>]
+cd <dir> && npm install && npm run gate
+```
+
+`werft init` creates `package.json`, `werft.config.js`, `.gitignore`, a minimal theme (using
+`ctx.head()`, `ctx.asset()`, `ctx.img()`, `ctx.menu()`, `fields.organization()` and a gateway
+form), starter content (home, contact and 404 pages, form, menu and settings), the Cloudflare Pages
+function (`functions/api/werft/[[path]].js`) and `.github/workflows/gate.yml`. When run
+interactively without `--project`, it asks for the Cloudflare Pages project name; it never
+overwrites an existing file and prints the remaining manual steps.
+
 werft is installed per site, from npm (the package `@frontierdsgn/werft`) or from a git tag. A
 site is a repository with a `werft.config.js`, a theme and a `content/` folder. The steps below
 show every part.
@@ -454,6 +468,8 @@ show every part.
 ## Usage
 
 ```sh
+npx werft init [dir] [--project <name>]
+                               # write a working site skeleton without overwriting files
 npx werft build [dir]          # build into the site's output directory
 npx werft check [dir] [--strict]
                                # build elsewhere and check links, media and alt texts

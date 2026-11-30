@@ -50,6 +50,29 @@ function printFindings(findings) {
 }
 
 const commands = {
+  async init() {
+    const { initSite, defaultProjectName, nextSteps } = await import('./init.js');
+    const dir = positional[0] ?? '.';
+    const hasProject = args.includes('--project');
+    let project = option('project');
+    if (hasProject) {
+      if (!project || project.startsWith('--')) throw new Error('Pass a value to --project, e.g. --project my-site.');
+    } else {
+      const fallback = defaultProjectName(dir);
+      project = process.stdin.isTTY ? ((await ask(`Cloudflare Pages project name [${fallback}]: `)).trim() || fallback) : fallback;
+    }
+    const result = await initSite({ dir, project });
+    if (result.created.length) {
+      console.log(`Created ${result.created.length} file${result.created.length === 1 ? '' : 's'} in ${result.root}:`);
+      for (const file of result.created) console.log(`  ${file}`);
+    }
+    if (result.skipped.length) {
+      console.log(`Skipped ${result.skipped.length} existing file${result.skipped.length === 1 ? '' : 's'} (not overwritten):`);
+      for (const file of result.skipped) console.log(`  ${file}`);
+    }
+    console.log('');
+    console.log(nextSteps({ dir, project: result.project }));
+  },
   async build() {
     const started = Date.now();
     const result = await buildToDisk(positional[0] ?? '.', { out: option('out'), now: option('now') ? new Date(option('now')) : undefined });
@@ -156,6 +179,7 @@ const commands = {
   help() {
     console.log(`Usage: werft <command> [options]
 
+  init [dir] [--project name]                 Create a minimal working werft site without overwriting existing files
   build [dir] [--out dir] [--now iso-date]   Build the site
   check [dir] [--strict] [--now iso-date]     Check content, build and check links, media, alt texts (--strict: warnings fail)
   dev [dir] [--port 8787]                     Local server: site, /admin and gateway on this git checkout
