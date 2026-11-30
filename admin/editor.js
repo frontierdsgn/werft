@@ -710,20 +710,18 @@ function paintNow() {
     overlay.append(chip);
     place(chip, hovered.left + 8, hovered.top + 8);
   }
-  // The selected section: its name, its tools (words in their tooltips) and "+ Abschnitt" on both edges.
+  // The selected section: its name, its tools (words in their tooltips) and "+ Abschnitt" on both
+  // edges; while one of its texts is edited, only its outline (the text's bar is enough).
   const index = structureOn() && selected != null && page.sections[selected] ? selected : null;
   const sectionRect = index != null && rectOf(model.sections.get(index) ?? []);
-  if (sectionRect) {
+  if (sectionRect) overlay.append(box(sectionRect, 've-section'));
+  if (sectionRect && !active) {
     const section = page.sections[index];
     const def = schemaAt(`page:${current}`, ['sections', index]);
     const fixed = isFixedSection(field, section);
-    overlay.append(box(sectionRect, 've-section'));
-    // While a text is edited, its own bar names it.
-    if (!active) {
-      const chip = el('div', { className: 've-chip' }, sectionLabel(index));
-      overlay.append(chip);
-      place(chip, sectionRect.left + 8, sectionRect.top + 8);
-    }
+    const chip = el('div', { className: 've-chip' }, sectionLabel(index));
+    overlay.append(chip);
+    place(chip, sectionRect.left + 8, sectionRect.top + 8);
     const tool = (glyph, words, fn, { disabled = false, danger = false, wide = false } = {}) => {
       const b = button('', words, fn, `ve-tool${danger ? ' ve-danger' : ''}${wide ? ' ve-wide-tool' : ''}`);
       b.append(el('span', { ariaHidden: 'true' }, glyph));
@@ -752,7 +750,7 @@ function paintNow() {
     place(bar, sectionRect.left + sectionRect.width - bar.offsetWidth - 10, Math.max(sectionRect.top + 10, 10));
     for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
       if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
-      const add = button(`+ ${t('section')}`, t('section.addHere'), () => addSection(at), 've-add');
+      const add = Object.assign(button(`+ ${t('section')}`, null, () => addSection(at), 've-add'), { title: t('section.addHere') });
       overlay.append(add);
       place(add, sectionRect.left + sectionRect.width / 2 - add.offsetWidth / 2, (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - add.offsetHeight / 2);
     }
@@ -848,11 +846,11 @@ function paintNow() {
         const { el: at, source } = active;
         bar.append(formatBar(doc, () => at.dispatchEvent(new Event('input', { bubbles: true })), (current, options) => pickLink(current, { ...options, source })));
       }
-      // What the panel does not show (a menu's link, a setting) opens in a panel of its own.
-      if (owner && active.source !== selection) bar.append(button(t('options'), t('editThing', { name: owner.label }), () => openPanel(owner.title, owner.source, owner.path)));
+      // A part the panel does not show (a menu entry with its link) opens in a panel of its own.
+      if (owner?.path.length && active.source !== selection) bar.append(button(t('options'), t('editThing', { name: owner.label }), () => openPanel(owner.title, owner.source, owner.path)));
       const note = sharedNote(active.source);
       if (note) bar.append(el('span', { className: 've-note' }, note));
-      const done = button(t('done'), t('done.inline'), () => active?.el.blur(), 've-tool ve-done');
+      const done = Object.assign(button(t('done'), null, () => active?.el.blur(), 've-tool ve-done'), { title: t('done.inline') });
       done.addEventListener('mousedown', (event) => event.preventDefault());
       bar.append(done);
       overlay.append(bar);
@@ -1147,10 +1145,12 @@ function pickMedia(current, { accept, image = false }) {
   });
 }
 
-// A change to the page's sections that leaves the section at `index` selected and in view.
+// A change to the page's sections that leaves the section at `index` selected, in view and open in
+// the panel.
 function sectionTo(index, fn) {
   change(fn);
   selected = index;
+  formHandle?.reveal(['sections', index]);
   const top = rectOf(model.sections.get(index) ?? [])?.top;
   if (top != null && (top < 0 || top > win.innerHeight - 80)) win.scrollBy({ top: top - 40, behavior: 'smooth' });
   paint();
@@ -1664,7 +1664,7 @@ function drawBanner() {
   if (!show) { banner.replaceChildren(); return; }
   banner.replaceChildren(el('span', { className: 've-banner-icon', ariaHidden: 'true' }, '!'),
     el('p', {}, el('strong', {}, stoppedText()), ' ', live.shows ? t('live.shows', { time: timeOf(live.shows) }) : t('live.showsEarlier')),
-    button(t('live.retry'), t('live.retryTitle'), retryLive, 've-tool'),
+    Object.assign(button(t('live.retry'), null, retryLive, 've-tool'), { title: t('live.retryTitle') }),
     button(t('live.dismiss'), null, () => { live.dismissed = true; drawBanner(); }, 've-tool'));
 }
 function retryLive() {
@@ -2406,7 +2406,7 @@ const app = {
   translate, languageName, addressCard, duplicate, findDeleted, restoreDeleted,
   snapshot, pushUndo: (snap) => { undoStack.push(snap); if (undoStack.length > 100) undoStack.shift(); redoStack.length = 0; },
   // After a change in a form: the top bar at once, the page as soon as typing pauses.
-  changed() { drawBar(); clearTimeout(drawSoon); drawSoon = setTimeout(draw, 150); },
+  changed() { drawBar(); drawRibbon(); clearTimeout(drawSoon); drawSoon = setTimeout(draw, 150); },
   change, open, removeEntry, confirmDialog, toast, formContext, undo,
   // A section opened in the panel is selected on the page and brought into view.
   showSection(index) {
