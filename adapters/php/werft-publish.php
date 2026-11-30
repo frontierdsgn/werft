@@ -76,6 +76,11 @@ function write_atomic(string $file, string $data): void {
   if (file_put_contents($tmp, $data) !== strlen($data) || !rename($tmp, $file)) { @unlink($tmp); throw new RuntimeException("Cannot write $file"); }
 }
 
+function write_manifest(array $files): void {
+  write_atomic(MANIFEST, "<?php return " . var_export($files, true) . ";\n");
+  if (function_exists('opcache_invalidate')) opcache_invalidate(MANIFEST, true);
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') reply(405, ['message' => 'POST only']);
 if (strlen(WERFT_PUBLISH_SECRET) < 32 || strpos(WERFT_PUBLISH_SECRET, 'replace-with') === 0) reply(500, ['message' => 'Set WERFT_PUBLISH_SECRET in werft-publish.php.']);
 
@@ -102,7 +107,7 @@ try {
         $target = __DIR__ . '/' . $path;
         // A file werft did not publish is only taken over when it already has the same content.
         if (file_exists($target) && !isset($known[$path]) && (!is_file($target) || hash_file('sha256', $target) !== hash('sha256', $data))) {
-          if ($written) write_atomic(MANIFEST, "<?php return " . var_export($known, true) . ";\n");
+          if ($written) write_manifest($known);
           reply(409, ['message' => "$path exists and was not published by werft; remove it from the web space first."]);
         }
         write_atomic($target, $data);
@@ -110,7 +115,7 @@ try {
         $written++;
       }
       // Recorded right away, so an interrupted publish can continue where it stopped.
-      write_atomic(MANIFEST, "<?php return " . var_export($known, true) . ";\n");
+      write_manifest($known);
       reply(200, ['written' => $written]);
     case 'delete':
       $known = manifest();
@@ -128,7 +133,7 @@ try {
       $known = manifest();
       $files = [];
       foreach ($request['files'] ?? [] as $path => $hash) if (($known[(string) $path] ?? null) === $hash) $files[(string) $path] = $hash;
-      write_atomic(MANIFEST, "<?php return " . var_export($files, true) . ";\n");
+      write_manifest($files);
       reply(200, ['files' => count($files)]);
     default:
       reply(400, ['message' => 'Unknown action']);
