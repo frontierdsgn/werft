@@ -78,7 +78,7 @@ function write_atomic(string $file, string $data): void {
 
 function write_manifest(array $files): void {
   write_atomic(MANIFEST, "<?php return " . var_export($files, true) . ";\n");
-  if (function_exists('opcache_invalidate')) opcache_invalidate(MANIFEST, true);
+  if (function_exists('opcache_invalidate')) @opcache_invalidate(MANIFEST, true);
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') reply(405, ['message' => 'POST only']);
