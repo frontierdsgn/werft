@@ -377,6 +377,23 @@ test('werft check passes with warnings only, and --strict fails on them', (t) =>
   assert.equal(werft('check', root, '--strict').status, 1);
 });
 
+test('werft check counts build warnings and --strict fails on them', (t) => {
+  const redirects = Array.from({ length: 2001 }, (_, index) => ({ from: `/old-${index}`, to: '/' }));
+  const root = site(t, { content: {
+    'content/settings/redirects.json': JSON.stringify({ redirects }),
+  } });
+
+  const result = werft('check', root);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stderr, /^warning: \d+ plain redirects: Cloudflare Pages reads only the first 2,000 of them\.$/m);
+  assert.match(result.stdout, /^0 errors, 1 warning in /m);
+
+  const strict = werft('check', root, '--strict');
+  assert.equal(strict.status, 1, strict.stdout + strict.stderr);
+  assert.equal(strict.stderr, result.stderr);
+  assert.match(strict.stdout, /^0 errors, 1 warning in /m);
+});
+
 test('werft check stops on a mistake in check of werft.config.js', (t) => {
   const root = site(t, { config: ", check: { rules: { 'empty-alt': 'loud' } }" });
   const result = werft('check', root);
