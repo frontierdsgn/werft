@@ -25,7 +25,7 @@ import { resolveFormFieldNames } from '../lib/forms.js';
 import { editable } from './roles.js';
 import { isAddress } from './mail.js';
 import { say as messagesFor, messages } from './messages.js';
-import { readBody } from './body.js';
+import { readBody, readControlBody } from './body.js';
 
 export const SUBMISSIONS_BRANCH = 'werft-submissions';
 export const SUBMISSIONS_DIR = '.werft/submissions';
@@ -397,7 +397,7 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
     const t = messagesFor(request);
     if (!editable(user.role).includes('content')) return json({ message: t('submissions.notAllowed') }, 403);
     if (request.method === 'POST') {
-      const body = await request.json().catch(() => null);
+      const body = await new Response(await readControlBody(request)).json().catch(() => null);
       if (!Array.isArray(body?.delete) || !body.delete.length || body.delete.some((ref) => typeof ref !== 'string')) {
         return json({ message: t('submissions.noneChosen') }, 422);
       }

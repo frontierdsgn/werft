@@ -8,6 +8,7 @@ import { MAX_SAVE_BYTES, mediaType } from '../lib/media.js';
 import { buildToDisk, loadSite } from '../lib/node.js';
 import { splatPattern } from '../lib/redirects.js';
 import { createGateway, gatewaySite } from '../gateway/core.js';
+import { MAX_CONTROL_BYTES } from '../gateway/body.js';
 import { MAX_FORM_BYTES } from '../gateway/submissions.js';
 import { gitStorage } from '../gateway/storage/git.js';
 import { mailFromEnv } from '../gateway/mail.js';
@@ -188,7 +189,9 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
       if (live && live.handle(req, res, url.pathname)) return;
       if (url.pathname === '/api/werft' || url.pathname.startsWith('/api/werft/')) {
         const form = url.pathname.startsWith('/api/werft/forms/');
-        const request = await toRequest(req, url, form ? MAX_FORM_BYTES : MAX_SAVE_BYTES);
+        const save = req.method === 'POST' && /^\/api\/werft\/api\/v1\/repos\/[^/]+\/[^/]+\/contents$/.test(url.pathname);
+        const limit = form ? MAX_FORM_BYTES : save ? MAX_SAVE_BYTES : MAX_CONTROL_BYTES;
+        const request = await toRequest(req, url, limit);
         if (!request) {
           const message = form ? 'Die Nachricht ist zu lang.' : 'Die Anfrage ist zu groß.';
           const json = !form || (req.headers.accept ?? '').includes('application/json');

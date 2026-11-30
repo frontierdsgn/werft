@@ -57,6 +57,14 @@ test('a directory redirect keeps a single leading slash after normalizing the pa
   assert.deepEqual([res.statusCode, res.headers.location], [301, '/admin/']);
 });
 
+test('limits chunked control requests while reading from the socket', async () => {
+  const res = await request('/api/werft/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    chunks: ['{"pad":"', 'x'.repeat(65536), '"}'],
+  });
+  assert.equal(res.statusCode, 413);
+});
+
 test('limits chunked forms and saves while reading from the socket', async () => {
   const form = await request('/api/werft/forms/contact', {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },

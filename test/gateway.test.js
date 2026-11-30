@@ -148,6 +148,27 @@ test('requires a base SHA for updates and content deletions', async () => {
   assert.equal((await store.storage.head('main')).sha, head);
 });
 
+test('bounds control bodies, password bytes and bulk reads', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const endpoint = (p) => ORIGIN + '/api/werft' + p;
+  const post = (url, body, method = 'POST') => call(url, { token, method, body });
+  for (const path of ['/session', '/password/forgot', '/password/reset', '/login/oauth/access_token', '/users', '/me', '/me/two-factor', '/previews', '/submissions']) {
+    assert.equal((await post(endpoint(path), { pad: 'x'.repeat(65536) })).status, 413, path);
+  }
+  assert.equal((await post(endpoint('/session'), { pad: 'x'.repeat(65536) }, 'DELETE')).status, 413);
+  assert.equal((await post('/file-contents', { pad: 'x'.repeat(65536) })).status, 413);
+  const password = 'é'.repeat(513);
+  assert.equal((await post(endpoint('/session'), { email: 'admin@example.test', password: [password] })).status, 422);
+  for (const path of ['/session', '/password/reset', '/users', '/me']) {
+    assert.equal((await post(endpoint(path), { email: 'admin@test', password })).status, 422, path);
+  }
+  assert.equal((await post(endpoint('/me/two-factor'), { action: 'enable', current_password: password })).status, 422);
+  const files = Array.from({ length: 201 }, (_, i) => `file-${i}.txt`);
+  assert.equal((await post('/file-contents', { files })).status, 422);
+  assert.equal((await post('/file-contents', { files: [files[0], files[0]] })).status, 422);
+  assert.equal((await post('/file-contents', { files: files.slice(1) })).status, 200);
+});
+
 test('allows a source path only on updates and requires its current SHA', async () => {
   const token = await signIn('admin@test', 'admin-password');
   const from_path = 'content/pages/index.json';

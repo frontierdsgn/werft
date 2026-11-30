@@ -41,7 +41,7 @@ import { menuFields, siteFields } from '../lib/schema.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
 import { isAddress } from './mail.js';
-import { readBody } from './body.js';
+import { readBody, readControlBody } from './body.js';
 import { validPath } from './paths.js';
 
 const PREFIX = '/api/werft';
@@ -60,12 +60,24 @@ const decoder = new TextDecoder();
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 const error = (status, message) => json({ message }, status);
-async function jsonObject(request) {
-  const body = await request.json().catch(() => null);
+async function jsonObject(bytes) {
+  const body = await new Response(bytes).json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw Object.assign(new Error('Die Anfrage muss ein gültiges JSON-Objekt enthalten.'), { status: 400 });
   }
   return body;
+}
+
+const controlJson = async (request) => jsonObject(await readControlBody(request));
+
+function checkPasswordLength(body, t) {
+  const passwords = [body.password, body.current_password].filter((value) => value !== undefined);
+  if (passwords.some((value) => typeof value !== 'string')) {
+    throw Object.assign(new Error(t('password.tooShort')), { status: 422 });
+  }
+  if (passwords.some((value) => encoder.encode(value).length > 1024)) {
+    throw Object.assign(new Error(t('password.tooLong')), { status: 422 });
+  }
 }
 
 function decodePath(value) {
@@ -258,6 +270,7 @@ export function createGateway(options) {
   async function session(request, body, address) {
     if (body.ticket !== undefined) return secondFactor(request, body, address);
     const t = say(request);
+    checkPasswordLength(body, t);
     const email = String(body.email ?? '').trim().toLowerCase();
     const recognized = typeof body.device === 'string' && await userFromToken(body.device, 'device');
     const deviceId = recognized?.payload?.sub === email ? recognized.payload.id : null;
@@ -347,7 +360,8 @@ export function createGateway(options) {
   // new codes ends the user's other sessions; this one goes on with new tokens.
   async function twoFactorApi(request, user) {
     const t = say(request);
-    const body = await jsonObject(request);
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
     const { users, sha: parent } = await loadUsers();
     const existing = findUser(users, user.email);
     if (!existing || (await stampOf(existing)) !== user.payload.stamp) return error(401, t('signIn.required'));
@@ -419,7 +433,8 @@ export function createGateway(options) {
   // as werft 0.5 kept it, from the body.
   async function accessToken(request) {
     const type = request.headers.get('content-type') ?? '';
-    const body = type.includes('json') ? await jsonObject(request) : Object.fromEntries(new URLSearchParams(await request.text()));
+    const bytes = await readControlBody(request);
+    const body = type.includes('json') ? await jsonObject(bytes) : Object.fromEntries(new URLSearchParams(decoder.decode(bytes)));
     if (body.grant_type !== 'refresh_token') return json({ error: 'unsupported_grant_type' }, 400);
     const user = await userFromToken(cookieToken(request) || body.refresh_token, 'refresh');
     if (!user) return json({ error: 'invalid_grant' }, 400, { 'set-cookie': cookie(request, '', 0) });
@@ -431,7 +446,7 @@ export function createGateway(options) {
   async function signOut(request) {
     const t = say(request);
     const user = (await authenticate(request)) ?? (await userFromToken(cookieToken(request), 'refresh'));
-    const everywhere = (await request.json().catch(() => null))?.everywhere === true;
+    const everywhere = (await new Response(await readControlBody(request)).json().catch(() => null))?.everywhere === true;
     // The cookie goes in any case; a failure says so, and the open page can try again with its
     // access token.
     const clear = { 'set-cookie': cookie(request, '', 0) };
@@ -583,12 +598,13 @@ export function createGateway(options) {
       return json({ sha, tree, truncated: false, page, total_count: tree.length });
     }
     if (sub === '/file-contents' && method === 'POST') {
+      const t = say(request);
+      const { files: paths = [] } = await controlJson(request);
+      if (!Array.isArray(paths) || paths.length > 200 || new Set(paths).size !== paths.length) return error(422, t('files.invalidList'));
+      const invalid = paths.findIndex((p) => !validPath(p));
+      if (invalid >= 0) return invalidPath(t, paths[invalid]);
       const sha = await resolveRef(q.get('ref'));
       const files = await treeAt(sha);
-      const { files: paths = [] } = await jsonObject(request);
-      if (!Array.isArray(paths)) return error(422, '„files“ muss eine Liste sein.');
-      const invalid = paths.findIndex((p) => !validPath(p));
-      if (invalid >= 0) return invalidPath(say(request), paths[invalid]);
       const entries = paths.map((p) => files.find((f) => f.path === p) ?? null);
       const contents = await readMany(sha, entries.filter(Boolean).map((e) => e.path));
       return json(entries.map((entry) => {
@@ -607,7 +623,7 @@ export function createGateway(options) {
       const t = say(request);
       const body = await readBody(request, MAX_SAVE_BYTES);
       if (body === null) return error(413, t('save.bodyTooLarge'));
-      return changeFiles(t, user, await jsonObject(new Response(body)));
+      return changeFiles(t, user, await jsonObject(body));
     }
     if (sub === '/commits') {
       const path = q.get('path') ?? '';
@@ -634,7 +650,8 @@ export function createGateway(options) {
   // tokens.
   async function account(request, user) {
     const t = say(request);
-    const body = await jsonObject(request);
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
     const other = body.email !== undefined && String(body.email).trim().toLowerCase() !== user.email.toLowerCase();
     if (other || Object.keys(body).some((k) => !['email', 'name', 'locale', 'password', 'current_password'].includes(k))) return error(403, t('account.onlyOwn'));
     if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) return error(422, t('account.nameMissing'));
@@ -724,6 +741,7 @@ export function createGateway(options) {
 
   async function resetPassword(request, body) {
     const t = say(request);
+    checkPasswordLength(body, t);
     const payload = await readToken(secret, body.token, now()).catch(() => null);
     const { users, sha: parent } = await loadUsers();
     const user = payload?.typ === 'reset' && findUser(users, payload.sub);
@@ -764,7 +782,7 @@ export function createGateway(options) {
 
   async function previewsApi(request, url, user) {
     const t = say(request);
-    const body = request.method === 'POST' ? await jsonObject(request) : {};
+    const body = request.method === 'POST' ? await controlJson(request) : {};
     const path = String(body.path ?? url.searchParams.get('path') ?? '').replace(/^\/+/, '');
     if (!options.render) return error(501, t('preview.unavailable'));
     const reason = await mayChange(user, path);
@@ -826,7 +844,8 @@ export function createGateway(options) {
     if (user.role !== 'administrator') return error(403, t('users.adminsOnly'));
     const { users, sha: parent } = await loadUsers();
     if (request.method === 'GET') return json({ users: users.map(publicUser), roles: ROLES });
-    const body = await jsonObject(request);
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
     const email = String(body.email ?? '').trim();
     const existing = findUser(users, email);
     let next;
@@ -1007,11 +1026,11 @@ export function createGateway(options) {
     const path = url.pathname.slice(PREFIX.length);
     try {
       if (path === '/login/oauth/access_token' && request.method === 'POST') return await accessToken(request);
-      if (path === '/session' && request.method === 'POST') return await session(request, await jsonObject(request), address);
+      if (path === '/session' && request.method === 'POST') return await session(request, await controlJson(request), address);
       if (path === '/session' && request.method === 'DELETE') return await signOut(request);
       if (path.startsWith('/preview/') && request.method === 'GET') return await showPreview(request, path.slice(9));
-      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, await jsonObject(request), { address, origin, waitUntil });
-      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, await jsonObject(request));
+      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, await controlJson(request), { address, origin, waitUntil });
+      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, await controlJson(request));
       if (path === '/tick' && options.tickKey && url.searchParams.get('key')
         && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url, origin);
       if (path.startsWith('/forms/')) return await forms.receive(request, url, decodePath(path.slice(7)));

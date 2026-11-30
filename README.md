@@ -1261,6 +1261,10 @@ client's address; that address keeps its failures.
   with that token count against the device and the client's address. A password change or signing
   out everywhere ends the device's recognition.
 
+The gateway accepts passwords up to 1024 UTF-8 bytes. Control requests, including sign-in and
+bulk file reads, are limited to 64 KiB. Each bulk file read accepts up to 200 distinct paths.
+The editor batches its file reads within these limits.
+
 Where the counts live:
 
 - `werft serve` and `werft dev`: in the server's memory, at most 10,000 counts. Beyond that a flood

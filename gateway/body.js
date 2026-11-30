@@ -1,3 +1,13 @@
+import { say } from './messages.js';
+
+export const MAX_CONTROL_BYTES = 64 * 1024;
+
+export async function readControlBody(request) {
+  const body = await readBody(request, MAX_CONTROL_BYTES);
+  if (body === null) throw Object.assign(new Error(say(request)('body.tooLarge')), { status: 413 });
+  return body;
+}
+
 // Buffer at most limit bytes before handing the body to the Fetch parsers.
 export async function readBody(request, limit) {
   if (Number(request.headers.get('content-length')) > limit) return null;
