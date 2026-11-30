@@ -675,7 +675,7 @@ function paintNow() {
     if (def) bar.append(button(`✎ ${t('section.edit')}`, null, () => openSectionPanel(index), 've-tool ve-wide'));
     if (!locked) {
       const row = el('div', { className: 've-row' });
-      if (!fixed && field && allowsSection(field, section.type)) {
+      if (def && !fixed && field && allowsSection(field, section.type)) {
         row.append(button('⧉', t('duplicate'), () => sectionTo(index + 1, () => {
           const copy = structuredClone(section);
           delete copy.template_slot;

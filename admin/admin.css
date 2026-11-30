@@ -458,3 +458,5 @@ body:has(.werft-login){display:flex;align-items:flex-start;justify-content:cente
   .werft-login button.werft-link{min-height:44px;padding:10px 12px}
   .werft-codes{columns:1}
 }
+
+[hidden]{display:none!important}
