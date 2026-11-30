@@ -40,6 +40,10 @@ evidence and cleanup.
   Journey `journeys/edit-page.mjs`.
 - [Page templates](./page-templates.md): create from a template, keep its fixed sections in both
   views and check the saved page. Journey `journeys/page-templates.mjs`.
+- [Edit the site on a phone](./phone-editing.md): 390 × 844 touch layout (full-screen list, single-column
+  form, "Vorschau" toggle, >= 44 px touch targets, camera capture, desktop-only on-page notice, five
+  frequent tasks within two taps) and 1440 × 900 desktop regression check. Journey
+  `journeys/phone-editing.mjs`.
 - [Menu sub-items](./menu-sub-items.md): add and reorder sub-items, save → commit → rebuilt navigation.
   Journey `journeys/menu-sub-items.mjs`.
 - [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.

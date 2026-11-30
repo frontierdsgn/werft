@@ -237,12 +237,11 @@ const library = { query: '', filter: 'all' };
 
 export function mediaView(app, root) {
   const draw = () => { if (app.selection === 'media') mediaView(app, root); };
-  const input = el('input', { type: 'file', accept: mediaAccept().join(','), multiple: true });
-  input.addEventListener('change', async () => {
+  const handleUpload = (sourceInput) => async () => {
     const notes = [];
     const errors = [];
-    input.disabled = true;
-    for (const file of input.files) {
+    sourceInput.disabled = true;
+    for (const file of sourceInput.files) {
       try { notes.push((await app.upload(file)).note); }
       catch (error) { errors.push(`${file.name} – ${error.message}`); }
     }
@@ -253,8 +252,14 @@ export function mediaView(app, root) {
     ];
     app.toast(messages.filter(Boolean).join(' '), !!errors.length, !!errors.length || notes.some(Boolean));
     draw();
-  });
+  };
+  const input = el('input', { type: 'file', accept: mediaAccept().join(','), multiple: true });
+  input.addEventListener('change', handleUpload(input));
   const upload = el('label', { className: 've-primary ve-upload' }, t('images.upload'), input);
+  const cameraInput = el('input', { type: 'file', accept: 'image/*' });
+  cameraInput.setAttribute('capture', 'environment');
+  cameraInput.addEventListener('change', handleUpload(cameraInput));
+  const camera = el('label', { className: 've-tool ve-upload ve-camera' }, t('image.takePhoto'), cameraInput);
   const fileName = (path) => path.split('/').pop();
   const files = app.mediaFiles().sort((a, b) => fileName(a).localeCompare(fileName(b), locale()))
     .map((path) => ({
@@ -336,7 +341,7 @@ export function mediaView(app, root) {
   showList();
   root.replaceChildren(el('div', { className: 've-form-page ve-wide-page' },
     head(app, t('site'), t('images'), t('images.lead')),
-    el('p', { className: 've-actions-row' }, upload),
+    el('p', { className: 've-actions-row' }, upload, camera),
     files.length ? el('p', { className: 've-actions-row ve-library-tools' }, search, filter) : null,
     list));
   return { reveal() {} };

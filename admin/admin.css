@@ -323,14 +323,16 @@ body:has(#ve-panel:not([hidden])) #ve-stage{margin-right:380px}
 .ve-media-item img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:var(--ve-soft)}
 .ve-media-item span{font-size:14px;color:var(--ve-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ve-link-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100vh - 48px)}
-.ve-link-kinds{border:0;padding:0;margin:4px 0 14px}
+.ve-link-kinds{border:0;padding:0;margin:4px 0 14px;min-width:0}
 .ve-link-kinds .ve-radio,.ve-link-body .ve-radio{flex-direction:row;font-weight:500}
 .ve-link-kinds legend{font-weight:600;padding:0;margin-bottom:6px}
-.ve-link-body{display:flex;flex-direction:column;gap:8px}
+.ve-link-body{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ve-link-body p.ve-hint{margin:0}
 .ve-dialog input[type=search]{font-size:15px;padding:7px 10px;border:1px solid var(--ve-field);border-radius:6px;min-height:38px;box-sizing:border-box}
-.ve-link-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:min(340px,45vh);overflow:auto}
-.ve-link-target{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--ve-line);background:var(--ve-paper);border-radius:8px;padding:7px 10px;cursor:pointer;font-size:15px;color:var(--ve-ink)}
+.ve-link-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:min(340px,45vh);overflow:auto;min-width:0}
+.ve-link-list li{min-width:0;max-width:100%}
+.ve-link-target{display:flex;flex-direction:column;align-items:flex-start;width:100%;max-width:100%;min-width:0;box-sizing:border-box;text-align:left;border:1px solid var(--ve-line);background:var(--ve-paper);border-radius:8px;padding:7px 10px;cursor:pointer;font-size:15px;color:var(--ve-ink)}
+.ve-link-target>*{max-width:100%;overflow-wrap:anywhere;word-break:break-word}
 .ve-link-target:hover{border-color:var(--ve-accent)}
 .ve-link-target.ve-current{border-color:var(--ve-accent);box-shadow:inset 3px 0 0 var(--ve-accent)}
 .ve-link-target small{color:var(--ve-muted);font-size:13px}
@@ -363,3 +365,93 @@ body:has(.werft-login){display:flex;align-items:flex-start;justify-content:cente
 .ve-focus:focus-visible{outline:3px solid #d9a521;outline-offset:2px}
 .ve-focus img{display:block;max-width:100%;max-height:220px;border-radius:6px}
 .ve-focus-dot{position:absolute;width:18px;height:18px;margin:-12px 0 0 -12px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px rgba(0,0,0,.65);pointer-events:none}
+
+/* ---- Phone layout (<= 700px) ---- */
+#ve-side-save[hidden],#ve-visual-desktop[hidden]{display:none}
+@media (min-width:701px){
+  #ve-side-save,.ve-camera,#ve-visual-desktop{display:none!important}
+}
+@media (max-width:700px){
+  html:has(#ve-app:not([hidden])),body:has(#ve-app:not([hidden])){overflow:clip}
+  #ve-app{position:fixed;inset:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100vh;height:100dvh;overflow:clip}
+  #ve-app[data-phone=list] #ve-main{display:none}
+  #ve-app[data-phone=edit] #ve-side{display:none}
+  #ve-side{border-right:0}
+  #ve-side>header{padding:12px 14px 8px}
+  .ve-views{margin:0 12px 10px}
+  .ve-views button{min-height:44px;padding:8px 6px}
+  .ve-search{margin:0 12px 10px}
+  .ve-search input{min-height:44px;font-size:16px;padding:8px 12px}
+  #ve-pages{padding:0 10px 16px}
+  .ve-folded>summary{min-height:44px;padding:10px 8px;line-height:24px;box-sizing:border-box}
+  #ve-pages li{flex-wrap:wrap}
+  .ve-page{min-height:44px;padding:8px 10px}
+  .ve-page span{font-size:15px}
+  #ve-pages .ve-icon{min-width:44px;min-height:44px;padding:6px}
+  #ve-side>footer{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:8px 12px}
+  #ve-help-offer{flex-basis:100%}
+  #ve-side-save{margin-inline-end:auto}
+  #ve-help-open,#ve-signout{min-height:44px;padding:10px 8px;display:inline-flex;align-items:center;margin-inline-end:0}
+
+  #ve-main{grid-template-rows:auto minmax(0,1fr);overflow:clip}
+  #ve-body{overflow:clip}
+  #ve-top{grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto;gap:6px 8px;padding:8px 10px}
+  .ve-top-left{grid-column:1;grid-row:1}
+  .ve-top-right{grid-column:2;grid-row:1;justify-content:flex-end}
+  .ve-top-meta{grid-column:1 / -1;grid-row:2;display:flex;align-items:center;gap:8px;min-width:0}
+  .ve-top-center{flex:1;align-items:flex-start;min-width:0}
+  .ve-top-tools{display:flex;align-items:center;gap:4px;flex:none}
+  #ve-top .ve-tool,#ve-top .ve-primary{min-height:44px;min-width:44px;padding:6px 10px;white-space:nowrap}
+  #ve-top .ve-top-tools .ve-tool{padding:6px}
+  #ve-top .ve-top-tools a.ve-tool{padding:6px 10px}
+
+  #ve-app[data-view=form][data-preview=true] #ve-body{grid-template-columns:minmax(0,1fr)}
+  #ve-app[data-view=form] #ve-stage{border-left:0}
+  #ve-app[data-view=visual][data-preview=false] #ve-stage{display:none}
+  #ve-visual-desktop{overflow:auto;min-height:0}
+  #ve-visual-desktop .ve-lead{margin:8px 0 14px}
+
+  .ve-form-page{padding:14px 12px 64px;max-width:100%;box-sizing:border-box}
+  .ve-card{padding:14px 12px}
+  .ve-form-page>.ve-details{padding:10px 12px}
+  .ve-object,.ve-details{padding:10px;max-width:100%;box-sizing:border-box}
+  .ve-details>summary,.ve-diff>summary,#ve-help-guide summary{min-height:44px;padding:10px 0;line-height:24px;box-sizing:border-box}
+  .ve-tool,.ve-button,.ve-primary{min-height:44px;min-width:44px;white-space:normal;text-align:center;max-width:100%}
+  .ve-icon{min-width:44px;min-height:44px;padding:6px}
+  .ve-link{min-height:44px;display:inline-flex;align-items:center}
+  .ve-control input:not([type=checkbox]):not([type=radio]),.ve-control select,.ve-control textarea,.ve-rich,.ve-library-tools input,.ve-library-tools select{min-height:44px;font-size:16px;min-width:0;max-width:100%}
+  .ve-control.ve-inline{min-height:44px}
+  .ve-control.ve-inline .ve-label{min-height:44px;display:inline-flex;align-items:center}
+  .ve-control input[type=checkbox]{width:22px;height:22px}
+  .ve-choice{min-height:44px;padding:10px 12px;box-sizing:border-box}
+  .ve-radio{min-height:44px;padding:4px 0}
+  .ve-choice input,.ve-radio input{width:20px;height:20px}
+  .ve-format{gap:4px}
+  .ve-format button{min-width:44px;min-height:44px;padding:6px 10px;font-size:14px}
+  .ve-form-page .ve-list-item>summary{min-height:44px;padding:4px 6px 4px 10px;flex-wrap:wrap}
+  .ve-form-page .ve-list-item>.ve-form,.ve-form-page .ve-list-item>.ve-hint{padding:10px}
+  .ve-list-title{min-width:110px}
+  .ve-list-tools{margin-inline-start:auto}
+  .ve-list-tools .ve-icon{min-width:44px;min-height:44px;padding:6px}
+  .ve-link-field{flex-wrap:wrap}
+  .ve-link-field input{flex:1 1 200px}
+  .ve-version>div:first-child,.ve-people li>div:first-child{min-width:0;max-width:100%;overflow-wrap:anywhere}
+  .ve-diff pre{max-width:100%;box-sizing:border-box}
+  .ve-library{grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px}
+  .ve-library .ve-tool{min-height:44px;padding:8px 12px;font-size:14px}
+  .ve-library-tools input,.ve-library-tools select{flex:1 1 100%;width:100%;box-sizing:border-box}
+  .ve-upload{min-height:44px;padding:8px 14px;box-sizing:border-box;margin:4px 0}
+
+  .ve-dialog,.ve-wide-dialog,.ve-link-dialog,#ve-help{width:calc(100vw - 24px);max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);padding:16px;box-sizing:border-box}
+  .ve-dialog input[type=text],.ve-dialog input[type=search],.ve-dialog select{min-height:44px;font-size:16px;width:100%;box-sizing:border-box;border:1px solid var(--ve-field);border-radius:6px;padding:7px 10px;background:#fff}
+  .ve-section-grid{grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:12px}
+  .ve-media-grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+  .ve-media-item{min-height:44px}
+  .ve-link-target{min-height:44px;padding:10px 12px}
+  #ve-toast{bottom:16px;max-width:calc(100vw - 24px);box-sizing:border-box}
+  .werft-login{width:calc(100vw - 24px);max-width:380px;margin:24px 0;padding:20px;box-sizing:border-box}
+  .werft-login input{min-height:44px;font-size:16px}
+  .werft-login button{min-height:44px;font-size:16px}
+  .werft-login button.werft-link{min-height:44px;padding:10px 12px}
+  .werft-codes{columns:1}
+}

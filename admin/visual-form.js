@@ -9,6 +9,9 @@ import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues } from './limits.js';
+import { autoOpenListCount, isPhoneViewport } from './phone.js';
+
+const seededLists = new WeakMap();
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -58,7 +61,7 @@ export function buildForm(fields, value, ctx, path = []) {
 
 // Opens any collapsed ancestor (<details>) of the field at `fieldPath`, scrolls it into view and
 // focuses its control. Returns true when a matching control was found.
-export function revealField(root, fieldPath, openItems) {
+export function revealField(root, fieldPath, openItems, { block } = {}) {
   const key = JSON.stringify(fieldPath);
   const target = [...root.querySelectorAll('[data-field-path]')].find((n) => n.dataset.fieldPath === key);
   if (!target) return false;
@@ -68,7 +71,8 @@ export function revealField(root, fieldPath, openItems) {
       if (openItems && node.dataset.path) openItems.add(node.dataset.path);
     }
   }
-  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const align = block ?? (typeof window !== 'undefined' && isPhoneViewport(window.innerWidth) ? 'nearest' : 'center');
+  target.scrollIntoView({ block: align, behavior: 'smooth' });
   target.querySelector('input, textarea, select, [contenteditable], button')?.focus({ preventScroll: true });
   return true;
 }
@@ -246,6 +250,29 @@ function control(field, holder, ctx, path, siblings = []) {
       const preview = el('img', { className: 've-thumb', alt: '' });
       const button = el('button', { type: 'button', className: 've-button' });
       const clear = field.clearable && el('button', { type: 'button', className: 've-tool' }, t('file.clearPoster'));
+      let camera = null;
+      if (ctx.uploadImage) {
+        const cameraText = el('span', {}, t('image.takePhoto'));
+        const cameraInput = el('input', { type: 'file', accept: 'image/*' });
+        cameraInput.setAttribute('capture', 'environment');
+        cameraInput.addEventListener('change', async () => {
+          const file = cameraInput.files[0];
+          if (!file) return;
+          cameraInput.disabled = true;
+          button.disabled = true;
+          cameraText.textContent = t('image.preparing');
+          try {
+            const picked = await ctx.uploadImage(file, holder[name], { path, isConnected: () => cameraInput.isConnected });
+            if (picked && cameraInput.isConnected) { set(picked); show(); changedIn(holder); }
+          } finally {
+            cameraInput.value = '';
+            cameraInput.disabled = false;
+            button.disabled = false;
+            cameraText.textContent = t('image.takePhoto');
+          }
+        });
+        camera = el('label', { className: 've-tool ve-upload ve-camera' }, cameraText, cameraInput);
+      }
       const show = () => {
         const src = holder[name];
         preview.src = src ? ctx.mediaURL(src) : '';
@@ -259,7 +286,7 @@ function control(field, holder, ctx, path, siblings = []) {
         if (picked) { set(picked); show(); changedIn(holder); }
       });
       if (clear) clear.onclick = () => { set(undefined); show(); changedIn(holder); button.focus(); };
-      return wrap(labelled(field, el('div', { className: 've-image-field' }, preview, button, clear)), button, { watchBlur: false });
+      return wrap(labelled(field, el('div', { className: 've-image-field' }, preview, button, camera, clear)), button, { watchBlur: false });
     }
     case 'file': {
       const group = el('div', { role: 'group' });
@@ -397,7 +424,7 @@ function control(field, holder, ctx, path, siblings = []) {
     case 'object': {
       // A missing group joins the content on its first edit, so opening a form changes nothing.
       const value = holder[name] ?? emptyValue(field) ?? {};
-      const inner = buildForm(field.fields ?? [], value, { ...ctx, onChange: () => { holder[name] ??= value; update(true); ctx.onChange(); } }, path);
+      const inner = buildForm(field.fields ?? [], value, { ...ctx, inCollapsed: Boolean(ctx.inCollapsed || field.collapsed), onChange: () => { holder[name] ??= value; update(true); ctx.onChange(); } }, path);
       const labelNode = [fieldText(field.label) ?? name, field.required === true ? el('span', { className: 've-required', 'aria-hidden': 'true' }, ' *') : null];
       const container = field.collapsed
         ? el('details', { className: 've-details' }, el('summary', {}, ...labelNode), inner)
@@ -484,6 +511,16 @@ function listControl(field, holder, ctx, path) {
   const single = field.field;
   const openItems = ctx.openItems ?? new Set();
   const key = (i) => JSON.stringify([...path, i]);
+  const initialCount = autoOpenListCount({ phone: !!ctx.phone, inCollapsed: !!ctx.inCollapsed, typed, count: (holder[field.name] ?? []).length });
+  if (initialCount > 0) {
+    let seen = seededLists.get(openItems);
+    if (!seen) { seen = new Set(); seededLists.set(openItems, seen); }
+    const listKey = JSON.stringify(path);
+    if (!seen.has(listKey)) {
+      seen.add(listKey);
+      for (let i = 0; i < initialCount; i++) openItems.add(key(i));
+    }
+  }
   const label = (item, i) => {
     const type = typeOf(item);
     if (typed && !type) return { kind: fieldText(item?.[field.typeKey ?? 'type']) ?? t('section'), text: t('section.unknown') };
