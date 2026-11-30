@@ -78,7 +78,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   let refreshAdmin = false;
   // Whether the last build failed: the site stays as it was until a build succeeds.
   let failed = false;
-  const live = dev && devReload(root, rebuild, log);
+  const live = dev && devReload(root, rebuild, log, out);
   async function rebuild(reason, reloadAdmin = false) {
     refreshAdmin ||= reloadAdmin;
     if (building) { again = true; return building; }

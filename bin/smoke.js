@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../adapters/node.js';
 import { USERS_FILE } from '../gateway/auth.js';
@@ -64,19 +65,32 @@ async function receivingForms(dir, files, contentDir, languages) {
 }
 
 async function smoke(source, tmp, listing, signal) {
+  async function checkInterruption() {
+    // Let Node deliver signals that arrived while a synchronous child was running.
+    await setImmediate();
+    signal.throwIfAborted();
+  }
   const dir = path.join(tmp, 'site');
   const files = await copySite(source, dir, listing, signal);
+  signal.throwIfAborted();
   const email = 'smoke@werft.invalid';
   const password = randomUUID();
   const secret = randomUUID();
   await fs.mkdir(path.join(dir, path.dirname(USERS_FILE)), { recursive: true });
+  signal.throwIfAborted();
   run(process.execPath, [cli, 'user', 'add', email, '--name', 'werft smoke'], dir, { ...process.env, WERFT_PASSWORD: password });
+  await checkInterruption();
   git(dir, 'init', '--quiet', '-b', branch);
+  await checkInterruption();
   git(dir, 'add', '--force', '--all');
+  await checkInterruption();
   git(dir, '-c', 'user.name=werft smoke', '-c', `user.email=${email}`, 'commit', '--quiet', '-m', 'Smoke check fixture');
+  await checkInterruption();
   await linkDependencies(source, dir);
+  signal.throwIfAborted();
   process.chdir(dir);
   const { site } = await loadSite(dir);
+  signal.throwIfAborted();
   const contentDir = site.contentDir ?? site.content ?? 'content';
   const forms = await receivingForms(dir, files, contentDir, siteLanguages(site));
   signal.throwIfAborted();
@@ -188,7 +202,8 @@ try {
   abort.signal.throwIfAborted();
   await smoke(process.argv[2], tmp, listing, abort.signal);
 } catch (error) {
-  console.error(`Smoke check failed: ${(abort.signal.reason ?? error).message}`);
+  const message = ['SIGINT', 'SIGTERM'].includes(error.signal) ? `Interrupted by ${error.signal}` : error.message;
+  console.error(`Smoke check failed: ${abort.signal.reason?.message ?? message}`);
   process.exitCode = 1;
 } finally {
   clearTimeout(deadline);
