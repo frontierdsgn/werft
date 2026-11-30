@@ -48,12 +48,10 @@ const stamp = (time) => new Date(time).toISOString().replace(/[-:]|\.\d+/g, '');
 const parse = (bytes) => { try { return JSON.parse(decoder.decode(bytes)); } catch { return null; } };
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 const filled = (value) => [value].flat().some((v) => v?.trim());
-const consentGiven = (value, configured) => {
+// A checkbox sends whatever value its markup carries, so only a clear "no" refuses consent.
+const consentGiven = (value) => {
   if (typeof value !== 'string') return false;
-  const answer = value.trim();
-  const normalized = answer.toLowerCase();
-  if (['', 'false', '0'].includes(normalized)) return false;
-  return ['on', 'true', '1', 'yes', 'ja'].includes(normalized) || answer === String(configured ?? '').trim();
+  return !['', 'false', '0', 'no', 'off', 'nein'].includes(value.trim().toLowerCase());
 };
 const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
@@ -339,7 +337,7 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
       for (const [field, name] of resolveFormFieldNames(declared)) {
         if (field.required !== true) continue;
         const value = kept[name];
-        if (!Object.hasOwn(kept, name) || !(field.type === 'consent' ? consentGiven(value, field.value) : filled(value))) {
+        if (!Object.hasOwn(kept, name) || !(field.type === 'consent' ? consentGiven(value) : filled(value))) {
           return say(422, 'required');
         }
       }

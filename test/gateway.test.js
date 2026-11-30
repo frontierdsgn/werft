@@ -720,19 +720,19 @@ test('required consent accepts only affirmative values', async () => {
     method: 'POST', headers: { accept: 'application/json', 'content-type': contentType }, body,
   }));
   const json = (value, email) => send(JSON.stringify({ email, consent: value }), 'application/json');
-  for (const value of [false, 'false', '0', '', null, undefined, 'maybe']) {
+  for (const value of [false, 'false', '0', '', null, undefined, 'no', 'off', 'nein']) {
     const response = await json(value, 'declined@example.test');
     assert.equal(response.status, 422, String(value));
     assert.match((await response.json()).message, /Pflichtfelder/);
   }
-  for (const value of [true, 'on', 'true', '1', 'yes', 'agreed']) {
+  for (const value of [true, 'on', 'true', '1', 'yes', 'agreed', 'akzeptiert']) {
     assert.equal((await json(value, 'agreed@example.test')).status, 201, String(value));
   }
   const browser = new URLSearchParams({ email: 'browser@example.test', consent: 'Ja' });
   assert.equal((await send(browser, 'application/x-www-form-urlencoded')).status, 201);
   const { data } = await call(`${ORIGIN}/api/werft/submissions`, { token: admin });
   const saved = data.forms.find((form) => form.slug === 'consent').submissions;
-  assert.equal(saved.length, 7);
+  assert.equal(saved.length, 8);
   assert.ok(saved.every(({ fields }) => fields.email !== 'declined@example.test'));
 });
 });
