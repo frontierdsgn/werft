@@ -535,7 +535,8 @@ is found there. CSS visibility and names added by JavaScript are outside these c
 Addresses on other hosts, `mailto:`/`tel:` and the gateway (`/api/werft/…`) are not checked, nor
 are the admin and `_werft/`. A link must name a file or a folder with an `index.html`: `kontakt`
 for `kontakt.html` only works on some hosts and is reported. `werft check` exits with 1 when there
-is an error, with `--strict` also on a warning. A site changes the rules in `werft.config.js`:
+is an error, with `--strict` also on a warning. The summary and `--strict` include warnings from
+the temporary build. A site changes the rules in `werft.config.js`:
 
 ```js
 check: {

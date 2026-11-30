@@ -119,7 +119,7 @@ const commands = {
       printFindings(findings);
       for (const warning of result.warnings) console.warn(`warning: ${warning}`);
       const errors = findings.filter((f) => f.severity === 'error').length;
-      const warnings = findings.length - errors + contentFindings.length;
+      const warnings = findings.length - errors + contentFindings.length + result.warnings.length;
       const failed = errors + (args.includes('--strict') ? warnings : 0);
       printSummary(errors, warnings, pages, files.length);
       if (failed) process.exitCode = 1;
