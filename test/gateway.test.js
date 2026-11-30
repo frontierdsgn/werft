@@ -11,6 +11,7 @@ import { fields } from '../lib/index.js';
 import { gitStorage } from '../gateway/storage/git.js';
 import { githubStorage } from '../gateway/storage/github.js';
 import { hashPassword, serializeUsers } from '../gateway/auth.js';
+import { codeAt, newSecret, sealSecret, STEP } from '../gateway/totp.js';
 import { fakeGitHub } from './fake-github.js';
 import { MAX_SAVE_BYTES } from '../lib/media.js';
 
@@ -619,6 +620,32 @@ test('device tokens lose recognition after password changes and all-device sign-
   assert.notEqual(id(second), id(first));
   assert.equal((await create('second-password')).status, 200);
   assert.notEqual(id((await login('second-password', second.device)).data), id(second));
+});
+
+test('a successful MFA exchange consumes its ticket across gateway instances', async () => {
+  const secret = 'x'.repeat(32);
+  const totp = newSecret();
+  const files = await repoFiles();
+  files['site/.werft/users.json'] = serializeUsers([
+    { email: 'mfa@example.test', name: 'MFA', role: 'administrator',
+      password: await hashPassword('mfa-password', 1000), totp: await sealSecret(secret, totp) },
+  ]);
+  const { storage } = await setup(files);
+  let time = clock;
+  const instance = () => createGateway({ storage, secret, now: () => time, site: { contentDir: 'content' } });
+  const a = instance();
+  const b = instance();
+  const login = (gateway, body) => gateway(new Request(ORIGIN + '/api/werft/session', { method: 'POST', body: JSON.stringify(body) }));
+  const password = { email: 'mfa@example.test', password: 'mfa-password' };
+  const { ticket } = await (await login(a, password)).json();
+  const code = () => codeAt(totp, Math.floor(time / 1000 / STEP));
+  assert.equal((await login(a, { ticket, code: await code() })).status, 200);
+  time += STEP * 1000;
+  const reused = await login(b, { ticket, code: await code() });
+  assert.equal(reused.status, 401);
+  assert.equal((await reused.json()).code, 'signin_again');
+  const next = await (await login(b, password)).json();
+  assert.equal((await login(b, { ticket: next.ticket, code: await code() })).status, 200);
 });
 
 test('every role changes its own name and password, and no one else\'s', async () => {

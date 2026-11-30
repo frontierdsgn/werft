@@ -155,11 +155,11 @@ export function createGateway(options) {
         users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - DEVICE_TTL * 1000)),
         previews: Object.fromEntries(Object.entries(previews).filter(([, link]) => link.exp * 1000 > t)),
       };
-      change(next);
+      if (change(next) === false) return false;
       try {
         const result = await storage.commit({ branch: SESSIONS_BRANCH, parent: sha, message, author: { name: user.name ?? user.email, email: user.email }, changes: [{ path: SESSIONS_FILE, data: encoder.encode(`${JSON.stringify(next, null, 2)}\n`) }] });
         sessionsCache = { sha: result.sha, at: now(), ...next };
-        return;
+        return true;
       } catch (e) {
         if (e.status !== 409 || attempt === 3) throw e;
       }
@@ -260,7 +260,7 @@ export function createGateway(options) {
     const t = say(request);
     const email = String(body.email ?? '').trim().toLowerCase();
     const recognized = typeof body.device === 'string' && await userFromToken(body.device, 'device');
-    const deviceId = recognized?.payload.sub === email ? recognized.payload.id : null;
+    const deviceId = recognized?.payload?.sub === email ? recognized.payload.id : null;
     const client = addressKey(address);
     const keys = [deviceId ? ['device', deviceId] : ['account', email], ...(client ? [['address', client]] : [])];
     const attempt = await attempts.attempt(keys);
@@ -270,7 +270,7 @@ export function createGateway(options) {
     if (!user) { await attempt.failed(); return error(401, t('signIn.wrong')); }
     await attempt.succeeded();
     // With two-factor sign-in the password only earns a ticket for five minutes; the code earns the session.
-    if (user.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: user.email, stamp: await stampOf(user), device: deviceId ?? undefined, exp: Math.floor(now() / 1000) + 300 }) });
+    if (user.totp) return factorTicket(user, deviceId);
     return started(request, user, deviceId);
   }
 
@@ -282,13 +282,22 @@ export function createGateway(options) {
   // The second step of a sign-in: the ticket and a code from the app, or a recovery code, which is
   // then used up. Codes are throttled like passwords; a code used once does not work
   // again in this process.
+  async function factorTicket(user, device) {
+    const sid = `mfa:${crypto.randomUUID()}`;
+    const ticket = await signToken(secret, {
+      typ: 'mfa', sid, sub: user.email, stamp: await stampOf(user), device: device ?? undefined,
+      exp: Math.floor(now() / 1000) + 300,
+    });
+    return json({ second_factor: true, ticket });
+  }
+
   const usedSteps = new Map();
   async function secondFactor(request, body, address) {
     const t = say(request);
     const ticket = await readToken(secret, body.ticket, now()).catch(() => null);
     // The admin goes back to the password on this code.
     const again = () => json({ message: t('signIn.again'), code: 'signin_again' }, 401);
-    if (ticket?.typ !== 'mfa') return again();
+    if (ticket?.typ !== 'mfa' || !ticket.sid || (await loadSessions(true)).ended[ticket.sid]) return again();
     const { users, sha: parent } = await loadUsers();
     const user = findUser(users, ticket.sub);
     if (!user?.totp || (await stampOf(user)) !== ticket.stamp) return again();
@@ -318,6 +327,16 @@ export function createGateway(options) {
       throw e;
     }
     if (!ok) { await attempt.failed(); return error(401, t('twoFactor.wrongCode')); }
+    try {
+      const consumed = await endSessions(user, (next) => {
+        if (next.ended[ticket.sid]) return false;
+        next.ended[ticket.sid] = ticket.exp;
+      }, 'Zwei-Faktor-Anmeldung bestätigt');
+      if (!consumed) { attempt.cancel(); return again(); }
+    } catch (e) {
+      attempt.cancel();
+      throw e;
+    }
     await attempt.succeeded();
     return started(request, user, ticket.device ?? null);
   }
@@ -719,7 +738,7 @@ export function createGateway(options) {
     }
     await attempts.clear('account', user.email.toLowerCase());
     // With two-factor sign-in the link sets the password only; the code still earns the session.
-    if (updated.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: updated.email, stamp: await stampOf(updated), exp: Math.floor(now() / 1000) + 300 }) });
+    if (updated.totp) return factorTicket(updated);
     const { body: tokens, headers } = await issueTokens(request, updated);
     return json({ ...tokens, user: publicUser(updated) }, 200, headers);
   }

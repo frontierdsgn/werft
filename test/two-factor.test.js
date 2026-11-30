@@ -92,10 +92,16 @@ test('signs in with the password and then a code, each code once', async () => {
   const signedIn = await second({ code: now });
   assert.equal(signedIn.status, 200);
   assert.ok(signedIn.data.access_token && signedIn.data.device && /^werft_refresh=/.test(signedIn.cookie));
-  assert.equal((await second({ code: now })).status, 401, 'a code works once');
-  assert.equal((await second({ code: await code(secret, -1) })).status, 401, 'nor an older one after it');
-  assert.equal((await second({ code: codes[0].toUpperCase() })).status, 200, 'a recovery code, in any case');
-  assert.equal((await second({ code: codes[0] })).status, 401, 'once');
+  const credentials = { email: 'ada@test', password: 'admin-password' };
+  const another = async (code) => {
+    const { ticket } = (await call('/session', { body: credentials })).data;
+    return call('/session', { body: { ticket, code } });
+  };
+  assert.equal((await second({ code: now })).data.code, 'signin_again', 'the ticket works once');
+  assert.equal((await another(now)).status, 401, 'a code works once');
+  assert.equal((await another(await code(secret, -1))).status, 401, 'nor an older one after it');
+  assert.equal((await another(codes[0].toUpperCase())).status, 200, 'a recovery code, in any case');
+  assert.equal((await another(codes[0])).status, 401, 'once');
   assert.equal((await call('/me', { token: signedIn.data.access_token })).data.recovery_left, 9);
   clock.t += 6 * 60 * 1000;
   assert.deepEqual(await second({ code: await code(secret) }).then((r) => [r.status, r.data.message]), [401, 'Bitte melden Sie sich noch einmal an.'], 'the ticket lasts five minutes');
