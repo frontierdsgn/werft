@@ -1508,6 +1508,9 @@ CSV and delete them. In the CSV, a cell that starts with `=`,
 spreadsheet formula. Submissions hold personal data: keep the
 repository private.
 
+JSON submissions accept strings as field values. Other JSON values count as empty. A translated
+form without fields uses the default form's field definitions, including required fields.
+
 Deleting is final: the gateway replaces `werft-submissions` with one new commit holding the
 remaining submissions and no history, so no branch leads to a deleted submission any more. Copies
 made before stay where they are: a clone that fetched the branch, and on GitHub the old commits,

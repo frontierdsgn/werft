@@ -100,10 +100,7 @@ async function readFields(request) {
   if (type.includes('json')) {
     const body = await request.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Expected a JSON object');
-    for (const [name, value] of Object.entries(body)) {
-      const stringify = (v) => name === '_gotcha' && v === false ? '' : String(v ?? '');
-      fields[name] = Array.isArray(value) ? value.map(stringify) : stringify(value);
-    }
+    for (const [name, value] of Object.entries(body)) fields[name] = typeof value === 'string' ? value : '';
     return fields;
   }
   for (const [name, value] of await request.formData()) {
@@ -332,7 +329,7 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
           .then(parse, (e) => { console.error('werft forms: translated form not read:', e.message); return null; });
       }
     }
-    const declared = local?.fields ?? form.fields;
+    const declared = Array.isArray(local?.fields) && local.fields.length ? local.fields : form.fields;
     if (Array.isArray(declared)) {
       for (const [field, name] of resolveFormFieldNames(declared)) {
         if (field.required !== true) continue;

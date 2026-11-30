@@ -669,6 +669,28 @@ test('a change to the own account keeps a newer password and needs a valid sessi
   assert.ok(await signIn('raced@test', 'admin-set-password'), 'the administrator\'s password stays');
 });
 
+test('requires string JSON fields and inherits fields from the default form', async () => {
+  const definition = { receive: true, fields: [
+    { type: 'text', name: 'name', required: true },
+    { type: 'consent', name: 'agree', required: true },
+  ] };
+  const { storage } = await setup({
+    ...await repoFiles(),
+    'site/content/forms/required.json': JSON.stringify(definition),
+    'site/content/en/forms/required.json': JSON.stringify({ fields: [] }),
+  });
+  const handler = createGateway({ storage, secret: 'x'.repeat(32), site: { contentDir: 'content', languages: ['de', 'en'] } });
+  const send = (body) => handler(new Request(ORIGIN + '/api/werft/forms/required', {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ _lang: 'en', name: 'Ada', agree: 'yes', ...body }),
+  }));
+  for (const value of [{}, ['yes'], 1, false]) {
+    assert.equal((await send({ name: value })).status, 422);
+    assert.equal((await send({ agree: value })).status, 422);
+  }
+  assert.equal((await send({})).status, 201);
+});
+
 test('keeps form submissions where only administrators and editors read them', async () => {
   const send = (form, fields, headers = {}) => gateway(new Request(`${ORIGIN}/api/werft/forms/${form}`, { method: 'POST', headers: { referer: `${ORIGIN}/kontakt.html`, ...headers }, body: new URLSearchParams(fields) }));
   const built = commits.length;
@@ -737,10 +759,11 @@ test('rejects JSON form bodies that are not objects', async () => {
   for (const value of ['hello', ['a', 'b'], null, 42, true]) assert.equal((await jsonNewsletter(value)).status, 400);
 });
 
-test('treats blank repeated honeypots and JSON false as empty', async () => {
+test('treats blank repeated honeypots and non-string JSON honeypots as empty', async () => {
   assert.equal((await jsonNewsletter({ message: 'json', _gotcha: false })).status, 201);
   assert.equal((await postNewsletter(new URLSearchParams('message=hi&_gotcha=&_gotcha=+'))).status, 201);
-  assert.equal((await jsonNewsletter({ message: 'bot', _gotcha: ['', 'spam'] })).status, 200);
+  assert.equal((await jsonNewsletter({ message: 'json-array', _gotcha: ['', 'spam'] })).status, 201);
+  assert.equal((await postNewsletter(new URLSearchParams('message=bot&_gotcha=&_gotcha=spam'))).status, 200);
 });
 
 test('takes at most 60 submissions of a form an hour', async () => {
