@@ -92,6 +92,7 @@ export function expect(condition, message) { if (!condition) throw new Error(mes
 // first screen on a phone. Opens it when it is closed and returns the navigation in it.
 export async function sidebar(page) {
   const nav = page.getByRole('navigation');
+  await page.locator('#ve-app:not([hidden])').waitFor();
   const toggle = page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true });
   // The drawer slides: its button says whether it is open, also while it moves.
   if (await toggle.isVisible() && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
