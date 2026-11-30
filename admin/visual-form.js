@@ -262,8 +262,7 @@ function control(field, holder, ctx, path, siblings = []) {
           button.disabled = true;
           cameraText.textContent = t('image.preparing');
           try {
-            const picked = await ctx.uploadImage(file, holder[name], { path, isConnected: () => cameraInput.isConnected });
-            if (picked && cameraInput.isConnected) { set(picked); show(); changedIn(holder); }
+            await ctx.uploadImage(file, holder[name], path);
           } finally {
             cameraInput.value = '';
             cameraInput.disabled = false;

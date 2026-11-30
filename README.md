@@ -122,7 +122,8 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
   `target="_blank" rel="noopener"`. A field's address can still be typed; an unchanged safe address
   (`kontakt/`) stays as it is.
 - Both: undo and redo (Ctrl+Z, Ctrl+Y); "Speichern" (Ctrl+S) writes every changed file and upload in
-  one commit. "Benutzer" (administrators only) changes users at once, without "Speichern".
+  one commit. Undoing an upload from a field excludes the file from the next save if nothing uses it.
+  Uploads from "Bilder und Dateien" can be saved on their own. "Benutzer" (administrators only) changes users at once, without "Speichern".
 - "Mein Konto" (every role): one's own name, the [admin's language](#the-admins-language), one's
   own password (with the current one; wrong guesses count against the session like
   [sign-in](#sign-in) attempts, 5 then a growing wait; the other devices are then signed out) and

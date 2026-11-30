@@ -292,6 +292,7 @@ export default {
   'image.clickToChange': 'Klicken: Bild ändern',
   'image.uploadNew': 'Neues Bild hochladen …',
   'image.takePhoto': 'Foto aufnehmen …',
+  'image.targetGone': 'Das Bildfeld wurde geändert. Bitte wählen Sie das Foto erneut aus.',
   'image.preparing': 'Bild wird vorbereitet …',
   'file': 'Datei',
   'file.pick': 'Datei wählen',
