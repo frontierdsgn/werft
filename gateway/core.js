@@ -41,6 +41,7 @@ import { menuFields, siteFields } from '../lib/schema.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
 import { isAddress } from './mail.js';
+import { readBody } from './body.js';
 
 const PREFIX = '/api/werft';
 const ACCESS_TTL = 12 * 3600;
@@ -510,8 +511,9 @@ export function createGateway(options) {
     }
     if (sub === '/contents' && method === 'POST') {
       const t = say(request);
-      if (Number(request.headers.get('content-length')) > MAX_SAVE_BYTES) return error(413, t('save.bodyTooLarge'));
-      return changeFiles(t, user, await request.json());
+      const body = await readBody(request, MAX_SAVE_BYTES);
+      if (body === null) return error(413, t('save.bodyTooLarge'));
+      return changeFiles(t, user, await new Response(body).json());
     }
     if (sub === '/commits') {
       const path = q.get('path') ?? '';

@@ -186,6 +186,28 @@ test('rejects an oversized save request before reading its body', async () => {
   assert.equal(request.bodyUsed, false);
 });
 
+test('rejects an oversized save stream without a declared length', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const chunk = new Uint8Array(1024 * 1024).fill(32);
+  let remaining = MAX_SAVE_BYTES / chunk.length + 1;
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (remaining-- > 0) controller.enqueue(chunk);
+      else {
+        controller.enqueue(new TextEncoder().encode('{}'));
+        controller.close();
+      }
+    },
+    cancel() { cancelled = true; },
+  });
+  const response = await gateway(new Request(`${API}/contents`, {
+    method: 'POST', headers: { authorization: `token ${token}`, 'content-type': 'application/json' }, body, duplex: 'half',
+  }));
+  assert.equal(response.status, 413);
+  assert.equal(cancelled, true);
+});
+
 test('lets administrators manage users and revokes tokens of changed users', async () => {
   const admin = await signIn('admin@test', 'admin-password');
   const contrib = await signIn('contrib@test', 'contrib-password');

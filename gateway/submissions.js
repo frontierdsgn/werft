@@ -24,13 +24,14 @@
 import { editable } from './roles.js';
 import { isAddress } from './mail.js';
 import { say as messagesFor, messages } from './messages.js';
+import { readBody } from './body.js';
 
 export const SUBMISSIONS_BRANCH = 'werft-submissions';
 export const SUBMISSIONS_DIR = '.werft/submissions';
 const CONFIRMATIONS_DIR = '.werft/confirmations';
 const MAX_FIELDS = 50;
 const MAX_CHARS = 20000;
-const MAX_BYTES = 64 * 1024;
+export const MAX_FORM_BYTES = 64 * 1024;
 const PER_HOUR = 60;
 const DAY = 24 * 3600 * 1000;
 const SLUG = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -286,8 +287,11 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
     };
     if (request.method !== 'POST') return say(405, 'post');
     if (!SLUG.test(slug)) return say(404, 'missing');
-    if (Number(request.headers.get('content-length') ?? 0) > MAX_BYTES) return say(413, 'long');
-    try { fields = await readFields(request); } catch { return say(400, 'unreadable'); }
+    try {
+      const body = await readBody(request, MAX_FORM_BYTES);
+      if (body === null) return say(413, 'long');
+      fields = await readFields(new Response(body, { headers: request.headers }));
+    } catch { return say(400, 'unreadable'); }
     // A path of the site; no second slash or backslash after the first, no spaces or control
     // characters (the URL parser drops tabs and line breaks, which would turn "/\t/x" into "//x"),
     // and not one that resolves to "//…" ("/.//x"), which a server may answer with a
