@@ -4,6 +4,8 @@
 // the bottom; a choice opens the entry and closes the drawer, Escape closes it, Strg K searches.
 // Entries without a page fill the panel's whole width.
 //   node journeys/sidebar.mjs <run-dir>
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { journey, expect } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'sidebar');
@@ -79,6 +81,29 @@ try {
     await link.click({ modifiers: ['Control'] });
     await page.getByRole('heading', { name: /^Kontakt/, level: 1 }).waitFor(wait);
     expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', `address ${page.url()}`);
+    const config = path.join(j.run.site, 'werft.config.js');
+    const theme = path.join(j.run.site, 'theme/index.js');
+    const [originalConfig, originalTheme] = await Promise.all([fs.readFile(config, 'utf8'), fs.readFile(theme, 'utf8')]);
+    try {
+      await fs.writeFile(theme, originalTheme.replace('${ctx.blocks(page.sections)}', `<a href="#anfrage%3Aformular">Zum Formular</a>
+        <a href="kontakt.html#anfrage%3Aformular">Formular auf Kontakt</a><div style="height:200vh"></div>
+        <div id="anfrage:formular">${'${ctx.blocks(page.sections)}'}</div>`));
+      await fs.writeFile(config, originalConfig.replace('export default {', "export default { urls: 'html',"));
+      await page.waitForFunction(async () => (await fetch('/kontakt.html')).ok);
+      await page.reload();
+      const preview = page.frameLocator('#ve-frame');
+      const fragment = preview.getByRole('link', { name: 'Zum Formular' });
+      expect(await fragment.evaluate((node) => new URL(node.href).pathname) === '/', 'expected the HTML page directory as the iframe base');
+      for (const anchor of [fragment, preview.getByRole('link', { name: 'Formular auf Kontakt' })]) {
+        await anchor.click();
+        await preview.locator('[id="anfrage:formular"]').waitFor(wait);
+        await page.waitForFunction(() => document.querySelector('#ve-frame').contentWindow.scrollY > 500);
+        expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', `address ${page.url()}`);
+      }
+    } finally {
+      await fs.writeFile(config, originalConfig);
+      await fs.writeFile(theme, originalTheme);
+    }
   });
   await j.step('the account at the bottom opens "Mein Konto" across the whole width', async (page) => {
     await seiten.click();

@@ -414,6 +414,7 @@ function previewPage(data) {
   return current;
 }
 
+let previewFile;
 function draw() {
   const pageList = slugsIn('pages');
   if (!pageList.includes(current)) current = pageList.includes('index') ? 'index' : pageList[0];
@@ -449,6 +450,7 @@ function draw() {
       result = { html: '<!doctype html><html><head></head><body></body></html>', texts: [], images: [], note: data.pages.length ? null : t('preview.noPage', { language: languageName(lang) }) };
     }
   }
+  previewFile = file;
   baseEl.href = new URL(file.replace(/[^/]*$/, ''), siteURL).href;
   const parsed = new DOMParser().parseFromString(result.html, 'text/html');
   if (result.note) parsed.body.prepend(Object.assign(parsed.createElement('p'), { className: 've-preview-note', textContent: result.note }));
@@ -681,12 +683,19 @@ doc.addEventListener('click', (event) => {
   if (node.closest?.('a, button, label, summary, input, select, textarea')) event.preventDefault();
   const link = node.closest?.('a[href]');
   if (link && (event.ctrlKey || event.metaKey || !(fieldOf(node) ?? node.closest?.('[data-werft-part]')))) {
-    const target = pageOfURL(link.href);
-    if (target) {
+    const href = link.getAttribute('href').trim();
+    const target = href.startsWith('#') ? null : pageOfURL(link.href);
+    const samePage = href.startsWith('#') || target?.file === previewFile;
+    if (samePage) {
+      const fragment = decodeURLPart(link.hash.slice(1));
+      if (fragment) doc.getElementById(fragment)?.scrollIntoView({ behavior: 'smooth' });
+      else win.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (target && (target.slug !== current || target.lang !== lang)) {
       if (target.lang !== lang) switchLanguage(target.lang, `page:${target.slug}`); else open(`page:${target.slug}`);
       return;
     }
-    if (link.hash && new URL(link.href).pathname === new URL(pageURL(current)).pathname) { doc.querySelector(link.hash)?.scrollIntoView({ behavior: 'smooth' }); return; }
   }
   const index = sectionOf(node);
   const onEntry = selection === `page:${current}`;
@@ -716,16 +725,22 @@ doc.addEventListener('click', (event) => {
   paint();
 }, true);
 
-// The page a link leads to, { slug, lang }, when it is another page of the site.
+function decodeURLPart(value) {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
+// The build's public address, output file and content spelling can all name the same page.
 function pageOfURL(href) {
   const url = new URL(href, siteURL);
   const root = new URL(siteURL);
   if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) return null;
-  const rest = decodeURIComponent(url.pathname.slice(root.pathname.length));
+  const rest = decodeURLPart(url.pathname.slice(root.pathname.length));
   const addresses = siteAddresses({ site, theme, content: content(), preview: true });
   for (const l of languages.length ? languages : [lang]) {
-    const slug = slugsIn('pages', l).find((s) => { const at = addresses.page(s, l); return [at.url, at.url.replace(/\/$/, ''), at.file, `${langPrefix(l)}${pageFile(s)}`].includes(rest); });
-    if (slug) return slug !== current || l !== lang ? { slug, lang: l } : null;
+    for (const slug of slugsIn('pages', l)) {
+      const { url, file } = addresses.page(slug, l);
+      if ([url, url.replace(/\/$/, ''), file, `${langPrefix(l)}${pageFile(slug)}`].includes(rest)) return { slug, lang: l, file };
+    }
   }
   return null;
 }
