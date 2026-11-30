@@ -22,10 +22,10 @@ const b64 = (text) => Buffer.from(text).toString('base64');
 // The repository: the site lives in site/, next to a file the gateway must neither show nor lose.
 async function repoFiles() {
   const users = [
-    { email: 'admin@test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
-    { email: 'editor@test', name: 'Ed', role: 'editor', password: await hashPassword('editor-password', 1000) },
-    { email: 'author@test', name: 'Aut', role: 'author', password: await hashPassword('author-password', 1000) },
-    { email: 'contrib@test', name: 'Con', role: 'contributor', password: await hashPassword('contrib-password', 1000) },
+    { email: 'admin@example.test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
+    { email: 'editor@example.test', name: 'Ed', role: 'editor', password: await hashPassword('editor-password', 1000) },
+    { email: 'author@example.test', name: 'Aut', role: 'author', password: await hashPassword('author-password', 1000) },
+    { email: 'contrib@example.test', name: 'Con', role: 'contributor', password: await hashPassword('contrib-password', 1000) },
   ];
   return {
     'site/.werft/users.json': serializeUsers(users),
@@ -49,7 +49,7 @@ const storages = {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-gw-'));
     temporaryRoots.push(root);
     for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); }
-    const git = (...args) => execFileSync('git', args, { cwd: root, env: { ...process.env, GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'admin@test', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'admin@test' } });
+    const git = (...args) => execFileSync('git', args, { cwd: root, env: { ...process.env, GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'admin@example.test', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'admin@example.test' } });
     git('init', '--quiet', '-b', 'main');
     git('add', '.');
     git('commit', '--quiet', '-m', 'init');
@@ -93,13 +93,13 @@ async function call(url, { token, method = 'GET', body } = {}) {
 const signIn = async (email, password) => (await call(`${ORIGIN}/api/werft/session`, { method: 'POST', body: { email, password } })).data.access_token;
 
 test('signs in with the right password only', async () => {
-  assert.equal((await call(`${ORIGIN}/api/werft/session`, { method: 'POST', body: { email: 'admin@test', password: 'wrong' } })).status, 401);
-  assert.ok(await signIn('admin@test', 'admin-password'));
+  assert.equal((await call(`${ORIGIN}/api/werft/session`, { method: 'POST', body: { email: 'admin@example.test', password: 'wrong' } })).status, 401);
+  assert.ok(await signIn('admin@example.test', 'admin-password'));
   assert.equal((await call('')).status, 401);
 });
 
 test('lists the site directory without the users file', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const { data } = await call('/git/trees/main?recursive=1', { token });
   const paths = data.tree.map((e) => e.path).sort();
   assert.deepEqual(paths, ['content/events/a.json', 'content/forms/newsletter.json', 'content/pages/index.json', 'content/settings/site.json']);
@@ -110,7 +110,7 @@ test('lists the site directory without the users file', async () => {
 });
 
 test('rejects malformed requests before changing any files', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const head = (await store.storage.head('main')).sha;
   const post = (path, body) => gateway(new Request(`${ORIGIN}/api/werft${path}`, {
     method: 'POST', headers: { authorization: `token ${token}`, 'content-type': 'application/json' }, body,
@@ -139,7 +139,7 @@ test('rejects malformed requests before changing any files', async () => {
 });
 
 test('requires a base SHA for updates and content deletions', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const path = 'content/pages/index.json';
   const head = (await store.storage.head('main')).sha;
   const save = (file) => call('/contents', { token, method: 'POST', body: { files: [file] } });
@@ -150,7 +150,7 @@ test('requires a base SHA for updates and content deletions', async () => {
 
 test('only direct JSON entries get post and collection write permissions', async () => {
   for (const [role, folder] of [['author', 'events'], ['contrib', 'events'], ['editor', 'pages']]) {
-    const token = await signIn(role + '@test', role + '-password');
+    const token = await signIn(role + '@example.test', role + '-password');
     for (const name of ['file.txt', 'file.html', 'nested/file.json']) {
       const file = { operation: 'create', path: `content/${folder}/${name}`, content: b64('{"status":"draft"}') };
       assert.equal((await call('/contents', { token, method: 'POST', body: { files: [file] } })).status, 403, file.path);
@@ -159,7 +159,7 @@ test('only direct JSON entries get post and collection write permissions', async
 });
 
 test('bounds control bodies, password bytes and bulk reads', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const endpoint = (p) => ORIGIN + '/api/werft' + p;
   const post = (url, body, method = 'POST') => call(url, { token, method, body });
   for (const path of ['/session', '/password/forgot', '/password/reset', '/login/oauth/access_token', '/users', '/me', '/me/two-factor', '/previews', '/submissions']) {
@@ -170,7 +170,7 @@ test('bounds control bodies, password bytes and bulk reads', async () => {
   const password = 'é'.repeat(513);
   assert.equal((await post(endpoint('/session'), { email: 'admin@example.test', password: [password] })).status, 422);
   for (const path of ['/session', '/password/reset', '/users', '/me']) {
-    assert.equal((await post(endpoint(path), { email: 'admin@test', password })).status, 422, path);
+    assert.equal((await post(endpoint(path), { email: 'admin@example.test', password })).status, 422, path);
   }
   assert.equal((await post(endpoint('/me/two-factor'), { action: 'enable', current_password: password })).status, 422);
   const files = Array.from({ length: 201 }, (_, i) => `file-${i}.txt`);
@@ -180,7 +180,7 @@ test('bounds control bodies, password bytes and bulk reads', async () => {
 });
 
 test('allows a source path only on updates and requires its current SHA', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const from_path = 'content/pages/index.json';
   const path = 'content/pages/renamed.json';
   const { data: [source] } = await call('/file-contents', { token, method: 'POST', body: { files: [from_path] } });
@@ -194,7 +194,7 @@ test('allows a source path only on updates and requires its current SHA', async 
 });
 
 test('rejects invalid commit messages and path segments before saving', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const save = (files, message) => call('/contents', { token, method: 'POST', body: { files, message } });
   const file = { operation: 'create', path: 'example.txt', content: b64('hello') };
   for (const message of ['', ' ', 'bad\0message']) assert.equal((await save([file], message)).status, 422);
@@ -208,7 +208,7 @@ test('local git refuses ignored paths and rolls back failed saves', { skip: kind
   const post = (url, body, token) => handler(new Request(url, {
     method: 'POST', headers: token ? { authorization: `token ${token}` } : {}, body: JSON.stringify(body),
   }));
-  const { access_token } = await (await post(`${ORIGIN}/api/werft/session`, { email: 'admin@test', password: 'admin-password' })).json();
+  const { access_token } = await (await post(`${ORIGIN}/api/werft/session`, { email: 'admin@example.test', password: 'admin-password' })).json();
   const head = await local.storage.head('main');
   const old = 'content/pages/index.json';
   const { sha } = (await local.storage.tree(head.sha)).find((f) => f.path === old);
@@ -239,7 +239,7 @@ test('local git refuses ignored paths and rolls back failed saves', { skip: kind
 });
 
 test('accepts an unchanged save', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const path = 'content/pages/index.json';
   const { data: [file] } = await call('/file-contents', { token, method: 'POST', body: { files: [path] } });
   const head = (await store.storage.head('main')).sha;
@@ -253,21 +253,21 @@ test('accepts an unchanged save', async () => {
 });
 
 test('commits a change, then refuses a stale one', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const { data: { tree } } = await call('/git/trees/main?recursive=1', { token });
   const file = tree.find((e) => e.path === 'content/pages/index.json');
   const update = (text) => call('/contents', { token, method: 'POST', body: { branch: 'main', message: 'Edit start', files: [{ operation: 'update', path: 'content/pages/index.json', content: b64(text), sha: file.sha }] } });
   const first = await update('{"title":"Neu","status":"published"}\n');
   assert.equal(first.status, 201);
   assert.equal(store.working('content/pages/index.json'), '{"title":"Neu","status":"published"}\n');
-  assert.equal(commits.at(-1).author, 'admin@test');
+  assert.equal(commits.at(-1).author, 'admin@example.test');
   assert.equal((await update('{"title":"Alt"}\n')).status, 409);
   const { data: log } = await call('/commits?sha=main&path=content/pages/index.json&limit=100', { token });
   assert.deepEqual(log.map((c) => c.commit.message), ['Edit start', 'init']);
 });
 
 test('moves and deletes files', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const created = await call('/contents', { token, method: 'POST', body: { branch: 'main', message: 'add', files: [{ operation: 'create', path: 'content/pages/alt.json', content: b64('{"title":"Alt"}') }] } });
   const moved = await call('/contents', { token, method: 'POST', body: { branch: 'main', message: 'rename', files: [{ operation: 'update', path: 'content/pages/neu.json', from_path: 'content/pages/alt.json', content: b64('{"title":"Neu"}'), sha: created.data.files[0].sha }] } });
   assert.equal(moved.status, 201);
@@ -280,8 +280,8 @@ test('moves and deletes files', async () => {
 });
 
 test('applies WordPress-style roles', async () => {
-  const author = await signIn('author@test', 'author-password');
-  const contrib = await signIn('contrib@test', 'contrib-password');
+  const author = await signIn('author@example.test', 'author-password');
+  const contrib = await signIn('contrib@example.test', 'contrib-password');
   const create = (token, path, text) => call('/contents', { token, method: 'POST', body: { branch: 'main', message: 'x', files: [{ operation: 'create', path, content: b64(text) }] } });
   assert.equal((await create(author, 'content/pages/neu.json', '{}')).status, 403, 'authors cannot create pages');
   assert.equal((await create(author, 'content/events/b.json', '{"title":"B","status":"published"}')).status, 201, 'authors publish their own posts');
@@ -307,8 +307,8 @@ test('applies WordPress-style roles', async () => {
 });
 
 test('a contributor cannot change a published post they created', async () => {
-  const contributor = await signIn('contrib@test', 'contrib-password');
-  const admin = await signIn('admin@test', 'admin-password');
+  const contributor = await signIn('contrib@example.test', 'contrib-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const path = 'content/events/reviewed.json';
   const save = (token, operation, status, sha) => call('/contents', {
     token, method: 'POST', body: { branch: 'main', message: operation, files: [{ operation, path, sha, content: b64(JSON.stringify({ status })) }] },
@@ -323,13 +323,13 @@ test('a contributor cannot change a published post they created', async () => {
 });
 
 test('a reused post path belongs to the author who created the current post', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const users = await call(`${ORIGIN}/api/werft/users`, {
-    token: admin, method: 'POST', body: { email: 'second-author@test', password: 'second-password', role: 'author' },
+    token: admin, method: 'POST', body: { email: 'second-author@example.test', password: 'second-password', role: 'author' },
   });
   assert.equal(users.status, 200);
-  const first = await signIn('author@test', 'author-password');
-  const second = await signIn('second-author@test', 'second-password');
+  const first = await signIn('author@example.test', 'author-password');
+  const second = await signIn('second-author@example.test', 'second-password');
   const path = 'content/events/reused.json';
   const save = (token, operation, title, sha) => call('/contents', {
     token, method: 'POST', body: { branch: 'main', message: operation, files: [{ operation, path, sha, content: b64(JSON.stringify({ title })) }] },
@@ -348,7 +348,7 @@ test('a reused post path belongs to the author who created the current post', as
 
 test('explains why authors and editors cannot upload HEIC files', async () => {
   for (const role of ['author', 'editor']) {
-    const token = await signIn(`${role}@test`, `${role}-password`);
+    const token = await signIn(`${role}@example.test`, `${role}-password`);
     const path = 'assets/img/photo.heic';
     const result = await call('/contents', {
       token, method: 'POST', body: { files: [{ operation: 'create', path, content: b64('HEIC') }] },
@@ -360,7 +360,7 @@ test('explains why authors and editors cannot upload HEIC files', async () => {
 });
 
 test('accepts AVIF brands and refuses HEIC or MP4 renamed as AVIF', async () => {
-  const token = await signIn('author@test', 'author-password');
+  const token = await signIn('author@example.test', 'author-password');
   const save = (name, major, compatible) => {
     const bytes = Buffer.concat([Buffer.alloc(4), Buffer.from(`ftyp${major}`), Buffer.alloc(4), Buffer.from(compatible)]);
     bytes.writeUInt32BE(bytes.length);
@@ -375,7 +375,7 @@ test('accepts AVIF brands and refuses HEIC or MP4 renamed as AVIF', async () => 
 });
 
 test('rejects oversized media on create and update and rejects mismatched media', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const path = 'assets/img/limited.pdf';
   let sha;
   const save = (operation, text, target = path) => call('/contents', {
@@ -401,7 +401,7 @@ test('rejects oversized media on create and update and rejects mismatched media'
 });
 
 test('rejects an oversized save request before reading its body', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const request = new Request(`${API}/contents`, {
     method: 'POST',
     headers: { authorization: `token ${token}`, 'content-type': 'application/json', 'content-length': String(MAX_SAVE_BYTES + 1), 'accept-language': 'de' },
@@ -414,7 +414,7 @@ test('rejects an oversized save request before reading its body', async () => {
 });
 
 test('rejects an oversized save stream without a declared length', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const chunk = new Uint8Array(1024 * 1024).fill(32);
   let remaining = MAX_SAVE_BYTES / chunk.length + 1;
   let cancelled = false;
@@ -436,8 +436,8 @@ test('rejects an oversized save stream without a declared length', async () => {
 });
 
 test('accepts each path in one spelling only, on every file route', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
-  const contrib = await signIn('contrib@test', 'contrib-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
+  const contrib = await signIn('contrib@example.test', 'contrib-password');
   const refused = (response, path) => {
     assert.equal(response.status, 422, JSON.stringify(path));
     assert.equal(response.data.message, `Dieser Dateiname ist nicht erlaubt: „${path}“.`);
@@ -469,7 +469,7 @@ test('accepts each path in one spelling only, on every file route', async () => 
   assert.equal(store.working('content/pages/x.json') ?? null, null);
   // The storage refuses such a path itself.
   const { sha: parent } = await store.storage.head('main');
-  await assert.rejects(store.storage.commit({ branch: 'main', parent, message: 'x', author: { name: 'A', email: 'admin@test' }, changes: [{ path: '.git/hooks/y', data: Buffer.from('x') }] }), { status: 422 });
+  await assert.rejects(store.storage.commit({ branch: 'main', parent, message: 'x', author: { name: 'A', email: 'admin@example.test' }, changes: [{ path: '.git/hooks/y', data: Buffer.from('x') }] }), { status: 422 });
   assert.equal(store.working('.git/hooks/y') ?? null, null);
   // A tab in a name is part of the name: the storage lists the whole name, the editor does not see it.
   assert.ok((await store.storage.tree(parent)).some((e) => e.path === 'content/pages/a\tb.json'));
@@ -481,46 +481,64 @@ test('accepts each path in one spelling only, on every file route', async () => 
 });
 
 test('lets administrators manage users and revokes tokens of changed users', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
-  const contrib = await signIn('contrib@test', 'contrib-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
+  const contrib = await signIn('contrib@example.test', 'contrib-password');
   assert.equal((await call(`${ORIGIN}/api/werft/users`, { token: contrib })).status, 403);
-  const changed = await call(`${ORIGIN}/api/werft/users`, { token: admin, method: 'POST', body: { email: 'contrib@test', password: 'a-new-password' } });
+  const changed = await call(`${ORIGIN}/api/werft/users`, { token: admin, method: 'POST', body: { email: 'contrib@example.test', password: 'a-new-password' } });
   assert.equal(changed.status, 200);
   assert.equal((await call('', { token: contrib })).status, 401, 'old token no longer works');
-  assert.ok(await signIn('contrib@test', 'a-new-password'));
+  assert.ok(await signIn('contrib@example.test', 'a-new-password'));
 });
 
 test('rejects invalid roles, passwords and names when saving users', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const users = `${ORIGIN}/api/werft/users`;
   const save = (body) => call(users, { token: admin, method: 'POST', body });
   for (const role of ['', null, ['administrator'], 'constructor', 'author']) {
-    assert.equal((await save({ email: 'admin@test', role })).status, 422, JSON.stringify(role));
+    assert.equal((await save({ email: 'admin@example.test', role })).status, 422, JSON.stringify(role));
   }
   for (const fields of [{ name: {} }, { name: null }, { password: {} }, { password: null }, { password: '' }]) {
-    assert.equal((await save({ email: 'author@test', ...fields })).status, 422, JSON.stringify(fields));
+    assert.equal((await save({ email: 'author@example.test', ...fields })).status, 422, JSON.stringify(fields));
   }
   assert.equal((await call(users, { token: admin })).status, 200);
-  assert.ok(await signIn('author@test', 'author-password'));
+  assert.ok(await signIn('author@example.test', 'author-password'));
+});
+
+test('validates user actions, names, email addresses and methods', async () => {
+  const token = await signIn('admin@example.test', 'admin-password');
+  const users = ORIGIN + '/api/werft/users';
+  const save = (body) => call(users, { token, method: 'POST', body });
+  assert.equal((await call(users, { token, method: 'PUT', body: { email: 'admin@example.test' } })).status, 405);
+  assert.equal((await save({ action: 'unknown', email: 'admin@example.test', name: 'Unexpected' })).status, 422);
+  for (const name of ['', ' ', 'first\nsecond', 'x'.repeat(101)]) {
+    assert.equal((await save({ email: 'admin@example.test', name })).status, 422);
+    assert.equal((await call(ORIGIN + '/api/werft/me', { token, method: 'POST', body: { name } })).status, 422);
+  }
+  for (const email of ['broken@test', 'x\0@example.test', '\tadmin@example.test']) {
+    assert.equal((await save({ email, password: 'strong-password' })).status, 422);
+    assert.equal((await call(ORIGIN + '/api/werft/password/forgot', { method: 'POST', body: { email } })).status, 422);
+  }
+  const created = await save({ email: 'new@example.test', name: '  New Name  ', password: 'strong-password' });
+  assert.equal(created.data.users.find((u) => u.email === 'new@example.test').name, 'New Name');
 });
 
 test('a user change based on an outdated list fails instead of undoing another', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const users = `${ORIGIN}/api/werft/users`;
-  await call(users, { token: admin, method: 'POST', body: { email: 'temp@test', password: 'temp-password', role: 'author' } });
+  await call(users, { token: admin, method: 'POST', body: { email: 'temp@example.test', password: 'temp-password', role: 'author' } });
   // A reads the users, then waits for its body while B deletes the account.
   let send;
-  const body = new ReadableStream({ start: (c) => { send = () => { c.enqueue(new TextEncoder().encode(JSON.stringify({ email: 'temp@test', name: 'Renamed' }))); c.close(); }; } });
+  const body = new ReadableStream({ start: (c) => { send = () => { c.enqueue(new TextEncoder().encode(JSON.stringify({ email: 'temp@example.test', name: 'Renamed' }))); c.close(); }; } });
   const slow = gateway(new Request(users, { method: 'POST', headers: { authorization: `token ${admin}`, 'content-type': 'application/json' }, body, duplex: 'half' }));
   await new Promise((r) => setTimeout(r, 50));
-  assert.equal((await call(users, { token: admin, method: 'POST', body: { action: 'delete', email: 'temp@test' } })).status, 200);
+  assert.equal((await call(users, { token: admin, method: 'POST', body: { action: 'delete', email: 'temp@example.test' } })).status, 200);
   send();
   assert.equal((await slow).status, 409);
-  assert.ok(!(await call(users, { token: admin })).data.users.some((u) => u.email === 'temp@test'), 'the deleted account stays deleted');
+  assert.ok(!(await call(users, { token: admin })).data.users.some((u) => u.email === 'temp@example.test'), 'the deleted account stays deleted');
 });
 
 test('asks for a rebuild when a scheduled entry falls due', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const add = (slug, date) => call('/contents', { token, method: 'POST', body: { branch: 'main', message: 'plan', files: [{ operation: 'create', path: `content/events/${slug}.json`, content: b64(JSON.stringify({ title: slug, status: 'published', publish_date: date })) }] } });
   await add('later', '2026-09-01T10:00:00Z');
   assert.equal((await call(`${ORIGIN}/api/werft/tick`)).status, 401, 'not for anonymous callers');
@@ -545,13 +563,13 @@ const renew = (cookie, body = {}, on = gateway) => on(new Request(`${ORIGIN}/api
 const endSession = (token, body = {}) => gateway(new Request(`${ORIGIN}/api/werft/session`, { method: 'DELETE', headers: { authorization: `token ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }));
 
 test('renews a session with its refresh cookie only', async () => {
-  const s = await session('admin@test', 'admin-password');
+  const s = await session('admin@example.test', 'admin-password');
   assert.equal(s.refresh_token, undefined, 'scripts never see the refresh token');
   assert.match(s.setCookie, /^werft_refresh=[^;]+; Path=\/api\/werft\/; Max-Age=2592000; HttpOnly; SameSite=Strict; Secure$/);
   const renewed = await renew(s.cookie);
   assert.equal(renewed.status, 200);
   assert.match(renewed.headers.get('set-cookie'), /^werft_refresh=/);
-  assert.equal((await call(`${ORIGIN}/api/werft/me`, { token: (await renewed.json()).access_token })).data.email, 'admin@test');
+  assert.equal((await call(`${ORIGIN}/api/werft/me`, { token: (await renewed.json()).access_token })).data.email, 'admin@example.test');
   assert.equal((await renew(null, { refresh_token: s.cookie.slice('werft_refresh='.length) })).status, 200, 'a werft 0.5 refresh token from the body still works');
   assert.equal((await renew('werft_refresh=', { refresh_token: s.cookie.slice('werft_refresh='.length) })).status, 200);
   assert.equal((await renew(`werft_refresh=${s.access_token}`)).status, 400, 'an access token is no refresh token');
@@ -559,7 +577,7 @@ test('renews a session with its refresh cookie only', async () => {
 });
 
 test('rejects access tokens with trailing segments', async () => {
-  const token = await signIn('admin@test', 'admin-password');
+  const token = await signIn('admin@example.test', 'admin-password');
   const me = `${ORIGIN}/api/werft/me`;
   assert.equal((await call(me, { token })).status, 200);
   for (const suffix of ['.', '.extra']) {
@@ -570,8 +588,8 @@ test('rejects access tokens with trailing segments', async () => {
 test('sign-out ends the session on the server, without a commit to the site', async () => {
   const before = commits.length;
   const mainHead = (await store.storage.head('main')).sha;
-  const a = await session('author@test', 'author-password');
-  const b = await session('author@test', 'author-password');
+  const a = await session('author@example.test', 'author-password');
+  const b = await session('author@example.test', 'author-password');
   const ended = await endSession(a.access_token);
   assert.equal(ended.status, 200);
   assert.match(ended.headers.get('set-cookie'), /^werft_refresh=; .*Max-Age=0/);
@@ -585,14 +603,14 @@ test('sign-out ends the session on the server, without a commit to the site', as
 });
 
 test('a renewal racing "everywhere" does not outlive it', async () => {
-  const s = await session('author@test', 'author-password');
+  const s = await session('author@example.test', 'author-password');
   const signedInAt = clock;
   clock += 1000;
   const raced = await renew(s.cookie);
   const racedCookie = raced.headers.get('set-cookie').split(';')[0];
   // "Everywhere" picked its time before that renewal and lands after it.
   clock = signedInAt + 200;
-  const other = await session('author@test', 'author-password');
+  const other = await session('author@example.test', 'author-password');
   clock = signedInAt + 500;
   assert.equal((await endSession(other.access_token, { everywhere: true })).status, 200);
   clock = signedInAt + 2000;
@@ -601,7 +619,7 @@ test('a renewal racing "everywhere" does not outlive it', async () => {
 
 test('a sign-out that cannot be recorded says so and clears the cookie', async () => {
   const failing = createGateway({ storage: { ...store.storage, commit: async () => { throw new Error('down'); } }, secret: 'x'.repeat(32), site: { name: 'Test', contentDir: 'content' }, now: () => clock });
-  const s = await session('admin@test', 'admin-password');
+  const s = await session('admin@example.test', 'admin-password');
   const response = await failing(new Request(`${ORIGIN}/api/werft/session`, { method: 'DELETE', headers: { authorization: `token ${s.access_token}` } }));
   assert.equal(response.status, 503);
   assert.match((await response.json()).message, /Abmeldung hat nicht geklappt/);
@@ -609,34 +627,34 @@ test('a sign-out that cannot be recorded says so and clears the cookie', async (
 });
 
 test('a session issued in the same millisecond as revocation works until revoked again', async () => {
-  const first = await session('admin@test', 'admin-password');
+  const first = await session('admin@example.test', 'admin-password');
   assert.equal((await endSession(first.access_token, { everywhere: true })).status, 200);
-  const next = await session('admin@test', 'admin-password');
+  const next = await session('admin@example.test', 'admin-password');
   assert.equal((await renew(next.cookie)).status, 200);
   assert.equal((await endSession(next.access_token, { everywhere: true })).status, 200);
   assert.equal((await renew(next.cookie)).status, 400);
 });
 
 test('signs a user out everywhere, by themselves or by an administrator', async () => {
-  const one = await session('contrib@test', 'a-new-password');
-  const two = await session('contrib@test', 'a-new-password');
+  const one = await session('contrib@example.test', 'a-new-password');
+  const two = await session('contrib@example.test', 'a-new-password');
   assert.equal((await endSession(one.access_token, { everywhere: true })).status, 200);
   assert.equal((await renew(two.cookie)).status, 400, 'the other session ended too');
   assert.equal((await call(`${ORIGIN}/api/werft/me`, { token: two.access_token })).status, 401);
   clock += 1000;
-  const again = await session('contrib@test', 'a-new-password');
+  const again = await session('contrib@example.test', 'a-new-password');
   assert.equal((await renew(again.cookie)).status, 200, 'signing in again works');
 
-  const admin = await signIn('admin@test', 'admin-password');
-  assert.equal((await call(`${ORIGIN}/api/werft/users`, { token: again.access_token, method: 'POST', body: { action: 'signout', email: 'admin@test' } })).status, 403, 'only administrators sign others out');
-  assert.equal((await call(`${ORIGIN}/api/werft/users`, { token: admin, method: 'POST', body: { action: 'signout', email: 'contrib@test' } })).status, 200);
+  const admin = await signIn('admin@example.test', 'admin-password');
+  assert.equal((await call(`${ORIGIN}/api/werft/users`, { token: again.access_token, method: 'POST', body: { action: 'signout', email: 'admin@example.test' } })).status, 403, 'only administrators sign others out');
+  assert.equal((await call(`${ORIGIN}/api/werft/users`, { token: admin, method: 'POST', body: { action: 'signout', email: 'contrib@example.test' } })).status, 200);
   assert.equal((await renew(again.cookie)).status, 400);
   assert.equal((await call(`${ORIGIN}/api/werft/me`, { token: admin })).status, 200, 'the administrator stays signed in');
   clock += 1000;
 });
 
 test('device tokens lose recognition after password changes and all-device sign-outs', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const users = ORIGIN + '/api/werft/users';
   const email = 'device@example.test';
   const password = 'first-password';
@@ -680,16 +698,16 @@ test('a successful MFA exchange consumes its ticket across gateway instances', a
 });
 
 test('every role changes its own name and password, and no one else\'s', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   for (const role of ['editor', 'author', 'contributor']) {
-    const email = `own-${role}@test`;
+    const email = `own-${role}@example.test`;
     await call(`${ORIGIN}/api/werft/users`, { token: admin, method: 'POST', body: { email, name: 'Own', password: 'first-password', role } });
     const me = (body, token) => call(`${ORIGIN}/api/werft/me`, { token, method: 'POST', body });
     const other = await session(email, 'first-password');
     const token = await signIn(email, 'first-password');
     assert.equal((await me({ name: 'Neu' }, token)).data.name, 'Neu');
     assert.equal((await call(`${ORIGIN}/api/werft/me`, { token })).data.name, 'Neu', 'a new name keeps the session');
-    for (const body of [{ email: 'admin@test', password: 'taken-over-1' }, { role: 'administrator' }, { name: 'X', email: 'author@test' }]) {
+    for (const body of [{ email: 'admin@example.test', password: 'taken-over-1' }, { role: 'administrator' }, { name: 'X', email: 'author@example.test' }]) {
       assert.equal((await me(body, token)).status, 403, `refused: ${JSON.stringify(body)}`);
     }
     assert.equal((await me({ password: 'short', current_password: 'first-password' }, token)).status, 422);
@@ -703,19 +721,19 @@ test('every role changes its own name and password, and no one else\'s', async (
     assert.ok(await signIn(email, 'second-password'));
   }
   const users = (await call(`${ORIGIN}/api/werft/users`, { token: admin })).data.users;
-  assert.deepEqual(users.filter((u) => ['admin@test', 'author@test'].includes(u.email)).map((u) => [u.name, u.role]), [['Ada', 'administrator'], ['Aut', 'author']]);
-  assert.ok(await signIn('admin@test', 'admin-password'), 'the administrator\'s password is unchanged');
+  assert.deepEqual(users.filter((u) => ['admin@example.test', 'author@example.test'].includes(u.email)).map((u) => [u.name, u.role]), [['Ada', 'administrator'], ['Aut', 'author']]);
+  assert.ok(await signIn('admin@example.test', 'admin-password'), 'the administrator\'s password is unchanged');
 });
 
 test('guessing the current password counts against the session, not guesses elsewhere', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
-  await call(`${ORIGIN}/api/werft/users`, { token: admin, method: 'POST', body: { email: 'guessed@test', name: 'G', password: 'first-password', role: 'author' } });
-  const token = await signIn('guessed@test', 'first-password');
-  for (let i = 0; i < 5; i++) await call(`${ORIGIN}/api/werft/session`, { method: 'POST', body: { email: 'guessed@test', password: `elsewhere-${i}` } });
+  const admin = await signIn('admin@example.test', 'admin-password');
+  await call(`${ORIGIN}/api/werft/users`, { token: admin, method: 'POST', body: { email: 'guessed@example.test', name: 'G', password: 'first-password', role: 'author' } });
+  const token = await signIn('guessed@example.test', 'first-password');
+  for (let i = 0; i < 5; i++) await call(`${ORIGIN}/api/werft/session`, { method: 'POST', body: { email: 'guessed@example.test', password: `elsewhere-${i}` } });
   const me = (body) => call(`${ORIGIN}/api/werft/me`, { token, method: 'POST', body });
   assert.equal((await me({ password: 'second-password', current_password: 'first-password' })).status, 200, 'the account is locked for sign-ins, not for its own session');
   clock += 60 * 60 * 1000;
-  const session2 = await signIn('guessed@test', 'second-password');
+  const session2 = await signIn('guessed@example.test', 'second-password');
   const statuses = [];
   for (let i = 0; i < 6; i++) statuses.push((await call(`${ORIGIN}/api/werft/me`, { token: session2, method: 'POST', body: { password: 'third-password', current_password: `guess-${i}` } })).status);
   assert.deepEqual(statuses, [422, 422, 422, 422, 422, 429]);
@@ -724,10 +742,10 @@ test('guessing the current password counts against the session, not guesses else
 });
 
 test('a change to the own account keeps a newer password and needs a valid session', async () => {
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const users = `${ORIGIN}/api/werft/users`;
-  await call(users, { token: admin, method: 'POST', body: { email: 'raced@test', name: 'R', password: 'first-password', role: 'author' } });
-  const token = await signIn('raced@test', 'first-password');
+  await call(users, { token: admin, method: 'POST', body: { email: 'raced@example.test', name: 'R', password: 'first-password', role: 'author' } });
+  const token = await signIn('raced@example.test', 'first-password');
   const me = (body) => call(`${ORIGIN}/api/werft/me`, { token, method: 'POST', body });
   const before = (await store.storage.head('main')).sha;
   assert.equal((await me({ name: 'R' })).status, 200);
@@ -738,11 +756,11 @@ test('a change to the own account keeps a newer password and needs a valid sessi
   const body = new ReadableStream({ start: (c) => { send = () => { c.enqueue(new TextEncoder().encode(JSON.stringify({ name: 'Renamed' }))); c.close(); }; } });
   const slow = gateway(new Request(`${ORIGIN}/api/werft/me`, { method: 'POST', headers: { authorization: `token ${token}`, 'content-type': 'application/json' }, body, duplex: 'half' }));
   await new Promise((r) => setTimeout(r, 50));
-  await call(users, { token: admin, method: 'POST', body: { email: 'raced@test', password: 'admin-set-password' } });
+  await call(users, { token: admin, method: 'POST', body: { email: 'raced@example.test', password: 'admin-set-password' } });
   send();
   assert.equal((await slow).status, 401, 'the session ended with the new password');
-  assert.equal((await call(`${ORIGIN}/api/werft/session`, { method: 'POST', body: { email: 'raced@test', password: 'first-password' } })).status, 401);
-  assert.ok(await signIn('raced@test', 'admin-set-password'), 'the administrator\'s password stays');
+  assert.equal((await call(`${ORIGIN}/api/werft/session`, { method: 'POST', body: { email: 'raced@example.test', password: 'first-password' } })).status, 401);
+  assert.ok(await signIn('raced@example.test', 'admin-set-password'), 'the administrator\'s password stays');
 });
 
 test('requires string JSON fields and inherits fields from the default form', async () => {
@@ -786,8 +804,8 @@ test('keeps form submissions where only administrators and editors read them', a
   assert.ok(!store.reachable('main', 'a@b.test'), 'kept beside the site, not in its history');
   assert.ok(store.reachable('werft-submissions', 'a@b.test'));
 
-  const admin = await signIn('admin@test', 'admin-password');
-  const author = await signIn('author@test', 'author-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
+  const author = await signIn('author@example.test', 'author-password');
   assert.equal((await call(`${ORIGIN}/api/werft/submissions`, { token: author })).status, 403);
   assert.equal((await call(`${ORIGIN}/api/werft/submissions`)).status, 401);
   const { data } = await call(`${ORIGIN}/api/werft/submissions`, { token: admin });
@@ -824,7 +842,7 @@ test('keeps form fields named like object properties', async () => {
   assert.equal((await postNewsletter(new URLSearchParams({ toString: 'hello' }))).status, 201);
   assert.equal((await postNewsletter(new URLSearchParams('message=hi&toString=hello&constructor=a&constructor=b'))).status, 201);
 
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const { data } = await call(`${ORIGIN}/api/werft/submissions`, { token: admin });
   const entries = data.forms[0].submissions;
   assert.ok(entries.some(({ fields }) => Object.hasOwn(fields, 'toString') && fields.toString === 'hello' && !fields.message));
@@ -845,13 +863,13 @@ test('treats blank repeated honeypots and non-string JSON honeypots as empty', a
 test('takes at most 60 submissions of a form an hour', async () => {
   const send = (email) => gateway(new Request(`${ORIGIN}/api/werft/forms/newsletter`, { method: 'POST', headers: { accept: 'application/json' }, body: new URLSearchParams({ email }) }));
   clock += 2 * 3600 * 1000;
-  for (let i = 0; i < 60; i++) assert.equal((await send(`n${i}@test`)).status, 201);
-  const refused = await send('late@test');
+  for (let i = 0; i < 60; i++) assert.equal((await send(`n${i}@example.test`)).status, 201);
+  const refused = await send('late@example.test');
   assert.equal(refused.status, 429);
   clock += 3600 * 1000 - 1000;
-  assert.equal((await send('later@test')).status, 429, 'the hour is not over yet');
+  assert.equal((await send('later@example.test')).status, 429, 'the hour is not over yet');
   clock += 1000;
-  assert.equal((await send('next@test')).status, 201, 'an hour after the first');
+  assert.equal((await send('next@example.test')).status, 201, 'an hour after the first');
 });
 
 test('with a Turnstile secret, takes only submissions Turnstile confirms', async () => {
@@ -862,14 +880,14 @@ test('with a Turnstile secret, takes only submissions Turnstile confirms', async
     fetch: async (url, init) => { checks.push([url, Object.fromEntries(init.body)]); return Response.json({ success: init.body.get('response') === 'good' }); },
   });
   const send = (fields) => guarded(new Request(`${ORIGIN}/api/werft/forms/newsletter`, { method: 'POST', headers: { accept: 'application/json', 'cf-connecting-ip': '192.0.2.7' }, body: new URLSearchParams(fields) }));
-  assert.equal((await send({ email: 'robot@test' })).status, 403, 'without the widget');
-  assert.equal((await send({ email: 'robot@test', 'cf-turnstile-response': 'bad' })).status, 403);
-  assert.equal((await send({ email: 'human@test', 'cf-turnstile-response': 'good' })).status, 201);
+  assert.equal((await send({ email: 'robot@example.test' })).status, 403, 'without the widget');
+  assert.equal((await send({ email: 'robot@example.test', 'cf-turnstile-response': 'bad' })).status, 403);
+  assert.equal((await send({ email: 'human@example.test', 'cf-turnstile-response': 'good' })).status, 201);
   assert.deepEqual(checks.at(-1), ['https://challenges.cloudflare.com/turnstile/v0/siteverify', { secret: 'ts-secret', response: 'good', remoteip: '192.0.2.7' }]);
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const { data } = await call(`${ORIGIN}/api/werft/submissions`, { token: admin });
-  assert.deepEqual(data.forms[0].submissions.find((s) => s.fields.email === 'human@test').fields, { email: 'human@test' }, 'the token is not stored');
-  assert.ok(!data.forms[0].submissions.some((s) => s.fields.email === 'robot@test'));
+  assert.deepEqual(data.forms[0].submissions.find((s) => s.fields.email === 'human@example.test').fields, { email: 'human@example.test' }, 'the token is not stored');
+  assert.ok(!data.forms[0].submissions.some((s) => s.fields.email === 'robot@example.test'));
 });
 
 test('required consent accepts only affirmative values', async () => {
@@ -905,11 +923,11 @@ test('a site at the root of its git checkout: "./" does not lead to the private 
   const files = Object.fromEntries(Object.entries(await repoFiles()).filter(([p]) => p.startsWith('site/')).map(([p, text]) => [p.slice(5), text]));
   const { storage } = await storages.git(files, '.');
   const gateway = createGateway({ storage, secret: 'x'.repeat(32), branch: 'main', iterations: 1000, site: { name: 'Test', contentDir: 'content', postType: 'events' } });
-  const signIn = await gateway(new Request(`${ORIGIN}/api/werft/session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'contrib@test', password: 'contrib-password' }) }));
+  const signIn = await gateway(new Request(`${ORIGIN}/api/werft/session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'contrib@example.test', password: 'contrib-password' }) }));
   const headers = { authorization: `token ${(await signIn.json()).access_token}` };
   const raw = await gateway(new Request(`${API}/raw/.%2F.werft%2Fusers.json?ref=main`, { headers }));
   assert.equal(raw.status, 422);
-  assert.doesNotMatch(await raw.text(), /admin@test/);
+  assert.doesNotMatch(await raw.text(), /admin@example.test/);
   const log = await gateway(new Request(`${API}/commits?sha=main&path=./.werft/users.json`, { headers }));
   assert.equal(log.status, 422);
 });
@@ -931,14 +949,14 @@ describe('settings and menus a theme opens to editors', () => {
       fields.object('address', 'Anschrift', [fields.string('street', 'Straße')], { edit: 'editor' }),
     ],
   };
-  const settings = { title: 'Site', phone: '1', tracking: 'T-1', footer: { text: 'Hallo', code: 'C' }, contact: { email: 'a@test', secret: 'S' }, links: [{ url: 'a' }], address: { street: 'A' } };
+  const settings = { title: 'Site', phone: '1', tracking: 'T-1', footer: { text: 'Hallo', code: 'C' }, contact: { email: 'a@example.test', secret: 'S' }, links: [{ url: 'a' }], address: { street: 'A' } };
   const menus = { main: { label: 'Haupt', items: [{ label: 'Start', url: 'index.html' }] }, footer: { label: 'Fuß', items: [] } };
   const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
   before(async () => {
     const users = [
-      { email: 'admin@test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
-      { email: 'editor@test', name: 'Ed', role: 'editor', password: await hashPassword('editor-password', 1000) },
+      { email: 'admin@example.test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
+      { email: 'editor@example.test', name: 'Ed', role: 'editor', password: await hashPassword('editor-password', 1000) },
     ];
     store = await storages.git({
       'site/.werft/users.json': serializeUsers(users),
@@ -964,10 +982,10 @@ describe('settings and menus a theme opens to editors', () => {
   const current = (rel) => JSON.parse(store.working(rel));
 
   test('editors change what the theme opens, also inside a group and in another language', async () => {
-    const editor = await signIn('editor@test', 'editor-password');
+    const editor = await signIn('editor@example.test', 'editor-password');
     const site = current('content/settings/site.json');
-    assert.equal((await save(editor, 'content/settings/site.json', { ...site, title: 'Neuer Titel', phone: '2', footer: { ...site.footer, text: 'Servus' }, contact: { ...site.contact, email: 'b@test' }, address: { street: 'B' } })).status, 201);
-    assert.deepEqual(current('content/settings/site.json'), { ...settings, title: 'Neuer Titel', phone: '2', footer: { text: 'Servus', code: 'C' }, contact: { email: 'b@test', secret: 'S' }, address: { street: 'B' } });
+    assert.equal((await save(editor, 'content/settings/site.json', { ...site, title: 'Neuer Titel', phone: '2', footer: { ...site.footer, text: 'Servus' }, contact: { ...site.contact, email: 'b@example.test' }, address: { street: 'B' } })).status, 201);
+    assert.deepEqual(current('content/settings/site.json'), { ...settings, title: 'Neuer Titel', phone: '2', footer: { text: 'Servus', code: 'C' }, contact: { email: 'b@example.test', secret: 'S' }, address: { street: 'B' } });
     // Keys in another order are no change.
     const { tracking, ...rest } = current('content/settings/site.json');
     assert.equal((await save(editor, 'content/settings/site.json', { tracking, ...rest, phone: '3' })).status, 201);
@@ -975,14 +993,14 @@ describe('settings and menus a theme opens to editors', () => {
   });
 
   test('editors change a menu the theme opens, whatever its entries hold', async () => {
-    const editor = await signIn('editor@test', 'editor-password');
+    const editor = await signIn('editor@example.test', 'editor-password');
     const items = [{ label: 'Angebot', url: 'angebot.html', items: [{ label: 'Kurse', url: 'kurse.html' }] }];
     assert.equal((await save(editor, 'content/settings/menus.json', { ...current('content/settings/menus.json'), main: { label: 'Haupt', items } })).status, 201);
     assert.deepEqual(current('content/settings/menus.json').main.items, items);
   });
 
   test('refuses an editor every other key, with the reason', async () => {
-    const editor = await signIn('editor@test', 'editor-password');
+    const editor = await signIn('editor@example.test', 'editor-password');
     const path = 'content/settings/site.json';
     const site = current(path);
     const refusals = [
@@ -993,7 +1011,7 @@ describe('settings and menus a theme opens to editors', () => {
       [{ ...site, footer: { ...site.footer, code: 'D' } }, 'Fußzeile › Code', 'a nested key not opened'],
       [{ ...site, footer: { ...site.footer, more: 'D' } }, 'Fußzeile › more', 'a nested key not declared'],
       [{ ...site, contact: { ...site.contact, secret: 'X' } }, 'Kontakt › Schlüssel', 'a field kept for administrators inside an opened group'],
-      [{ ...site, contact: 'b@test' }, 'Kontakt', 'a group replaced by something else'],
+      [{ ...site, contact: 'b@example.test' }, 'Kontakt', 'a group replaced by something else'],
       [{ ...site, links: [{ url: 'b' }] }, 'Links', 'a list item'],
       [{ ...site, links: [...site.links, { url: 'b' }] }, 'Links', 'a new list item'],
       [{ ...site, address: { ...site.address, extra: 'x' } }, 'Anschrift › extra', 'a key an opened group does not declare'],
@@ -1025,15 +1043,15 @@ describe('settings and menus a theme opens to editors', () => {
   });
 
   test('administrators still change everything', async () => {
-    const admin = await signIn('admin@test', 'admin-password');
+    const admin = await signIn('admin@example.test', 'admin-password');
     assert.equal((await save(admin, 'content/settings/site.json', { ...current('content/settings/site.json'), tracking: 'T-9', extra: 'x' })).status, 201);
   });
 
   test('editors set an opened group a language had removed, only with keys opened to them', async () => {
     const path = 'content/en/settings/site.json';
-    const admin = await signIn('admin@test', 'admin-password');
+    const admin = await signIn('admin@example.test', 'admin-password');
     assert.equal((await save(admin, path, { ...current(path), address: null })).status, 201);
-    const editor = await signIn('editor@test', 'editor-password');
+    const editor = await signIn('editor@example.test', 'editor-password');
     const refused = await save(editor, path, { ...current(path), address: { street: 'C', extra: 'x' } });
     assert.equal(refused.status, 403);
     assert.equal(refused.data.message, 'Nur Administratoren dürfen „Anschrift › extra“ ändern.');
@@ -1044,7 +1062,7 @@ describe('settings and menus a theme opens to editors', () => {
   test('a theme that opens nothing keeps settings and menus for administrators', async () => {
     const closed = createGateway({ storage: store.storage, secret: 'x'.repeat(32), site: gatewaySite({ name: 'Test' }, { blocks: {}, menus: { main: 'Hauptmenü' }, settingsFields: [fields.string('phone', 'Telefon')] }) });
     const ask = async (body, token) => (await closed(new Request(body ? `${API}/contents` : `${ORIGIN}/api/werft/session`, {
-      method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `token ${token}` }) }, body: JSON.stringify(body ?? { email: 'editor@test', password: 'editor-password' }),
+      method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `token ${token}` }) }, body: JSON.stringify(body ?? { email: 'editor@example.test', password: 'editor-password' }),
     }))).json();
     const token = (await ask()).access_token;
     for (const path of ['content/settings/site.json', 'content/settings/menus.json']) {

@@ -60,6 +60,7 @@ const decoder = new TextDecoder();
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 const error = (status, message) => json({ message }, status);
+const methodNotAllowed = (request, allow) => json({ message: say(request)('method.notAllowed') }, 405, { allow });
 async function jsonObject(bytes) {
   const body = await new Response(bytes).json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -648,14 +649,22 @@ export function createGateway(options) {
   // password; nothing else and nobody else's. Checking the current password counts like a sign-in
   // attempt. A new password ends the user's other sessions (see stampOf); this one goes on with new
   // tokens.
+  const singleLine = (text) => typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
+  const validEmail = (email) => singleLine(email) && isAddress(email.trim());
+  const nameError = (name) => {
+    if (name === undefined) return null;
+    if (!singleLine(name) || !name.trim()) return 'account.nameMissing';
+    return name.trim().length > 100 ? 'account.nameTooLong' : null;
+  };
+
   async function account(request, user) {
     const t = say(request);
     const body = await controlJson(request);
     checkPasswordLength(body, t);
     const other = body.email !== undefined && String(body.email).trim().toLowerCase() !== user.email.toLowerCase();
     if (other || Object.keys(body).some((k) => !['email', 'name', 'locale', 'password', 'current_password'].includes(k))) return error(403, t('account.onlyOwn'));
-    if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) return error(422, t('account.nameMissing'));
-    if (body.name?.trim().length > 100) return error(422, t('account.nameTooLong'));
+    const invalidName = nameError(body.name);
+    if (invalidName) return error(422, t(invalidName));
     if (body.locale !== undefined && body.locale !== null && !(typeof body.locale === 'string' && Object.hasOwn(MESSAGES, body.locale))) return error(422, t('account.localeUnknown'));
     if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < 10)) return error(422, t('password.tooShort'));
     // The entry as it is now, and the commit it was read from: a change in between (an administrator
@@ -711,9 +720,9 @@ export function createGateway(options) {
 
   async function forgotPassword(request, body, { address, origin, waitUntil }) {
     const t = say(request);
+    if (!validEmail(body.email)) return error(422, t('email.invalid'));
     if (!mail) return error(503, t('reset.noMail'));
-    const email = String(body.email ?? '').trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+$/.test(email)) return error(422, t('email.invalid'));
+    const email = body.email.trim().toLowerCase();
     const attempt = await attempts.attempt([['reset', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])]);
     if (attempt.wait) return tooMany(t, attempt.wait, 'tooMany.requests');
     await attempt.failed();
@@ -841,12 +850,17 @@ export function createGateway(options) {
 
   async function usersApi(request, user) {
     const t = say(request);
+    if (!['GET', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, POST');
     if (user.role !== 'administrator') return error(403, t('users.adminsOnly'));
     const { users, sha: parent } = await loadUsers();
     if (request.method === 'GET') return json({ users: users.map(publicUser), roles: ROLES });
     const body = await controlJson(request);
     checkPasswordLength(body, t);
-    const email = String(body.email ?? '').trim();
+    if (body.action !== undefined && !['signout', 'delete', 'two-factor-off'].includes(body.action)) return error(422, t('unknownAction'));
+    if (!validEmail(body.email)) return error(422, t('email.invalid'));
+    const invalidName = nameError(body.name);
+    if (invalidName) return error(422, t(invalidName));
+    const email = body.email.trim();
     const existing = findUser(users, email);
     let next;
     if (body.action === 'signout') {
@@ -871,13 +885,11 @@ export function createGateway(options) {
       const { totp, recovery, ...rest } = existing;
       next = users.map((u) => (u === existing ? rest : u));
     } else {
-      if (!/^[^@\s]+@[^@\s]+$/.test(email)) return error(422, t('email.invalid'));
       if (body.role !== undefined && (typeof body.role !== 'string' || !Object.hasOwn(ROLES, body.role))) return error(422, t('users.unknownRole'));
       if (!existing && body.password === undefined) return error(422, t('users.passwordMissing'));
       if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < 10)) return error(422, t('password.tooShort'));
-      if (body.name !== undefined && typeof body.name !== 'string') return error(422, t('account.nameMissing'));
       if (existing?.email === user.email && body.role !== undefined && body.role !== 'administrator') return error(422, t('users.keepAdmin'));
-      const updated = { ...existing, email: existing?.email ?? email, name: body.name ?? existing?.name ?? email, role: body.role ?? existing?.role ?? 'contributor' };
+      const updated = { ...existing, email: existing?.email ?? email, name: body.name?.trim() ?? existing?.name ?? email, role: body.role ?? existing?.role ?? 'contributor' };
       if (body.password !== undefined) updated.password = await hashPassword(body.password, options.iterations);
       next = existing ? users.map((u) => (u === existing ? updated : u)) : [...users, updated];
     }

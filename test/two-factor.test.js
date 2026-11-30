@@ -15,8 +15,8 @@ const ORIGIN = 'https://site.test';
 async function setup({ twoFactor, mail } = {}) {
   const hub = fakeGitHub();
   hub.seed({ '.werft/users.json': serializeUsers([
-    { email: 'ada@test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
-    { email: 'ed@test', name: 'Ed', role: 'editor', password: await hashPassword('editor-password', 1000) },
+    { email: 'ada@example.test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) },
+    { email: 'ed@example.test', name: 'Ed', role: 'editor', password: await hashPassword('editor-password', 1000) },
     { email: 'eve@example.org', name: 'Eve', role: 'author', password: await hashPassword('author-password', 1000) },
   ]), 'content/settings/site.json': JSON.stringify({ url: 'https://example.org' }) });
   const clock = { t: Date.parse('2026-06-01T00:00:00Z') };
@@ -41,7 +41,7 @@ async function setup({ twoFactor, mail } = {}) {
 
 test('recognized devices share the address limit during two-factor sign-in', async () => {
   const { call, clock, code, enable } = await setup();
-  const credentials = { email: 'ada@test', password: 'admin-password' };
+  const credentials = { email: 'ada@example.test', password: 'admin-password' };
   const initial = await call('/session', { body: credentials });
   const { secret } = await enable(initial.data.access_token, credentials.password);
   clock.t += STEP * 1000;
@@ -53,7 +53,7 @@ test('recognized devices share the address limit during two-factor sign-in', asy
   const ticket = await call('/session', { address, body: { ...credentials, device: recognized.data.device } });
   assert.ok(ticket.data.ticket);
   for (let i = 0; i < 20; i++) {
-    assert.equal((await call('/session', { address, body: { email: `unknown-${i}@test`, password: 'wrong-password' } })).status, 401);
+    assert.equal((await call('/session', { address, body: { email: `unknown-${i}@example.test`, password: 'wrong-password' } })).status, 401);
   }
   const answer = { code: await code(secret) };
   assert.equal((await call('/session', { address, body: { ...answer, ticket: ticket.data.ticket } })).status, 429);
@@ -62,10 +62,10 @@ test('recognized devices share the address limit during two-factor sign-in', asy
 
 test('sets up two-factor sign-in with a code from the app, keeping the secret sealed', async () => {
   const { call, code, hub } = await setup();
-  const token = (await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data.access_token;
-  const other = (await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data.access_token;
+  const token = (await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data.access_token;
+  const other = (await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data.access_token;
   const started = await call('/me/two-factor', { token, body: { action: 'start' } });
-  assert.match(started.data.url, new RegExp(`^otpauth://totp/Insel%20Salon:ada%40test\\?secret=${started.data.secret}&issuer=Insel%20Salon`));
+  assert.match(started.data.url, new RegExp(`^otpauth://totp/Insel%20Salon:ada%40example\\.test\\?secret=${started.data.secret}&issuer=Insel%20Salon`));
   const enable = (body) => call('/me/two-factor', { token, body: { action: 'enable', pending: started.data.pending, current_password: 'admin-password', ...body } });
   assert.equal((await enable({ code: '000000' })).status, 422, 'a wrong code');
   assert.equal((await enable({ code: await code(started.data.secret), current_password: 'wrong' })).status, 422, 'the current password is needed');
@@ -82,9 +82,9 @@ test('sets up two-factor sign-in with a code from the app, keeping the secret se
 
 test('signs in with the password and then a code, each code once', async () => {
   const { call, clock, code, enable } = await setup();
-  const { secret, codes } = await enable((await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data.access_token, 'admin-password');
+  const { secret, codes } = await enable((await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data.access_token, 'admin-password');
   clock.t += 60 * 1000;
-  const first = await call('/session', { body: { email: 'ada@test', password: 'admin-password' } });
+  const first = await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } });
   assert.deepEqual([first.status, first.data.second_factor, first.data.access_token, first.cookie], [200, true, undefined, null], 'the password alone gives no session');
   const second = (body) => call('/session', { body: { ticket: first.data.ticket, ...body } });
   assert.equal((await second({ code: '123456' })).status, 401);
@@ -92,7 +92,7 @@ test('signs in with the password and then a code, each code once', async () => {
   const signedIn = await second({ code: now });
   assert.equal(signedIn.status, 200);
   assert.ok(signedIn.data.access_token && signedIn.data.device && /^werft_refresh=/.test(signedIn.cookie));
-  const credentials = { email: 'ada@test', password: 'admin-password' };
+  const credentials = { email: 'ada@example.test', password: 'admin-password' };
   const another = async (code) => {
     const { ticket } = (await call('/session', { body: credentials })).data;
     return call('/session', { body: { ticket, code } });
@@ -109,8 +109,8 @@ test('signs in with the password and then a code, each code once', async () => {
 
 test('guessing codes is throttled', async () => {
   const { call, enable } = await setup();
-  await enable((await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data.access_token, 'admin-password');
-  const { ticket } = (await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data;
+  await enable((await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data.access_token, 'admin-password');
+  const { ticket } = (await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data;
   const statuses = [];
   for (let i = 0; i < 6; i++) statuses.push((await call('/session', { body: { ticket, code: String(100000 + i) } })).status);
   assert.deepEqual(statuses, [401, 401, 401, 401, 401, 429]);
@@ -118,7 +118,7 @@ test('guessing codes is throttled', async () => {
 
 test('switching it off needs the password; an administrator can reset it for someone', async () => {
   const { call, clock, code, enable } = await setup();
-  const edToken = (await call('/session', { body: { email: 'ed@test', password: 'editor-password' } })).data.access_token;
+  const edToken = (await call('/session', { body: { email: 'ed@example.test', password: 'editor-password' } })).data.access_token;
   const ed = await enable(edToken, 'editor-password');
   assert.equal((await call('/me/two-factor', { token: ed.token, body: { action: 'disable', current_password: 'wrong' } })).status, 422);
   const recovery = await call('/me/two-factor', { token: ed.token, body: { action: 'recovery', current_password: 'editor-password' } });
@@ -126,28 +126,28 @@ test('switching it off needs the password; an administrator can reset it for som
   assert.notDeepEqual(recovery.data.recovery_codes, ed.codes);
   const off = await call('/me/two-factor', { token: ed.token, body: { action: 'disable', current_password: 'editor-password' } });
   assert.equal(off.data.two_factor, false);
-  assert.ok((await call('/session', { body: { email: 'ed@test', password: 'editor-password' } })).data.access_token, 'the password alone signs in again');
+  assert.ok((await call('/session', { body: { email: 'ed@example.test', password: 'editor-password' } })).data.access_token, 'the password alone signs in again');
 
   clock.t += 60 * 1000;
-  const again = await enable((await call('/session', { body: { email: 'ed@test', password: 'editor-password' } })).data.access_token, 'editor-password');
-  const { ticket } = (await call('/session', { body: { email: 'ed@test', password: 'editor-password' } })).data;
+  const again = await enable((await call('/session', { body: { email: 'ed@example.test', password: 'editor-password' } })).data.access_token, 'editor-password');
+  const { ticket } = (await call('/session', { body: { email: 'ed@example.test', password: 'editor-password' } })).data;
   clock.t += STEP * 1000; // the code that switched it on is used
   const edSession = (await call('/session', { body: { ticket, code: await code(again.secret) } })).data.access_token;
-  const admin = (await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data.access_token;
-  assert.equal((await call('/users', { token: edSession, body: { action: 'two-factor-off', email: 'ada@test' } })).status, 403);
-  const reset = await call('/users', { token: admin, body: { action: 'two-factor-off', email: 'ed@test' } });
-  assert.equal(reset.data.users.find((u) => u.email === 'ed@test').two_factor, false);
+  const admin = (await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data.access_token;
+  assert.equal((await call('/users', { token: edSession, body: { action: 'two-factor-off', email: 'ada@example.test' } })).status, 403);
+  const reset = await call('/users', { token: admin, body: { action: 'two-factor-off', email: 'ed@example.test' } });
+  assert.equal(reset.data.users.find((u) => u.email === 'ed@example.test').two_factor, false);
   assert.equal((await call('/me', { token: edSession })).status, 401, 'their sessions end');
-  assert.ok((await call('/session', { body: { email: 'ed@test', password: 'editor-password' } })).data.access_token);
+  assert.ok((await call('/session', { body: { email: 'ed@example.test', password: 'editor-password' } })).data.access_token);
 });
 
 test('a site can require it of administrators: until then they reach only "Mein Konto"', async () => {
   const { call, enable } = await setup({ twoFactor: true });
-  const token = (await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data.access_token;
+  const token = (await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data.access_token;
   assert.deepEqual(await call('/me', { token }).then((r) => [r.data.two_factor_required, r.data.two_factor_mandatory]), [true, true]);
   const blocked = await call('/users', { token });
   assert.deepEqual([blocked.status, blocked.data.code], [403, 'two_factor_setup']);
-  const editor = (await call('/session', { body: { email: 'ed@test', password: 'editor-password' } })).data.access_token;
+  const editor = (await call('/session', { body: { email: 'ed@example.test', password: 'editor-password' } })).data.access_token;
   assert.equal((await call('/me', { token: editor })).data.two_factor_required, false, 'other roles may use it');
   const { token: after } = await enable(token, 'admin-password');
   assert.equal((await call('/users', { token: after })).status, 200);
@@ -169,11 +169,11 @@ test('a new password by e-mail still needs the code', async () => {
 
 test('no second setup, no reset of the own account, and a recovery code works once even at once', async () => {
   const { call, code, enable } = await setup();
-  const admin = (await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data.access_token;
+  const admin = (await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data.access_token;
   const { secret, codes, token, started } = await enable(admin, 'admin-password');
   assert.equal((await call('/me/two-factor', { token, body: { action: 'enable', pending: started.data.pending, code: await code(secret), current_password: 'admin-password' } })).status, 422, 'already on');
-  assert.equal((await call('/users', { token, body: { action: 'two-factor-off', email: 'ada@test' } })).status, 422, 'one\'s own goes off with the password');
-  const { ticket } = (await call('/session', { body: { email: 'ada@test', password: 'admin-password' } })).data;
+  assert.equal((await call('/users', { token, body: { action: 'two-factor-off', email: 'ada@example.test' } })).status, 422, 'one\'s own goes off with the password');
+  const { ticket } = (await call('/session', { body: { email: 'ada@example.test', password: 'admin-password' } })).data;
   assert.equal((await call('/session', { body: { ticket, code: await code(secret) } })).status, 401, 'the code that switched it on is used');
   const both = await Promise.all([call('/session', { body: { ticket, code: codes[2] } }), call('/session', { body: { ticket, code: codes[2] } })]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
