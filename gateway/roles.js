@@ -69,7 +69,7 @@ const statusOf = (data) => {
 // Returns null when `user` may make `change`, otherwise the reason it may not.
 // change: { operation: 'create' | 'update' | 'delete', path, text?, before?, creator? }
 // `text` is the new content, `before` the file's content before the change (for an editor's change
-// to the settings), `creator` the e-mail of whoever added the file (first commit), for existing
+// to the settings), `creator` the e-mail of whoever added the current file, for existing
 // files. Returns null when the user may, else the key of the reason (gateway/messages.js), or
 // { key, …values } for a reason with values.
 export function denial(user, change, site) {
@@ -88,8 +88,8 @@ export function denial(user, change, site) {
       return own ? null : 'denied.authorOwn';
     case 'contributor':
       if (kind !== 'post' || !own) return 'denied.contributorOwn';
+      if (change.wasPublished) return 'denied.contributorPublished';
       if (change.operation !== 'delete' && !statuses(user.role).includes(statusOf(change.text))) return 'denied.contributorStatus';
-      if (change.operation === 'delete' && change.wasPublished) return 'denied.contributorPublished';
       return null;
     default:
       return 'users.unknownRole';

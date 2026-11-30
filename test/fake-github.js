@@ -103,13 +103,13 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
         return json({ data: { updateRefs: { clientMutationId: null } } });
       }
       if (query.includes('repository(owner: $owner, name: $name) { id }')) return json({ data: { repository: { id: 'R_1' } } });
-      // Answers the blob queries githubStorage.readMany sends: variable eN → alias fN.
+      // Answers the object queries githubStorage sends: variable eN → alias fN.
       const result = {};
       for (const [key, expression] of Object.entries(variables)) {
         if (!/^e\d+$/.test(key)) continue;
         const [commit, ...rest] = expression.split(':');
         const sha = objects.get(commit) && flatten(objects.get(commit).tree).get(rest.join(':'));
-        result[`f${key.slice(1)}`] = sha ? { text: Buffer.from(objects.get(sha).data, 'base64').toString(), isBinary: false, isTruncated: false } : null;
+        result[`f${key.slice(1)}`] = sha ? { __typename: 'Blob', text: Buffer.from(objects.get(sha).data, 'base64').toString(), isBinary: false, isTruncated: false } : null;
       }
       return json({ data: { repository: result } });
     }

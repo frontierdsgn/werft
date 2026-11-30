@@ -153,6 +153,46 @@ test('applies WordPress-style roles', async () => {
   }
 });
 
+test('a contributor cannot change a published post they created', async () => {
+  const contributor = await signIn('contrib@test', 'contrib-password');
+  const admin = await signIn('admin@test', 'admin-password');
+  const path = 'content/events/reviewed.json';
+  const save = (token, operation, status, sha) => call('/contents', {
+    token, method: 'POST', body: { branch: 'main', message: operation, files: [{ operation, path, sha, content: b64(JSON.stringify({ status })) }] },
+  });
+  const draft = await save(contributor, 'create', 'pending');
+  assert.equal(draft.status, 201);
+  const post = await save(admin, 'update', 'published', draft.data.files[0].sha);
+  assert.equal(post.status, 201);
+  const sha = post.data.files[0].sha;
+  assert.equal((await save(contributor, 'update', 'draft', sha)).status, 403);
+  assert.equal((await save(contributor, 'delete', 'published', sha)).status, 403);
+});
+
+test('a reused post path belongs to the author who created the current post', async () => {
+  const admin = await signIn('admin@test', 'admin-password');
+  const users = await call(`${ORIGIN}/api/werft/users`, {
+    token: admin, method: 'POST', body: { email: 'second-author@test', password: 'second-password', role: 'author' },
+  });
+  assert.equal(users.status, 200);
+  const first = await signIn('author@test', 'author-password');
+  const second = await signIn('second-author@test', 'second-password');
+  const path = 'content/events/reused.json';
+  const save = (token, operation, title, sha) => call('/contents', {
+    token, method: 'POST', body: { branch: 'main', message: operation, files: [{ operation, path, sha, content: b64(JSON.stringify({ title })) }] },
+  });
+  const original = await save(first, 'create', 'First');
+  assert.equal(original.status, 201);
+  assert.equal((await save(admin, 'delete', '', original.data.files[0].sha)).status, 201);
+  const replacement = await save(second, 'create', 'Second');
+  assert.equal(replacement.status, 201);
+  const edited = await save(admin, 'update', 'Reviewed', replacement.data.files[0].sha);
+  assert.equal(edited.status, 201);
+  const sha = edited.data.files[0].sha;
+  assert.equal((await save(second, 'update', 'Updated', sha)).status, 201);
+  assert.equal((await save(first, 'update', 'Old author')).status, 403);
+});
+
 test('rejects oversized media on create and update and rejects mismatched media', async () => {
   const token = await signIn('admin@test', 'admin-password');
   const path = 'assets/img/limited.pdf';
