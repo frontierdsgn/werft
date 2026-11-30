@@ -243,6 +243,73 @@ function site(t, { content = {}, config = '', theme = '' } = {}) {
 }
 const werft = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 
+function checkRedirects(t, rules, options = {}) {
+  const redirects = rules.map(([from, to]) => ({ from, to, status: 301 }));
+  const root = site(t, {
+    ...options,
+    content: { ...options.content, 'content/settings/redirects.json': JSON.stringify({ redirects }) },
+  });
+  return werft('check', root, '--strict');
+}
+
+test('werft check rejects a redirect loop', (t) => {
+  const result = checkRedirects(t, [['/one', '/two'], ['/two', '/one']]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /error broken-link: the redirect from \/one leads in a loop at \/one\n  at _redirects:1:1/);
+});
+
+test('werft check reports the missing destination of a redirect chain', (t) => {
+  const result = checkRedirects(t, [['/one', '/two'], ['/two', '/missing']]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /error broken-link: the redirect from \/one leads to \/missing, which is not in the build\n  at _redirects:1:1/);
+});
+
+test('werft check accepts redirect chains to pages, the gateway, and pattern redirects', (t) => {
+  const result = checkRedirects(t, [
+    ['/one', '/two'], ['/two', '/index.html'],
+    ['/three', '/four'], ['/four', '/api/werft/session'],
+    ['/five', '/old/article'], ['/old/*', '/new/:splat'],
+    ['/six/', '/seven'], ['/seven', 'https://example.com/'],
+    ['/eight', '/six/'],
+    ['/nine', '/ten/'], ['/ten', '/index.html'],
+  ]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test('werft check accepts case-changing redirects to a clean page', (t) => {
+  const result = checkRedirects(t, [
+    ['/Impressum.html', '/impressum.html'],
+    ['/Impressum/', '/impressum/'],
+    ['/impressum', '/impressum/'],
+  ], {
+    config: ", urls: 'clean'",
+    content: { 'content/pages/impressum.json': JSON.stringify({ title: 'Impressum', sections: [] }) },
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test('werft check follows wildcard and placeholder sources with fixed destinations', (t) => {
+  const result = checkRedirects(t, [
+    ['/blog/*', '/blog/'],
+    ['/news/:slug', '/news/neu'],
+  ]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /redirect from \/blog\/\* leads in a loop/);
+  assert.match(result.stdout, /redirect from \/news\/:slug leads in a loop/);
+});
+
+test('werft check uses the first matching redirect rule', (t) => {
+  const result = checkRedirects(t, [
+    ['/entry', '/old/article'],
+    ['/old/*', '/index.html'],
+    ['/old/article', '/entry'],
+    ['/old/article', '/missing'],
+  ]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /redirect from \/old\/article leads to \/missing/);
+  assert.doesNotMatch(result.stdout, /leads in a loop/);
+});
+
 test('werft check reports removed blocks and incompatible fields across the stored content', (t) => {
   const root = site(t, {
     config: ", content: 'copy', languages: ['de', 'en']",
