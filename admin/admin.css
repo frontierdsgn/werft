@@ -108,7 +108,8 @@ kbd{font:11px/1 ui-monospace,monospace;color:var(--ve-muted);border:1px solid va
 
 /* ---- Sidebar: a drawer over the page ---- */
 #ve-side{position:fixed;left:0;top:var(--ve-top-h);bottom:0;width:304px;z-index:40;display:flex;flex-direction:column;background:var(--ve-chrome);border-right:1px solid var(--ve-line);box-shadow:var(--ve-shadow-l);transform:translateX(-100%);visibility:hidden;transition:transform .2s ease,visibility .2s;min-height:0}
-#ve-app[data-side=open] #ve-side{transform:none;visibility:visible}
+/* Visible at once when opening (so it takes the focus), hidden only once it has slid away. */
+#ve-app[data-side=open] #ve-side{transform:none;visibility:visible;transition:transform .2s ease}
 #ve-scrim{position:fixed;inset:var(--ve-top-h) 0 0 0;background:rgba(0,0,0,.4);z-index:35}
 #ve-side>header{padding:14px 18px 6px;display:flex;flex-direction:column}
 #ve-side>header strong{font-size:15px;line-height:1.3}
