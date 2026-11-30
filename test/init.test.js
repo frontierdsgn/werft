@@ -62,6 +62,7 @@ test('werft init creates a working site that passes werft check --strict, builds
   assert.equal(sitePkg.scripts.build, 'werft build');
   assert.equal(sitePkg.scripts.gate, 'werft check');
   assert.equal(sitePkg.dependencies.werft, `npm:${pkg.name}@^${pkg.version}`);
+  assert.match(sitePkg.devDependencies.wrangler, /^\^\d+\.\d+\.\d+$/);
 
   const workflow = fs.readFileSync(path.join(site, '.github/workflows/gate.yml'), 'utf8');
   assert.match(workflow, /npm run gate/);
@@ -153,6 +154,7 @@ test('werft init derives a default project name from the directory and rejects i
   const dir = path.join(tmp, 'Neue Seite 01!');
   const ok = runCli(['init', dir], tmp);
   assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(ok.stdout.includes(`cd '${dir}' && npm install && npm run gate`), 'quotes target directory with spaces/shell characters');
   const sitePkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
   assert.equal(sitePkg.name, 'neue-seite-01');
   const workflow = fs.readFileSync(path.join(dir, '.github/workflows/gate.yml'), 'utf8');

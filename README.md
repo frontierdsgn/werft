@@ -468,7 +468,7 @@ show every part.
 ## Usage
 
 ```sh
-npx werft init [dir] [--project <name>]
+npx @frontierdsgn/werft init [dir] [--project <name>]
                                # write a working site skeleton without overwriting files
 npx werft build [dir]          # build into the site's output directory
 npx werft check [dir] [--strict]
