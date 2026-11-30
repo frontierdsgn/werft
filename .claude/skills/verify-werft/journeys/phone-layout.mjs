@@ -8,7 +8,7 @@ import { journey, expect } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'phone-layout');
 const stamp = Date.now().toString(36);
-const heading = `Handy ${stamp}`;
+const heading = `Willkommen Handy ${stamp}`;
 const wait = { timeout: 15000 };
 const bar = j.page.getByRole('toolbar', { name: 'Inhalt, Vorschau und Speichern' });
 // Buttons, fields and summaries on screen below 44 px, and sideways scrolling.
