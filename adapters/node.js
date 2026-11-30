@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_SAVE_BYTES, mediaType } from '../lib/media.js';
 import { buildToDisk, loadSite } from '../lib/node.js';
+import { splatPattern } from '../lib/redirects.js';
 import { createGateway, gatewaySite } from '../gateway/core.js';
 import { MAX_FORM_BYTES } from '../gateway/submissions.js';
 import { gitStorage } from '../gateway/storage/git.js';
@@ -173,7 +174,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
       url.pathname = target.pathname.replace(/^\/+/, '/');
       url.search = target.search;
       if (live && live.handle(req, res, url.pathname)) return;
-      if (url.pathname.startsWith('/api/werft')) {
+      if (url.pathname === '/api/werft' || url.pathname.startsWith('/api/werft/')) {
         const form = url.pathname.startsWith('/api/werft/forms/');
         const request = await toRequest(req, url, form ? MAX_FORM_BYTES : MAX_SAVE_BYTES);
         if (!request) {
@@ -185,8 +186,13 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
         const response = await gateway(request, { address: req.socket.remoteAddress, origin: localOrigin() });
         return send(res, response ?? new Response('Not found', { status: 404 }));
       }
-      const redirect = (await redirects()).find((r) => r.from === url.pathname);
-      if (redirect) { res.writeHead(redirect.status ?? 301, { location: redirect.to }); return res.end(); }
+      for (const { from, to, status } of await redirects()) {
+        const splat = from.includes('*') ? new RegExp(splatPattern(from)).exec(url.pathname)?.[1] : undefined;
+        if (from !== url.pathname && splat === undefined) continue;
+        const location = splat === undefined ? to : to.replace(':splat', () => splat);
+        res.writeHead(status ?? 301, { location: to.startsWith('/') && !to.startsWith('//') ? location.replace(/^\/+/, '/') : location });
+        return res.end();
+      }
       const inject = live ? live.injector(render.site.admin === false ? null : path.join(outDir, render.site.admin ?? 'admin')) : undefined;
       if (await serveFile(res, outDir, url.pathname, 200, inject)) return;
       if (await serveNotFound(res, outDir, url.pathname, inject)) return;
@@ -204,8 +210,8 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
     }
   });
   await new Promise((resolve) => server.listen(port, host, resolve));
-  const url = `http://${host}:${server.address().port}`;
-  const timer = tickMinutes > 0 && setInterval(() => gateway(new Request(`${url}/api/werft/tick?key=${tickKey}`), { origin: localOrigin() }).catch(() => {}), tickMinutes * 60000);
+  const url = `http://${host.includes(':') ? `[${host}]` : host}:${server.address().port}`;
+  const timer = tickMinutes > 0 && setInterval(() => gateway(new Request(`${listeningOrigin()}/api/werft/tick?key=${tickKey}`), { origin: localOrigin() }).catch(() => {}), tickMinutes * 60000);
   return {
     server, rebuild, url,
     async close() {
