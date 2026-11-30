@@ -123,6 +123,11 @@ const commands = {
       const failed = errors + (args.includes('--strict') ? warnings : 0);
       printSummary(errors, warnings, pages, files.length);
       if (failed) process.exitCode = 1;
+    } catch (error) {
+      if (error.code !== 'WERFT_BUILD_CONTENT') throw error;
+      console.error(error.message);
+      printSummary(1, contentFindings.length, 0, 0);
+      process.exitCode = 1;
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });
     }

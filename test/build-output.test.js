@@ -123,3 +123,39 @@ test('publish refuses the source and folders without a build', async (t) => {
   }
   await site.intact();
 });
+
+test('build and check reject entries with the same normalized output path', async (t) => {
+  const { root, run } = await makeSite(t);
+  await fs.writeFile(path.join(root, 'theme/index.js'), [
+    'const render = (page, ctx) => ctx.html`<title>${page.title}</title>`;',
+    'export default { blocks: {}, renderPage: render, renderPost: render,',
+    '  postType: { name: "news", fields: [{ name: "title", widget: "string" }],',
+    '    url: (post) => post.slug === "a" ? "news/same.html" : "news//same.html" } };',
+  ].join('\n'));
+  await fs.mkdir(path.join(root, 'content/news'));
+  for (const slug of ['a', 'b']) await fs.writeFile(path.join(root, 'content/news', `${slug}.json`), '{"title":"News"}');
+  for (const command of ['build', 'check']) {
+    const result = run(command);
+    assert.equal(result.status, 1, result.stdout || result.stderr);
+    assert.match(result.stderr, /werft: the post "a" and the post "b" would both be written/);
+  }
+  await assert.rejects(fs.stat(path.join(root, '_site')), { code: 'ENOENT' });
+});
+
+test('build and check reject dot-only page slugs before writing output', async (t) => {
+  const site = await makeSite(t);
+  for (const slug of ['.', '..']) {
+    const page = path.join(site.root, 'content/pages', `${slug}.json`);
+    const source = '{"title":"Invalid","status":"published"}';
+    await fs.writeFile(page, source);
+    for (const command of ['build', 'check']) {
+      const result = site.run(command);
+      assert.equal(result.status, 1, result.stderr || result.stdout);
+      assert.match(result.stderr, /werft: invalid slug/);
+    }
+    await assert.rejects(fs.stat(path.join(site.root, '_site')), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(page, 'utf8'), source);
+    await site.intact();
+    await fs.unlink(page);
+  }
+});
