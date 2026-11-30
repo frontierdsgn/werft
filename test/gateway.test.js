@@ -1,6 +1,6 @@
 // Gateway contract: sign-in, the file API the editor uses, conflicts and role checks, against
 // each storage: a throwaway git repository and an in-memory GitHub.
-import { test, describe, before } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -38,9 +38,15 @@ async function repoFiles() {
   };
 }
 
+const temporaryRoots = [];
+after(() => {
+  for (const root of temporaryRoots) fs.rmSync(root, { recursive: true, force: true });
+});
+
 const storages = {
   async git(files, site = 'site') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-gw-'));
+    temporaryRoots.push(root);
     for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); }
     const git = (...args) => execFileSync('git', args, { cwd: root, env: { ...process.env, GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'admin@test', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'admin@test' } });
     git('init', '--quiet', '-b', 'main');
@@ -48,7 +54,7 @@ const storages = {
     git('commit', '--quiet', '-m', 'init');
     // Whether a commit the branch leads to has a file with this text.
     const reachable = (branch, text) => { try { return git('log', '-p', '--format=', branch, '--').toString().includes(text); } catch { return false; } };
-    return { storage: await gitStorage(path.join(root, site)), outside: () => fs.readFileSync(path.join(root, 'outside.txt'), 'utf8'), working: (rel) => (fs.existsSync(path.join(root, 'site', rel)) ? fs.readFileSync(path.join(root, 'site', rel), 'utf8') : null), reachable };
+    return { root, git, storage: await gitStorage(path.join(root, site)), outside: () => fs.readFileSync(path.join(root, 'outside.txt'), 'utf8'), working: (rel) => (fs.existsSync(path.join(root, 'site', rel)) ? fs.readFileSync(path.join(root, 'site', rel), 'utf8') : null), reachable };
   },
   async github(files) {
     const hub = fakeGitHub();
@@ -153,6 +159,51 @@ test('allows a source path only on updates and requires its current SHA', async 
   assert.equal((await save({ operation: 'update', sha: 'stale' })).status, 409);
   assert.equal(store.working(from_path), Buffer.from(source.content, 'base64').toString());
   assert.equal(store.working(path) ?? null, null);
+});
+
+test('rejects invalid commit messages and path segments before saving', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const save = (files, message) => call('/contents', { token, method: 'POST', body: { files, message } });
+  const file = { operation: 'create', path: 'example.txt', content: b64('hello') };
+  for (const message of ['', ' ', 'bad\0message']) assert.equal((await save([file], message)).status, 422);
+  assert.equal((await save([{ ...file, path: 'é'.repeat(128) }])).status, 422);
+  assert.equal(store.working(file.path) ?? null, null);
+});
+
+test('local git refuses ignored paths and rolls back failed saves', { skip: kind !== 'git' }, async () => {
+  const local = await setup({ ...await repoFiles(), '.gitignore': 'site/ignored.txt\n' });
+  const handler = createGateway({ storage: local.storage, secret: 'x'.repeat(32), site: { contentDir: 'content' } });
+  const post = (url, body, token) => handler(new Request(url, {
+    method: 'POST', headers: token ? { authorization: `token ${token}` } : {}, body: JSON.stringify(body),
+  }));
+  const { access_token } = await (await post(`${ORIGIN}/api/werft/session`, { email: 'admin@test', password: 'admin-password' })).json();
+  const head = await local.storage.head('main');
+  const old = 'content/pages/index.json';
+  const { sha } = (await local.storage.tree(head.sha)).find((f) => f.path === old);
+  const added = { operation: 'create', path: 'added/nested/file.txt', content: b64('new') };
+  const removed = { operation: 'delete', path: old, sha };
+  const save = (...files) => post(`${API}/contents`, { files }, access_token);
+  const assertClean = async () => {
+    assert.equal(local.git('status', '--porcelain').toString(), '');
+    assert.equal(await local.storage.head('main').then((h) => h.sha), head.sha);
+    assert.ok(local.working(old));
+    assert.ok(!fs.existsSync(path.join(local.root, 'site/added')));
+  };
+  assert.equal((await save(added, { ...added, path: 'ignored.txt' })).status, 422);
+  assert.ok(!local.working('ignored.txt'));
+  await assertClean();
+  fs.mkdirSync(path.join(local.root, 'site/leftover'));
+  assert.equal((await save(added, removed, { ...added, path: 'leftover' })).status, 500);
+  await assertClean();
+  const hook = path.join(local.root, '.git/hooks/pre-commit');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.equal((await save(added, removed)).status, 500);
+  await assertClean();
+  fs.unlinkSync(hook);
+  assert.equal((await save(added)).status, 201);
+  const addedBlob = (await local.storage.tree((await local.storage.head('main')).sha)).find((f) => f.path === added.path);
+  assert.equal((await save({ operation: 'delete', path: added.path, sha: addedBlob.sha })).status, 201);
+  assert.ok(!fs.existsSync(path.join(local.root, 'site/added')));
 });
 
 test('accepts an unchanged save', async () => {

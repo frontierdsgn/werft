@@ -524,12 +524,17 @@ export function createGateway(options) {
     }
     if (!await forms.validSettings(changes, files.map((f) => f.path), head.sha)) return error(422, t('submissions.mailRequired'));
     if (!changes.length) return error(422, 'No changes.');
-    const message = String(body.message ?? 'Update content').slice(0, 2000);
+    const requestedMessage = body.message === undefined ? 'Update content' : body.message;
+    if (typeof requestedMessage !== 'string' || !requestedMessage.trim() || /[\u0000-\u001f\u007f-\u009f]/.test(requestedMessage)) {
+      return error(422, t('save.invalidMessage'));
+    }
+    const message = requestedMessage.slice(0, 2000);
     let result;
     try {
       result = await storage.commit({ branch, parent: head.sha, message, author: { name: user.name ?? user.email, email: user.email }, changes });
     } catch (e) {
       if (e.status === 409) return error(409, t('conflict.save'));
+      if (e.ignoredPath) return invalidPath(t, e.ignoredPath);
       throw e;
     }
     await onCommit?.({ ...result, message, author: user.email, paths: changes.map((c) => c.path) });
