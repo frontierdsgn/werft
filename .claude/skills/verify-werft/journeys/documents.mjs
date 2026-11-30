@@ -68,7 +68,8 @@ try {
     await page.getByRole('group', { name: 'Abschnitte' }).getByText('Download', { exact: true }).click();
     await page.getByRole('group', { name: 'Dokument' }).getByRole('button', { name: 'Datei wählen' }).click();
     const picker = page.getByRole('dialog', { name: 'Datei wählen' });
-    assert.equal(await picker.locator('input[type=file]').getAttribute('accept'), '.pdf');
+    // The picker's own upload; the camera's input beside it is for images on a phone.
+    assert.equal(await picker.locator('.ve-upload:not(.ve-camera) input[type=file]').getAttribute('accept'), '.pdf');
     await picker.getByRole('button', { name: original.name }).click();
     const linkText = page.getByRole('textbox', { name: 'Linktext' });
     assert.equal(await linkText.inputValue(), '');

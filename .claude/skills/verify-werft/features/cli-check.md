@@ -22,14 +22,15 @@ Preconditions:
 - Doctor all `ok`; the site's git is clean.
 
 - **Clean.** Run `werft check .` in the run's site. Exit 0.
-- **Break.** Add a menu item `{ "label": "Fehlt", "url": "fehlt.html" }` to `content/settings/menus.json` and run `werft check .`. Exit 1; stdout has `error broken-link: "fehlt.html"` and `written in content/settings/menus.json`.
-- **Output untouched.** `_site/index.html` has no `fehlt.html`.
-- **Restore.** Write the menu back; `werft check .` exits 0 and `git status --porcelain` is empty.
-- **Proof.** `check-clean.json`, `check-broken.json`, `check-restored.json` (command, status, stdout, stderr). Run: `node journeys/cli-check.mjs "$RUN"`.
+- **Break.** In a copy of the site (beside the run's site, without `.git`), add a menu item `{ "label": "Fehlt", "url": "fehlt.html" }` to `content/settings/menus.json` and run `werft check .` there. Exit 1; stdout has `error broken-link: "fehlt.html"` and `written in content/settings/menus.json`.
+- **Output untouched.** The copy's `_site` holds the same files with the same content as before the check, none with `fehlt.html`.
+- **Restore.** The copy is removed; `werft check .` in the run's site exits 0 and `git status --porcelain` is empty.
+- **Proof.** `check-clean.json`, `check-broken.json`, `check-restored.json` (command, status, stdout, stderr), `output-files.txt`. Run: `node journeys/cli-check.mjs "$RUN"`.
 
 ## Gotchas
 
-- The menu edit is on disk, not committed: the running `werft dev` does not rebuild for it, and the
-  journey restores the file even when a step fails.
+- The broken menu goes into a copy of the site: the running `werft dev` rebuilds the run's site on
+  every file change (dev-reload), so its own `_site` would show the broken link whatever `werft check`
+  does.
 - One broken menu link appears once per page that renders the menu (relative addresses differ per
   folder: `fehlt.html`, `../fehlt.html`).

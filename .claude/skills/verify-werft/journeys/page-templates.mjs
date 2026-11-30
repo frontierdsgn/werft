@@ -87,6 +87,8 @@ export default theme;
   await j.step('the form picker offers only an allowed section before the fixed closing section', async (page) => {
     expect(await page.getByRole('menuitem', { name: /^Entfernen: Text/ }).isEnabled(), 'the middle section cannot be removed');
     expect(await page.getByRole('menuitem', { name: /^Duplizieren: Text/ }).isEnabled(), 'the middle section cannot be duplicated');
+    await page.keyboard.press('Escape');
+    await page.getByRole('menu').waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Abschnitt vor „Schluss“ hinzufügen' }).click();
     const cards = dialog.locator('.ve-section-card');
     expect((await cards.count()) === 1, 'the form picker offers a disallowed section');

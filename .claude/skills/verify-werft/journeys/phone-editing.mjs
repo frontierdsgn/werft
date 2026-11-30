@@ -146,7 +146,8 @@ async function measureScreen(page, label, { checkTouchTargets = false, extraSele
     if (doTouch) {
       const els = [...document.querySelectorAll('button, a[href], summary, label.ve-upload, input:not([type=file]):not([type=checkbox]):not([type=radio]), select, textarea')];
       for (const el of els) {
-        if (el.closest('[hidden]') || el.offsetParent === null) continue;
+        // Links inside a text being edited are words of the text, not targets.
+        if (el.closest('[hidden], [contenteditable]') || el.offsetParent === null) continue;
         const style = getComputedStyle(el);
         if (style.visibility === 'hidden' || style.display === 'none') continue;
         const r = el.getBoundingClientRect();
