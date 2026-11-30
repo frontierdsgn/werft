@@ -30,7 +30,7 @@ async function serveCommand(dev) {
   }
   const port = Number(option('port') ?? process.env.PORT ?? 8787);
   const host = option('host') ?? (dev ? '127.0.0.1' : '0.0.0.0');
-  const { url } = await serve({ dir: positional[0] ?? '.', port, host, secret, branch: option('branch'), tickMinutes: dev ? 0 : 5, mail: dev ? 'log' : undefined, dev });
+  const { url } = await serve({ dir: positional[0] ?? '.', out: option('out'), port, host, secret, branch: option('branch'), tickMinutes: dev ? 0 : 5, mail: dev ? 'log' : undefined, dev });
   console.log(`Site:  ${url}/\nAdmin: ${url}/admin/`);
   if (dev && !process.env.WERFT_SECRET) console.log('Sessions end when this server stops (no WERFT_SECRET set).');
 }
@@ -215,8 +215,8 @@ const commands = {
   build [dir] [--out dir] [--now iso-date]   Build the site
   check [dir] [--strict] [--now iso-date]     Check content, build and check links, media, alt texts (--strict: warnings fail)
   smoke [dir]                                Check gateway sign-in, saving and form submissions on a temporary copy
-  dev [dir] [--port 8787]                     Local server: site, /admin and gateway on this git checkout
-  serve [dir] [--port] [--host]               Same for production; needs WERFT_SECRET, publishes scheduled entries
+  dev [dir] [--port 8787] [--out dir]         Local server: site, /admin and gateway on this git checkout
+  serve [dir] [--port] [--host] [--out dir]   Same for production; needs WERFT_SECRET, publishes scheduled entries
   user list|add|set|remove [email] [dir]      Manage .werft/users.json (--role, --name, --password)
   publish [dir]                               Send the build to werft-publish.php (WERFT_PUBLISH_URL, WERFT_PUBLISH_SECRET)
   secret                                      Print a new random secret

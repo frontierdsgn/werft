@@ -2,10 +2,12 @@
 // the no-overwrite contract.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -174,3 +176,42 @@ test('werft init derives a default project name from the directory and rejects i
     assert.ok(!fs.existsSync(badDir), 'invalid --project must not create files');
   }
 });
+
+for (const command of ['dev', 'serve']) {
+  test(`werft ${command} builds and serves from --out`, async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-serve-out-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const site = path.join(tmp, 'site');
+    const init = runCli(['init', site, '--project', 'serve-out'], tmp);
+    assert.equal(init.status, 0, init.stderr);
+    linkWerft(site);
+    execFileSync('git', ['init', '--quiet'], { cwd: site });
+
+    const child = spawn(process.execPath, [cli, command, site, '--host', '127.0.0.1', '--port', '0', '--out', 'custom-build'], {
+      cwd: tmp,
+      env: { ...process.env, WERFT_SECRET: 'test-secret'.repeat(3) },
+      stdio: ['ignore', 'pipe', 'inherit'],
+      timeout: 15_000,
+    });
+    const closed = once(child, 'close');
+    const lines = createInterface({ input: child.stdout });
+    try {
+      let url;
+      for await (const line of lines) {
+        url = line.match(/^Site:  (http:\/\/127\.0\.0\.1:\d+\/)$/)?.[1];
+        if (url) break;
+      }
+      assert.ok(url, 'server did not print its listening URL');
+      const html = fs.readFileSync(path.join(site, 'custom-build/index.html'), 'utf8');
+      assert.match(html, /<title>Start<\/title>/);
+      assert.ok(!fs.existsSync(path.join(site, '_site')));
+      const response = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+      assert.equal(response.status, 200);
+      assert.match(await response.text(), /<title>Start<\/title>/);
+    } finally {
+      lines.close();
+      child.kill();
+      await closed;
+    }
+  });
+}
