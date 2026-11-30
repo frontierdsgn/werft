@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,11 +20,52 @@ before(async () => {
   write('content/pages/index.json', '{"title":"Start","status":"published"}\n');
   write('content/pages/404.json', '{"title":"Nicht gefunden","status":"published"}\n');
   write('content/pages/kontakt.json', '{"title":"Kontakt","status":"published"}\n');
+  write('content/settings/site.json', '{"url":"https://real-site.example"}\n');
+  write('content/forms/contact.json', '{"receive":true}\n');
   write('_site-secret/secret.txt', 'secret');
   execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: root });
-  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@test', 'commit', '--quiet', '--allow-empty', '-m', 'init'], { cwd: root });
+  execFileSync('git', ['add', 'content'], { cwd: root });
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@test', 'commit', '--quiet', '-m', 'init'], { cwd: root });
   ({ server } = await serve({ dir: root, port: 0, secret: 'x'.repeat(32), log: () => {} }));
   base = `http://127.0.0.1:${server.address().port}`;
+});
+
+function request(path, { method = 'GET', headers = {}, chunks = [] } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(base, { path, method, headers }, (res) => {
+      res.resume();
+      resolve(res);
+    });
+    req.on('error', reject);
+    for (const chunk of chunks) req.write(chunk);
+    req.end();
+  });
+}
+
+test('form redirects use the configured site origin despite a foreign Host and referer', async () => {
+  const res = await request('/api/werft/forms/contact', {
+    method: 'POST', headers: { host: 'other.example', referer: 'http://other.example/landing', 'content-type': 'application/x-www-form-urlencoded' },
+    chunks: ['_redirect=/thanks&message=hi'],
+  });
+  assert.deepEqual([res.statusCode, res.headers.location], [303, 'https://real-site.example/thanks']);
+});
+
+test('a directory redirect keeps a single leading slash after normalizing the path', async () => {
+  const res = await request('/a/..//admin');
+  assert.deepEqual([res.statusCode, res.headers.location], [301, '/admin/']);
+});
+
+test('limits chunked forms and saves while reading from the socket', async () => {
+  const form = await request('/api/werft/forms/contact', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    chunks: ['message=hi&_ignored=', 'x'.repeat(64 * 1024)],
+  });
+  assert.equal(form.statusCode, 413);
+  const save = await request('/api/werft/api/v1/repos/werft/site/contents', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    chunks: Array(37).fill(Buffer.alloc(1024 * 1024, 32)),
+  });
+  assert.equal(save.statusCode, 413);
 });
 after(() => {
   server?.close();

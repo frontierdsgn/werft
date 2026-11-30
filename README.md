@@ -1106,7 +1106,7 @@ can also delete an unused file directly. Authors can upload files and contributo
 existing files for their own posts. Uploads must start with the signature for their format. The
 limit is 25 MiB for new files per save, measured after any image resizing. A site can set
 `mediaMaxBytes` in `werft.config.js` to a lower per-file limit in bytes. The gateway rejects save
-requests with a declared size over 36 MiB, including base64 and content overhead.
+requests with a body over 36 MiB, including base64 and content overhead.
 
 Themes declare a field such as `fields.file('download', 'Download', { accept: '.pdf' })`. The
 optional `accept` string matches extensions, MIME types or groups such as `video/*`, separated by
@@ -1508,14 +1508,15 @@ form: {
 ```
 
 - The body is urlencoded, multipart (files are dropped) or JSON; repeated names become lists. At
-  most 50 fields and 20,000 characters; fields whose name starts with `_` are not stored.
+  most 64 KiB per request, 50 fields and 20,000 characters; fields whose name starts with `_` are not stored.
 - A filled-in `_gotcha` gets the normal reply and stores nothing.
 - A plain form post gets a short thank-you page with a link back, or a redirect to `_redirect` (a
   path such as `/danke.html`, without spaces or control characters) on the site the form was on.
   The page the form was on (its referer) counts only on the gateway's own host or the host of the
   site setting `url`; a post from anywhere else is sent to that path on the `url` (else on the
   gateway's host) and gets no link back, so the site's domain cannot redirect to another site.
-  On PHP web space, set `url` to the public address. A request with `Accept: application/json` gets
+  The Node gateway uses its listening address as its own origin. On PHP web space or behind a
+  Node reverse proxy, set `url` to the public address. A request with `Accept: application/json` gets
   `{ "ok": true }` or `{ "message": … }` with the status.
 - The thank-you page and the messages are in the language of the page the form was on: the field
   `_lang` if it names one of the site's [languages](#languages), else a folder of the page's address

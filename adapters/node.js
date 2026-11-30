@@ -4,9 +4,10 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { mediaType } from '../lib/media.js';
+import { MAX_SAVE_BYTES, mediaType } from '../lib/media.js';
 import { buildToDisk, loadSite } from '../lib/node.js';
 import { createGateway, gatewaySite } from '../gateway/core.js';
+import { MAX_FORM_BYTES } from '../gateway/submissions.js';
 import { gitStorage } from '../gateway/storage/git.js';
 import { mailFromEnv } from '../gateway/mail.js';
 import { smtpFromEnv } from '../gateway/mail-smtp.js';
@@ -14,11 +15,18 @@ import { devReload } from './dev.js';
 
 const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', xml: 'application/xml', woff2: 'font/woff2', map: 'application/json', webmanifest: 'application/manifest+json' };
 
-async function toRequest(req, origin) {
+async function toRequest(req, url, limit) {
+  if (Number(req.headers['content-length']) > limit) return null;
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let size = 0;
+  // Leave the socket open on early return so the server can send the 413.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
-  return new Request(new URL(req.url, origin), { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
+  return new Request(url, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
 }
 
 async function send(res, response) {
@@ -151,19 +159,30 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
 
   // Links in e-mails lead to the listening address on werft dev; otherwise (werft serve, behind
   // a proxy) to the site setting url, never to a Host header someone sent.
-  const localOrigin = () => {
-    if (!dev) return undefined;
+  const listeningOrigin = () => {
     const own = ['0.0.0.0', '::'].includes(host) ? 'localhost' : host;
     return `http://${own.includes(':') ? `[${own}]` : own}:${server.address().port}`;
   };
+  const localOrigin = () => dev ? listeningOrigin() : undefined;
 
   const server = http.createServer(async (req, res) => {
     try {
-      const origin = `http://${req.headers.host ?? `${host}:${server.address().port}`}`;
-      const url = new URL(req.url, origin);
+      const origin = listeningOrigin();
+      const target = new URL(req.url.startsWith('/') ? origin + req.url : req.url, origin);
+      const url = new URL(origin);
+      url.pathname = target.pathname.replace(/^\/+/, '/');
+      url.search = target.search;
       if (live && live.handle(req, res, url.pathname)) return;
       if (url.pathname.startsWith('/api/werft')) {
-        const response = await gateway(await toRequest(req, origin), { address: req.socket.remoteAddress, origin: localOrigin() });
+        const form = url.pathname.startsWith('/api/werft/forms/');
+        const request = await toRequest(req, url, form ? MAX_FORM_BYTES : MAX_SAVE_BYTES);
+        if (!request) {
+          const message = form ? 'Die Nachricht ist zu lang.' : 'Die Anfrage ist zu groß.';
+          const json = !form || (req.headers.accept ?? '').includes('application/json');
+          res.writeHead(413, { connection: 'close', 'content-type': json ? TYPES.json : 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+          return res.end(json ? JSON.stringify({ message }) : message);
+        }
+        const response = await gateway(request, { address: req.socket.remoteAddress, origin: localOrigin() });
         return send(res, response ?? new Response('Not found', { status: 404 }));
       }
       const redirect = (await redirects()).find((r) => r.from === url.pathname);

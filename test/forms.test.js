@@ -36,8 +36,26 @@ function site(settings = { title: 'Salon', url: 'https://www.salon.example/' }) 
   const gateway = createGateway({ storage: githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', api: hub.api, fetch: hub.fetch }), secret: 'x'.repeat(32), site: { name: 'Salon', contentDir: 'content' } });
   const send = (form, fields, headers = {}) => gateway(new Request(`https://salon.pages.dev/api/werft/forms/${form}`, { method: 'POST', headers, body: new URLSearchParams(fields) }));
   const stored = () => (hub.history('werft-submissions') ? [...hub.history('werft-submissions')].join('\n') : '');
-  return { send, stored };
+  return { gateway, send, stored };
 }
+
+test('rejects a form body stream over 64 KiB without a declared length', async () => {
+  const { gateway, stored } = site();
+  const body = new ReadableStream({
+    start(controller) {
+      const encode = new TextEncoder();
+      controller.enqueue(encode.encode('email=v%40example.org&_ignored='));
+      controller.enqueue(encode.encode('x'.repeat(64 * 1024)));
+      controller.close();
+    },
+  });
+  const response = await gateway(new Request('https://salon.pages.dev/api/werft/forms/anfrage', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+    body, duplex: 'half',
+  }));
+  assert.equal(response.status, 413);
+  assert.equal(stored(), '');
+});
 
 test('a form takes submissions only when it says so', async () => {
   const { send, stored } = site();
