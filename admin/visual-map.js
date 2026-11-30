@@ -136,10 +136,14 @@ const RAW_TEXT = new Set(['title', 'textarea', 'script', 'style', 'option', 'nos
 // The text of an element as stored: line breaks become newlines.
 export function textOf(node) {
   let out = '';
+  let afterBlock = false;
   for (const child of node.childNodes) {
-    if (child.nodeType === 3) out += child.data;
-    else if (child.localName === 'br') out += '\n';
-    else if (child.nodeType === 1) out += textOf(child);
+    if (child.nodeType !== 3 && child.nodeType !== 1) continue;
+    const block = BLOCK.has(child.localName);
+    const text = child.nodeType === 3 ? child.data : child.localName === 'br' ? '\n' : textOf(child);
+    if ((block || afterBlock) && out && !out.endsWith('\n') && (text !== '\n' || block)) out += '\n';
+    out += text;
+    afterBlock = block;
   }
   return out;
 }

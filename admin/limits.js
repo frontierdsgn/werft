@@ -88,7 +88,7 @@ export function collectSaveErrors(entries, validateFields) {
   for (const entry of entries) {
     if (!entry.fields || entry.data == null) continue;
     validateFields(entry.data, entry.fields, (fieldPath, message, detail) => {
-      if (detail?.severity === 'warning' || !LIMIT_KINDS.has(detail?.kind)) return;
+      if (!LIMIT_KINDS.has(detail?.kind) || (detail.severity === 'warning' && detail.kind !== 'scheduleOrder')) return;
       errors.push({
         path: entry.path,
         source: entry.source,
@@ -96,7 +96,7 @@ export function collectSaveErrors(entries, validateFields) {
         entry: entry.entryTitle,
         fieldPath: detail.controlPath ?? fieldPath,
         fieldLabel: fieldText(detail.field?.label) || String(fieldPath.at(-1) ?? ''),
-        message: limitMessage(detail, message),
+        message: detail.kind === 'scheduleOrder' ? `${t('status.invalidSchedule')}. ${limitMessage(detail, message)}` : limitMessage(detail, message),
         detail,
       });
     }, { partial: !!entry.partial, embeds: entry.embeds });

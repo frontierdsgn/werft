@@ -265,7 +265,7 @@ function control(field, holder, ctx, path, siblings = []) {
           return;
         }
         validateField(value, definition, report, options);
-        if (scheduleEnd) validateSchedule(holder, field, report, options.path);
+        if (scheduleEnd) validateSchedule(holder, field, (path, message, detail) => report(path, message, { ...detail, severity: 'error' }), options.path);
       } });
       if (scheduleEnd) watch(holder, node, () => update());
       return node;

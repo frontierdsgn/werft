@@ -16,7 +16,7 @@ import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
 import { pageRenderer, editableOn, mapDocument, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
-import { toMarkdown, formatBar, editableAsRich, restoreLinks } from './visual-rich.js';
+import { toMarkdown, trimRichText, formatBar, editableAsRich, restoreLinks } from './visual-rich.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
 import { retargetLink, retargetLinks, mentions, movedRedirects, retargetParents } from './rename.js';
 import { draftKey, collectDraft, changedSince, applyDraft } from './drafts.js';
@@ -79,7 +79,7 @@ const button = (text, title, onClick, className = 've-tool') => {
 
 // ---- Content: every JSON file of the content directory, as stored and as edited ----
 const files = new Map(); // path → { sha, saved: text | null, data: object | null }
-// The last save in this tab and whether it is online: { commit, paths, titles, state, since, reason,
+// The last save in this tab and whether it is online: { commit, titles, state, since, reason,
 // until, tries, timer, busy }.
 let live = null;
 const canon = (data) => JSON.stringify(data);
@@ -91,8 +91,10 @@ function encodeBase64(bytes) {
   return btoa(out);
 }
 
-async function readFiles(paths, ref) {
-  const request = (files) => api(`${REPO}/file-contents?ref=${encodeURIComponent(ref)}`, { method: 'POST', body: { files } });
+async function readFiles(paths, ref, editPermissions = false) {
+  const request = (files) => api(`${REPO}/file-contents?ref=${encodeURIComponent(ref)}${editPermissions ? '&permissions=edit' : ''}`, { method: 'POST', body: { files } });
+  // Ownership checks add storage calls. Keep each restricted-role request small for edge hosts.
+  const batchSize = editPermissions ? 8 : 200;
   const encoder = new TextEncoder();
   const overhead = encoder.encode(JSON.stringify({ files: [] })).length;
   const results = [];
@@ -100,7 +102,7 @@ async function readFiles(paths, ref) {
   let bytes = overhead;
   for (const path of paths) {
     const size = encoder.encode(JSON.stringify(path)).length;
-    if (batch.length && (batch.length === 200 || bytes + size + 1 > 64 * 1024)) {
+    if (batch.length && (batch.length === batchSize || bytes + size + 1 > 64 * 1024)) {
       results.push(...await request(batch));
       batch = [];
       bytes = overhead;
@@ -114,9 +116,9 @@ async function readFiles(paths, ref) {
 
 const { tree, sha: treeRef } = await api(`${REPO}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
 const contentPaths = tree.map((e) => e.path).filter((p) => p.startsWith(`${contentDir}/`) && p.endsWith('.json'));
-for (const f of (await readFiles(contentPaths, treeRef)).filter(Boolean)) {
+for (const f of (await readFiles(contentPaths, treeRef, !can('content') && can('post'))).filter(Boolean)) {
   const text = decodeBase64(f.content);
-  files.set(f.path, { sha: f.sha, saved: canon(JSON.parse(text)), data: JSON.parse(text) });
+  files.set(f.path, { canEdit: f.canEdit, sha: f.sha, saved: canon(JSON.parse(text)), data: JSON.parse(text) });
 }
 const media = await fetch(`${base}_werft/media.json`).then((r) => (r.ok ? r.json() : {}), () => ({}));
 for (const { path, size } of tree) {
@@ -163,6 +165,18 @@ function dataOf(source) {
 }
 // A copy that was not changed is no change.
 const unchangedCopy = (path, f) => f.saved === null && f.data !== null && copies.get(path) === canon(f.data);
+// The gateway supplies the edit decision for existing posts with ownership restrictions.
+function canEditEntry(source) {
+  if (isPost(source)) {
+    if (can('content')) return true;
+    const file = files.get(fileOf(source));
+    return can('post') && (file?.saved === null || file?.canEdit === true);
+  }
+  if (source === 'settings') return !!settingsFile('site');
+  if (source === 'menus') return !!settingsFile('menus');
+  if (source === 'redirects') return can('structure');
+  return can('content');
+}
 // The slugs of a folder (pages, patterns, forms, the post type) in a language. A language shows
 // the default language's patterns and forms it has not translated.
 function slugsIn(folder, l = lang) {
@@ -281,11 +295,15 @@ function sharedNote(source) {
 // ---- Editor state ----
 // What is open comes from the address (#<source>/<lang>; earlier addresses put the view first:
 // #form/<source>), then from the home page.
-const hashParts = decodeURIComponent(location.hash.slice(1)).split('/');
-if (['form', 'visual'].includes(hashParts[0])) hashParts.shift();
-const [hashSource, hashLang] = hashParts;
-const hashOpen = hashSource?.startsWith('post:') && postTypes.length ? `${postKind(postTypes[0].name)}:${hashSource.slice(5)}` : hashSource;
-if (languages.includes(hashLang)) lang = hashLang;
+function readAddress() {
+  const parts = location.hash.slice(1).split('/').map(decodeURLPart);
+  if (['form', 'visual'].includes(parts[0])) parts.shift();
+  const [entry, language] = parts;
+  const source = entry?.startsWith('post:') && postTypes.length ? `${postKind(postTypes[0].name)}:${entry.slice(5)}` : entry;
+  return { source, language: languages.includes(language) ? language : defaultLang };
+}
+const { source: hashOpen, language: hashLang } = readAddress();
+lang = hashLang;
 let current = slugsIn('pages').includes('index') ? 'index' : slugsIn('pages')[0];
 // The page to open when the language has no page yet: the default language's home page, which the
 // panel offers to translate.
@@ -312,9 +330,9 @@ const SHEETS = ['settings', 'menus', 'redirects', 'media', 'submissions', 'users
 const hasCanvas = (source = selection) => !SHEETS.includes(source) && !isTerm(source);
 // Texts are edited on the page where the page is shown beside the panel (not on a phone, whose
 // "Vorschau" shows the page and opens a tapped section in "Inhalt").
-const inlineOn = () => !isPhone() && hasCanvas() && !!model;
+const inlineOn = () => !isPhone() && hasCanvas() && canEditEntry(selection) && !!model;
 // Sections are selected, moved and added on the page while it shows the page that is open.
-const structureOn = () => inlineOn() && selection === `page:${current}`;
+const structureOn = () => can('content') && inlineOn() && selection === `page:${current}`;
 
 // Object identities stay with entries and list items when undo restores a copy.
 const identities = new WeakMap();
@@ -551,7 +569,7 @@ function modeOf(text, entry) {
 function applyMode() {
   doc.documentElement.classList.toggle('ve-editing', inlineOn());
   for (const target of doc.querySelectorAll('[data-werft-image], [data-werft-section]')) {
-    if (inlineOn()) {
+    if (target.hasAttribute('data-werft-image') ? inlineOn() : structureOn()) {
       if (!target.hasAttribute('data-ve-tabindex')) target.dataset.veTabindex = target.getAttribute('tabindex') ?? '';
       target.tabIndex = 0;
     } else if (target.hasAttribute('data-ve-tabindex')) {
@@ -611,17 +629,18 @@ doc.addEventListener('input', (event) => {
   const text = textFor(node);
   const def = schemaAt(text.source, text.path);
   let value;
+  let flatten = false;
   if (active.mode === 'rich') value = toMarkdown(node);
   else {
     value = textOf(node).replace(/\u00a0/g, ' ').replace(/\n$/, '');
-    if (def?.widget !== 'text') value = value.replace(/\n/g, ' ');
+    if (def?.widget !== 'text' && value.includes('\n')) { value = value.replace(/\n/g, ' '); flatten = true; }
   }
-  // The field's maximum length holds on the page as in the panel: what goes beyond it is cut (a
-  // formatted text goes back to how it was), with the caret at the end.
   const count = (v) => visibleLength(v, def);
-  if (typeof def?.maxLength === 'number' && count(value) > def.maxLength) {
-    if (active.mode === 'rich') { node.innerHTML = markdown(text.value); value = text.value; } else {
-      value = cutToLength(value, def.maxLength, count);
+  const over = typeof def?.maxLength === 'number' && count(value) > def.maxLength;
+  if (over || flatten) {
+    if (active.mode === 'rich') value = trimRichText(node, def.maxLength, count);
+    else {
+      value = cutToLength(value, def?.maxLength, count);
       node.replaceChildren(...value.split('\n').flatMap((line, i) => (i ? [doc.createElement('br'), line] : [line])));
     }
     const range = doc.createRange();
@@ -629,7 +648,7 @@ doc.addEventListener('input', (event) => {
     range.collapse(false);
     win.getSelection().removeAllRanges();
     win.getSelection().addRange(range);
-    toast(t('limit.inline', { max: def.maxLength }));
+    if (over) toast(t('limit.inline', { max: def.maxLength }));
   }
   setText(text, value, node);
   node.toggleAttribute('data-ve-empty', !value);
@@ -657,7 +676,6 @@ doc.addEventListener('keydown', (event) => {
     }
     if (image) {
       openImage(target);
-      panelReturnFocus = target;
       panel.querySelector('header button')?.focus();
     }
     paint();
@@ -668,12 +686,15 @@ doc.addEventListener('keydown', (event) => {
     const multi = active.mode === 'rich' || schemaAt(active.source, active.path)?.widget === 'text';
     if (event.key === 'Escape' || (event.key === 'Enter' && !multi && !event.shiftKey)) { event.preventDefault(); node.blur(); return; }
   }
-  shortcuts(event, !!node);
+  if (event.key === 'Escape' && closeEditorLayer()) { event.preventDefault(); return; }
+  shortcuts(event, !!node && active?.el !== node);
 });
 doc.addEventListener('paste', (event) => {
-  if (active?.mode !== 'rich') return;
+  if (!active || !event.clipboardData) return;
   event.preventDefault();
-  doc.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+  const text = event.clipboardData.getData('text/plain');
+  const multiline = active.mode === 'rich' || schemaAt(active.source, active.path)?.widget === 'text';
+  doc.execCommand('insertText', false, multiline ? text : text.replace(/\r\n?|\n/g, ' '));
 });
 // After typing, the page is drawn again once nothing is edited, so the theme shows the new text
 // everywhere and drops empty parts.
@@ -864,7 +885,8 @@ function paintNow() {
       return b;
     };
     const bar = el('div', { className: 've-bar ve-section-bar', role: 'toolbar', ariaLabel: t('section') });
-    if (def) bar.append(tool('✎', t('section.edit'), () => formHandle?.reveal(['sections', index]), { wide: true }));
+    const compact = sectionRect.width < 500;
+    if (def) bar.append(tool('✎', t('section.edit'), () => formHandle?.reveal(['sections', index]), { wide: !compact }));
     if (!fixed && field) {
       for (const [offset, glyph, words] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
         const at = index + offset;
@@ -881,7 +903,9 @@ function paintNow() {
       bar.append(tool('🗑', t('remove'), () => removeSection(index), { danger: true }));
     }
     overlay.append(bar);
-    place(bar, sectionRect.left + sectionRect.width - bar.offsetWidth - 10, Math.max(sectionRect.top + 10, 10));
+    const top = compact ? sectionRect.top - bar.offsetHeight - 22 : sectionRect.top + 10;
+    place(bar, sectionRect.left + sectionRect.width - bar.offsetWidth - 10,
+      top < 0 && compact ? sectionRect.top + sectionRect.height + 22 : Math.max(top, 10));
     for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
       if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
       const add = Object.assign(button(`+ ${t('section')}`, null, () => addSection(at), 've-add'), { title: t('section.addHere') });
@@ -1061,7 +1085,7 @@ const formContext = (onChange, source) => ({
 const panel = $('#ve-panel');
 let panelReturnFocus = null;
 function closePanel() {
-  const returnFocus = panel.contains(document.activeElement) ? panelReturnFocus : null;
+  const returnFocus = panelReturnFocus;
   panelReturnFocus = null;
   panel.hidden = true;
   panel.replaceChildren();
@@ -1175,6 +1199,7 @@ function openTextDialog(text, node) {
 
 // ---- Images ----
 function openImage(node) {
+  panelReturnFocus = node;
   const image = model.imageList[Number(node.dataset.werftImage)];
   const holderPath = image.path.slice(0, -1);
   const holder = getAt(dataOf(image.source), holderPath);
@@ -1541,8 +1566,7 @@ function drawBar() {
   const count = changeCount(changes, dirty);
   if (!count) changesOpen = false;
 
-  // Saving, unsaved, or the last save's way to the website (only beside an entry of that save).
-  const stateName = saveState({ saving: !!saving, dirty, live, shown: /^(media|submissions|users|deleted|account)$/.test(shown) ? null : fileOf(shown) });
+  const stateName = saveState({ saving: !!saving, dirty, live });
   const state = el('span', { className: `ve-state ve-state-${stateName}` });
   if (stateName === 'saving') state.append(el('span', { className: 've-spin', ariaHidden: 'true' }), t('saving'));
   else if (stateName === 'unsaved') state.append(t('state.unsaved'));
@@ -1706,6 +1730,7 @@ async function save() {
   for (const [path, u] of pendingUploads()) changes.push({ operation: 'create', path, content: u.base64 });
   for (const path of removed) changes.push({ operation: 'delete', path });
   if (!changes.length) return;
+  if (active) active.started = false;
   const titles = changes.filter((c) => c.path.endsWith('.json')).map((c) => {
     const data = files.get(c.path)?.data ?? JSON.parse(files.get(c.path)?.saved ?? '{}');
     return data.title ?? describe(Object.keys(SETTINGS).find((k) => fileOf(k) === c.path) ?? '')?.title ?? c.path.split('/').pop().replace(/\.json$/, '');
@@ -1728,11 +1753,11 @@ async function save() {
       if (c.operation === 'delete') {
         if (f.data === null) files.delete(c.path);
         else Object.assign(f, { saved: null, sha: undefined });
-      } else Object.assign(f, { saved: sent.get(c.path), sha: result.files?.[i]?.sha ?? f.sha });
+      } else Object.assign(f, { saved: sent.get(c.path), canEdit: true, sha: result.files?.[i]?.sha ?? f.sha });
     }
     validatedPaths.clear();
     toast(t('saved'));
-    watchLive(result.commit?.sha, changes.map((c) => c.path), named);
+    watchLive(result.commit?.sha, named);
   } catch (error) {
     if (error.status === 409) {
       keepNow();
@@ -1768,10 +1793,10 @@ const stoppedText = () => {
   return ({ check: t('live.stopped.check', { titles }), deploy: t('live.stopped.deploy', { titles }), build: t('live.stopped.build', { titles }) }[live?.reason?.kind] ?? t('live.stopped.other', { titles }));
 };
 
-function watchLive(commit, paths, titles) {
+function watchLive(commit, titles) {
   if (!commit) return;
   clearTimeout(live?.timer);
-  live = { commit, paths, titles, state: null, until: Date.now() + LIVE_WATCH, tries: 0 };
+  live = { commit, titles, state: null, until: Date.now() + LIVE_WATCH, tries: 0 };
   drawBanner();
   checkLive();
 }
@@ -1913,12 +1938,17 @@ function shortcuts(event, inField) {
   if (key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
   if (key === 'y') { event.preventDefault(); redo(); }
 }
+function closeEditorLayer() {
+  if (document.querySelector('dialog[open]:modal')) return false;
+  if (changesOpen) { changesOpen = false; drawBar(); $('#ve-top .ve-pill')?.focus(); }
+  else if ($('#ve-help').open) closeHelp();
+  else if (sideOpen) setSide(false);
+  else if (!panel.hidden) closePanel();
+  else return false;
+  return true;
+}
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !document.querySelector('dialog[open]:modal')) {
-    if (changesOpen) { changesOpen = false; drawBar(); return; }
-    if ($('#ve-help').open) { closeHelp(); return; }
-    if (sideOpen) { setSide(false); return; }
-  }
+  if (event.key === 'Escape' && closeEditorLayer()) { event.preventDefault(); return; }
   const field = event.target.closest?.('input, textarea, [contenteditable], select');
   const undoAddition = field?.hasAttribute('data-undo-addition') && !event.shiftKey && event.key.toLowerCase() === 'z';
   shortcuts(event, !!field && !undoAddition);
@@ -1937,8 +1967,17 @@ function setSide(next) {
   changesOpen = false;
   layout();
   drawBar();
-  if (sideOpen) $('#ve-pages button[aria-current="page"]')?.focus({ preventScroll: true });
+  if (sideOpen) ($('#ve-pages button[aria-current="page"]') ?? searchBox).focus({ preventScroll: true });
+  else $('.ve-side-toggle')?.focus();
 }
+$('#ve-side').addEventListener('keydown', (event) => {
+  if (!sideOpen || event.key !== 'Tab') return;
+  const first = $('#ve-languages:not([hidden]) button') ?? searchBox;
+  const last = $('#ve-side .ve-signout');
+  if (event.target !== (event.shiftKey ? first : last)) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
+});
 // Strg K: the search in the sidebar.
 function searchFor() {
   if (isPhone()) { phoneScreen = 'list'; layout(); drawBar(); } else if (!sideOpen) setSide(true);
@@ -1957,6 +1996,7 @@ function open(source) {
   const [kind, slug] = source.split(':');
   // Chosen from the sidebar or the list: the keyboard goes on in the panel.
   const fromList = sideOpen || (isPhone() && phoneScreen === 'list');
+  clearSearch();
   if (kind === 'page') current = slug;
   selection = source;
   selected = null;
@@ -1981,6 +2021,7 @@ function layout() {
   app.dataset.tab = showPreview && hasCanvas() ? 'preview' : 'content';
   app.dataset.side = sideOpen ? 'open' : 'closed';
   $('#ve-side').inert = !isPhone() && !sideOpen;
+  $('#ve-body').inert = sideOpen;
   $('#ve-scrim').hidden = !sideOpen;
   history.replaceState(null, '', `#${encodeURIComponent(selection)}${isDefault() ? '' : `/${lang}`}`);
 }
@@ -2020,7 +2061,7 @@ function drawForm() {
   const pages = { media: mediaView, submissions: submissionsView, users: usersView, deleted: deletedView, account: accountView };
   const show = Object.hasOwn(pages, selection) ? pages[selection] : formView;
   formHandle = show(app, main);
-  if (hasCanvas() && !firstRunSeen()) main.querySelector('.ve-form-head')?.after(firstRunCard());
+  if (hasCanvas() && canEditEntry(selection) && !firstRunSeen()) main.querySelector('.ve-form-head')?.after(firstRunCard());
   main.scrollTop = scroll;
   formShows = selection;
   layout();
@@ -2192,9 +2233,18 @@ function searchable() {
   return out;
 }
 const searchBox = $('#ve-search');
+function clearSearch() {
+  searchBox.value = query = '';
+  found = [];
+}
 searchBox.addEventListener('input', () => { query = searchBox.value.trim(); drawPages(); });
 searchBox.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') { searchBox.value = ''; query = ''; drawPages(); }
+  if (event.key === 'Escape' && searchBox.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearSearch();
+    drawPages();
+  }
   if (event.key === 'Enter' && found.length) { event.preventDefault(); open(found[0].source); }
 });
 
@@ -2561,7 +2611,7 @@ const app = {
   snapshot, pushUndo: (snap) => { undoStack.push(snap); if (undoStack.length > 100) undoStack.shift(); redoStack.length = 0; },
   // After a change in a form: the top bar at once, the page as soon as typing pauses.
   changed() { drawBar(); drawRibbon(); clearTimeout(drawSoon); drawSoon = setTimeout(draw, 150); },
-  change, open, removeEntry, confirmDialog, toast, formContext, undo,
+  change, open, removeEntry, confirmDialog, toast, formContext, undo, canEditEntry,
   // A section opened in the panel is selected on the page and brought into view.
   showSection(index) {
     if (!structureOn()) return;
@@ -2619,11 +2669,45 @@ function closeHelp() {
 }
 $('#ve-help-close').addEventListener('click', closeHelp);
 $('#ve-app').hidden = false;
-// An address of a page the language lacks opens its offer to translate it.
-if (hashOpen && /^(page|post\.[^:]+|term\.[^:]+|pattern|form):/.test(hashOpen) && FOLDERS[hashOpen.split(':')[0]] ? dataOf(hashOpen) || app.translatableFrom(hashOpen) : SHEETS.includes(hashOpen)) {
-  if (hashOpen.startsWith('page:')) current = hashOpen.slice(5);
-  selection = hashOpen;
-} else if (isPhone()) phoneScreen = 'list';
+function validEntry(source, language) {
+  if (SHEETS.includes(source)) return true;
+  if (!source) return false;
+  const [kind, slug] = source.split(':');
+  if (!slug || !Object.hasOwn(FOLDERS, kind)) return false;
+  return slugsIn(FOLDERS[kind], language).includes(slug)
+    || (kind === 'page' && languages.some((l) => slugsIn('pages', l).includes(slug)));
+}
+
+function startEntry() {
+  if (can('content')) return pageSource();
+  for (const { name } of postTypes) {
+    const kind = postKind(name);
+    const slug = slugsIn(name).find((slug) => canEditEntry(`${kind}:${slug}`));
+    if (slug) return `${kind}:${slug}`;
+  }
+  return 'account';
+}
+
+let confirmingAddress = false;
+window.addEventListener('hashchange', async () => {
+  const { source, language } = readAddress();
+  layout(); // Keep the address of the open entry until the new address is accepted.
+  if (confirmingAddress || !validEntry(source, language) || (source === selection && language === lang)) return;
+  if (isDirty()) {
+    if ($('#ve-confirm').open) return;
+    confirmingAddress = true;
+    const accepted = await confirmDialog(t('address.unsavedTitle'), t('address.unsavedText'), t('continue'));
+    confirmingAddress = false;
+    if (!accepted) return;
+  }
+  switchLanguage(language, source);
+});
+
+if (validEntry(hashOpen, lang)) selection = hashOpen;
+else {
+  selection = startEntry();
+  if (isPhone()) phoneScreen = 'list';
+}
 const startScreen = phoneScreen;
 open(selection);
 phoneScreen = startScreen;

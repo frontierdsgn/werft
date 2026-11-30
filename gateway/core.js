@@ -614,11 +614,21 @@ export function createGateway(options) {
       const files = await treeAt(sha);
       const entries = paths.map((p) => files.find((f) => f.path === p) ?? null);
       const contents = await readMany(sha, entries.filter(Boolean).map((e) => e.path));
-      return json(entries.map((entry) => {
+      const ownPostsOnly = q.get('permissions') === 'edit' && ['author', 'contributor'].includes(user.role);
+      return json(await Promise.all(entries.map(async (entry) => {
         if (!entry) return null;
         const bytes = contents.shift();
-        return { name: entry.path.split('/').pop(), path: entry.path, sha: entry.sha, type: 'file', size: entry.size, encoding: 'base64', content: toBase64(bytes) };
-      }));
+        let permissions = {};
+        if (ownPostsOnly && classify(entry.path, site) === 'post') {
+          const text = decoder.decode(bytes);
+          const wasPublished = user.role === 'contributor' && (() => {
+            try { return (JSON.parse(text).status ?? 'published') === 'published'; } catch { return true; }
+          })();
+          const creator = wasPublished ? null : await storage.creator(branch, entry.path);
+          permissions = { canEdit: !denial(user, { operation: 'update', path: entry.path, text, creator, wasPublished }, site) };
+        }
+        return { name: entry.path.split('/').pop(), path: entry.path, sha: entry.sha, type: 'file', size: entry.size, encoding: 'base64', content: toBase64(bytes), ...permissions };
+      })));
     }
     if (sub.startsWith('/raw/')) {
       const path = decodePath(sub.slice(5));

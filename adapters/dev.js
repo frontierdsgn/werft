@@ -19,7 +19,12 @@ events.onmessage = ({ data }) => {
       notice = document.createElement('pre');
       notice.setAttribute('role', 'alert');
       notice.style.cssText = 'position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:1em;max-height:50vh;overflow:auto;white-space:pre-wrap;background:#300;color:#fff';
-      document.body.append(notice);
+      const editorBody = view === 'admin' && document.querySelector('#ve-body');
+      if (editorBody) {
+        notice.id = 've-dev-notice';
+        notice.style.position = 'static';
+        editorBody.before(notice);
+      } else document.body.append(notice);
     }
     notice.textContent = 'Fehler beim Erstellen der Website:\\n' + state.error;
     return;

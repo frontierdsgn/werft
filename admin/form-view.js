@@ -68,6 +68,10 @@ export function formView(app, root) {
   // post.<type> and term.<taxonomy> are posts and terms.
   const type = full.split('.')[0];
   const { kind, title } = app.describe(source);
+  if (!app.canEditEntry(source)) {
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, kind, title, t('entry.readOnly'))));
+    return { reveal() {} };
+  }
   const from = !data && app.translatableFrom(source);
   if (from) {
     // A page of another language, not translated into the editor's language yet.
@@ -140,10 +144,14 @@ export function formView(app, root) {
       }
       shown();
     }
-    const dated = schedule.some((f) => data[f.name]);
-    const plan = schedule.length && el('details', { className: 've-fold ve-schedule', open: dated },
-      el('summary', {}, t('schedule'), el('small', { className: 've-hint' }, dated ? t('schedule.set') : t('schedule.none'))),
-      buildForm(schedule, data, ctx));
+    const dated = () => schedule.some((f) => data[f.name]);
+    const summary = el('small', { className: 've-hint' }, dated() ? t('schedule.set') : t('schedule.none'));
+    const plan = schedule.length && el('details', { className: 've-fold ve-schedule', open: dated() },
+      el('summary', {}, t('schedule'), summary),
+      buildForm(schedule, data, { ...ctx, onChange() {
+        ctx.onChange();
+        summary.textContent = dated() ? t('schedule.set') : t('schedule.none');
+      } }));
     page.append(card(t('visibility'), null, group, status ? help : null, plan));
   }
   if (named('seo').length) page.append(buildForm(named('seo'), data, ctx));
@@ -266,6 +274,10 @@ function version(app, source, path, commit, newest) {
 const library = { query: '', filter: 'all' };
 
 export function mediaView(app, root) {
+  if (!app.can('media')) {
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, t('site'), t('images'), t('media.notAllowed'))));
+    return { reveal() {} };
+  }
   const draw = () => { if (app.selection === 'media') mediaView(app, root); };
   const handleUpload = (sourceInput) => async () => {
     const notes = [];

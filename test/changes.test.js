@@ -4,15 +4,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { saveState, changeCount, newSince, cutToLength } from '../admin/changes.js';
 
-test('the state beside Speichern: saving, unsaved, then the save\'s progress beside its own entries only', () => {
-  const live = { state: 'publishing', paths: ['content/pages/index.json'] };
-  assert.equal(saveState({ saving: true, dirty: true, live, shown: 'content/pages/index.json' }), 'saving');
-  assert.equal(saveState({ dirty: true, live, shown: 'content/pages/index.json' }), 'unsaved');
-  assert.equal(saveState({ live, shown: 'content/pages/index.json' }), 'publishing');
-  assert.equal(saveState({ live: { ...live, state: 'online' }, shown: 'content/pages/index.json' }), 'online');
-  assert.equal(saveState({ live: { ...live, state: 'stopped' }, shown: 'content/pages/index.json' }), 'stopped');
-  assert.equal(saveState({ live, shown: 'content/pages/kontakt.json' }), 'saved', 'another entry does not claim the save');
-  assert.equal(saveState({ live: { ...live, state: null }, shown: 'content/pages/index.json' }), 'saved', 'a state the host cannot tell');
+test('the state beside Speichern tracks the whole save', () => {
+  const live = { state: 'publishing' };
+  assert.equal(saveState({ saving: true, dirty: true, live }), 'saving');
+  assert.equal(saveState({ dirty: true, live }), 'unsaved');
+  assert.equal(saveState({ live }), 'publishing');
+  assert.equal(saveState({ live: { state: 'online' } }), 'online');
+  assert.equal(saveState({ live: { state: 'stopped' } }), 'stopped');
+  assert.equal(saveState({ live: { state: null } }), 'saved', 'a state the host cannot tell');
   assert.equal(saveState({}), 'saved');
 });
 
