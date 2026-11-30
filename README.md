@@ -1027,7 +1027,8 @@ const navigation = ctx.html`<nav aria-label="${menu.label}">${menuList(menu.item
 ### Addresses
 
 The build and `werft check` reject entry slugs and addresses with dot path segments, as well
-as entries that resolve to the same output file.
+as entries that resolve to the same output file. Generated links percent-encode characters that
+need it. `werft check` warns when a slug needs encoding and shows its encoded form.
 
 A page's address is its slug as a folder: `content/pages/kontakt.json` is `kontakt/` (the file
 `kontakt/index.html`), the home page `index` the site's root, the [not-found page](#not-found-page)

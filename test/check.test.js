@@ -496,7 +496,7 @@ test('werft check counts build warnings and --strict fails on them', (t) => {
 
   const result = werft('check', root);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stderr, /^warning: \d+ plain redirects: Cloudflare Pages reads only the first 2,000 of them\.$/m);
+  assert.match(result.stderr, /^werft: warning: \d+ plain redirects: Cloudflare Pages reads only the first 2,000 of them\.$/m);
   assert.match(result.stdout, /^0 errors, 1 warning in /m);
 
   const strict = werft('check', root, '--strict');

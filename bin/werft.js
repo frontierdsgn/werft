@@ -77,7 +77,7 @@ const commands = {
     const started = Date.now();
     const result = await buildToDisk(positional[0] ?? '.', { out: option('out'), now: option('now') ? new Date(option('now')) : undefined });
     console.log(`Built ${result.files.length} files into ${result.outDir} in ${Date.now() - started} ms`);
-    for (const warning of result.warnings) console.warn(`warning: ${warning}`);
+    for (const warning of result.warnings) console.warn(`werft: warning: ${warning}`);
     if (result.schedule.next_publish) console.log(`Next scheduled publication: ${result.schedule.next_publish}`);
   },
   async check() {
@@ -117,7 +117,7 @@ const commands = {
       for (const p of themeFiles) sources.push({ path: p, text: await store.readText(p) });
       const { findings, pages } = check({ files, site, redirects: result.redirects, sources });
       printFindings(findings);
-      for (const warning of result.warnings) console.warn(`warning: ${warning}`);
+      for (const warning of result.warnings) console.warn(`werft: warning: ${warning}`);
       const errors = findings.filter((f) => f.severity === 'error').length;
       const warnings = findings.length - errors + contentFindings.length + result.warnings.length;
       const failed = errors + (args.includes('--strict') ? warnings : 0);
