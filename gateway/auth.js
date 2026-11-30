@@ -59,8 +59,8 @@ export async function signToken(secret, payload) {
 }
 
 export async function readToken(secret, token, now = Date.now()) {
-  const [body, signature] = String(token ?? '').split('.');
-  if (!body || !signature) return null;
+  const [body, signature, extra] = String(token ?? '').split('.');
+  if (!body || !signature || extra !== undefined) return null;
   const expected = base64url.encode(await hmac(secret, body));
   if (expected.length !== signature.length) return null;
   let diff = 0;

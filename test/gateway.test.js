@@ -196,6 +196,20 @@ test('lets administrators manage users and revokes tokens of changed users', asy
   assert.ok(await signIn('contrib@test', 'a-new-password'));
 });
 
+test('rejects invalid roles, passwords and names when saving users', async () => {
+  const admin = await signIn('admin@test', 'admin-password');
+  const users = `${ORIGIN}/api/werft/users`;
+  const save = (body) => call(users, { token: admin, method: 'POST', body });
+  for (const role of ['', null, ['administrator'], 'constructor', 'author']) {
+    assert.equal((await save({ email: 'admin@test', role })).status, 422, JSON.stringify(role));
+  }
+  for (const fields of [{ name: {} }, { name: null }, { password: {} }, { password: null }, { password: '' }]) {
+    assert.equal((await save({ email: 'author@test', ...fields })).status, 422, JSON.stringify(fields));
+  }
+  assert.equal((await call(users, { token: admin })).status, 200);
+  assert.ok(await signIn('author@test', 'author-password'));
+});
+
 test('a user change based on an outdated list fails instead of undoing another', async () => {
   const admin = await signIn('admin@test', 'admin-password');
   const users = `${ORIGIN}/api/werft/users`;
@@ -245,8 +259,18 @@ test('renews a session with its refresh cookie only', async () => {
   assert.match(renewed.headers.get('set-cookie'), /^werft_refresh=/);
   assert.equal((await call(`${ORIGIN}/api/werft/me`, { token: (await renewed.json()).access_token })).data.email, 'admin@test');
   assert.equal((await renew(null, { refresh_token: s.cookie.slice('werft_refresh='.length) })).status, 200, 'a werft 0.5 refresh token from the body still works');
+  assert.equal((await renew('werft_refresh=', { refresh_token: s.cookie.slice('werft_refresh='.length) })).status, 200);
   assert.equal((await renew(`werft_refresh=${s.access_token}`)).status, 400, 'an access token is no refresh token');
   assert.equal((await call(`${ORIGIN}/api/werft/login/oauth/access_token`, { method: 'POST', body: { grant_type: 'authorization_code', code: 'x' } })).status, 400);
+});
+
+test('rejects access tokens with trailing segments', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const me = `${ORIGIN}/api/werft/me`;
+  assert.equal((await call(me, { token })).status, 200);
+  for (const suffix of ['.', '.extra']) {
+    assert.equal((await call(me, { token: token + suffix })).status, 401);
+  }
 });
 
 test('sign-out ends the session on the server, without a commit to the site', async () => {
@@ -288,6 +312,15 @@ test('a sign-out that cannot be recorded says so and clears the cookie', async (
   assert.equal(response.status, 503);
   assert.match((await response.json()).message, /Abmeldung hat nicht geklappt/);
   assert.match(response.headers.get('set-cookie'), /Max-Age=0/);
+});
+
+test('a session issued in the same millisecond as revocation works until revoked again', async () => {
+  const first = await session('admin@test', 'admin-password');
+  assert.equal((await endSession(first.access_token, { everywhere: true })).status, 200);
+  const next = await session('admin@test', 'admin-password');
+  assert.equal((await renew(next.cookie)).status, 200);
+  assert.equal((await endSession(next.access_token, { everywhere: true })).status, 200);
+  assert.equal((await renew(next.cookie)).status, 400);
 });
 
 test('signs a user out everywhere, by themselves or by an administrator', async () => {

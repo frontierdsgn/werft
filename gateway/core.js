@@ -140,6 +140,12 @@ export function createGateway(options) {
     }
   }
 
+  // Revocation also covers sessions issued after a previous sign-out in the same millisecond.
+  function revokeUserSessions(sessions, email) {
+    const key = email.toLowerCase();
+    sessions.users[key] = Math.max(now(), (sessions.users[key] ?? -1) + 1);
+  }
+
   // ---- Alerts ----
   // Kept in .werft/alerts.json on werft-sessions, separate from sessionsCache and .werft/sessions.json
   // so alert reads and writes never touch authentication state.
@@ -187,7 +193,11 @@ export function createGateway(options) {
 
   // The tokens of a new session, or of a renewed one: same sid, and iat stays the time the session
   // began, so a renewal racing "everywhere" cannot carry a session past it.
-  async function issueTokens(request, user, sid = base64url.encode(crypto.getRandomValues(new Uint8Array(12))), iat = now()) {
+  async function issueTokens(request, user, sid = base64url.encode(crypto.getRandomValues(new Uint8Array(12))), iat) {
+    if (iat === undefined) {
+      const { users } = await loadSessions(true);
+      iat = Math.max(now(), (users[user.email.toLowerCase()] ?? -1) + 1);
+    }
     const stamp = await stampOf(user);
     const t = Math.floor(now() / 1000);
     const common = { sub: user.email, stamp, sid, iat };
@@ -243,7 +253,7 @@ export function createGateway(options) {
   const mustUseTwoFactor = (user) => !user.totp && (site.twoFactor === true ? ['administrator'] : [site.twoFactor ?? []].flat()).includes(user.role);
 
   // The second step of a sign-in: the ticket and a code from the app, or a recovery code, which is
-  // then used up. Codes count against the account like passwords; a code used once does not work
+  // then used up. Codes are throttled like passwords; a code used once does not work
   // again in this process.
   const usedSteps = new Map();
   async function secondFactor(request, body, address) {
@@ -256,7 +266,9 @@ export function createGateway(options) {
     const user = findUser(users, ticket.sub);
     if (!user?.totp || (await stampOf(user)) !== ticket.stamp) return again();
     const email = user.email.toLowerCase();
-    const attempt = await attempts.attempt([['totp', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])]);
+    const keys = ticket.device ? [['totp', `${email}:${ticket.device}`]]
+      : [['totp', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])];
+    const attempt = await attempts.attempt(keys);
     if (attempt.wait) return tooMany(t, attempt.wait, 'tooMany.attempts');
     const code = String(body.code ?? '').trim();
     let ok = false;
@@ -362,7 +374,7 @@ export function createGateway(options) {
     const type = request.headers.get('content-type') ?? '';
     const body = type.includes('json') ? (await request.json()) ?? {} : Object.fromEntries(new URLSearchParams(await request.text()));
     if (body.grant_type !== 'refresh_token') return json({ error: 'unsupported_grant_type' }, 400);
-    const user = await userFromToken(cookieToken(request) ?? body.refresh_token, 'refresh');
+    const user = await userFromToken(cookieToken(request) || body.refresh_token, 'refresh');
     if (!user) return json({ error: 'invalid_grant' }, 400, { 'set-cookie': cookie(request, '', 0) });
     const { body: tokens, headers } = await issueTokens(request, user, user.payload.sid, user.payload.iat ?? 0);
     return json(tokens, 200, headers);
@@ -379,7 +391,7 @@ export function createGateway(options) {
     if (user && (everywhere || user.payload.sid)) {
       try {
         await endSessions(user, (next) => {
-          if (everywhere) next.users[user.email.toLowerCase()] = now();
+          if (everywhere) revokeUserSessions(next, user.email);
           else next.ended[user.payload.sid] = Math.floor(now() / 1000) + REFRESH_TTL;
         }, everywhere ? `Überall abgemeldet: ${user.email}` : `Abgemeldet: ${user.email}`);
       } catch (e) {
@@ -639,6 +651,7 @@ export function createGateway(options) {
       if (e.status === 409) return error(409, t('conflict.retry'));
       throw e;
     }
+    await attempts.clear('account', user.email.toLowerCase());
     // With two-factor sign-in the link sets the password only; the code still earns the session.
     if (updated.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: updated.email, stamp: await stampOf(updated), exp: Math.floor(now() / 1000) + 300 }) });
     const { body: tokens, headers } = await issueTokens(request, updated);
@@ -735,7 +748,7 @@ export function createGateway(options) {
     if (body.action === 'signout') {
       if (!existing) return error(404, t('users.unknown'));
       try {
-        await endSessions(user, (sessions) => { sessions.users[existing.email.toLowerCase()] = now(); }, `Überall abgemeldet: ${existing.email}`);
+        await endSessions(user, (sessions) => revokeUserSessions(sessions, existing.email), `Überall abgemeldet: ${existing.email}`);
       } catch (e) {
         if (e.status === 409) return error(409, t('users.busy'));
         throw e;
@@ -755,12 +768,13 @@ export function createGateway(options) {
       next = users.map((u) => (u === existing ? rest : u));
     } else {
       if (!/^[^@\s]+@[^@\s]+$/.test(email)) return error(422, t('email.invalid'));
-      if (body.role && !ROLES[body.role]) return error(422, t('users.unknownRole'));
-      if (!existing && !body.password) return error(422, t('users.passwordMissing'));
-      if (body.password && String(body.password).length < 10) return error(422, t('password.tooShort'));
-      if (existing?.email === user.email && body.role && body.role !== 'administrator') return error(422, t('users.keepAdmin'));
+      if (body.role !== undefined && (typeof body.role !== 'string' || !Object.hasOwn(ROLES, body.role))) return error(422, t('users.unknownRole'));
+      if (!existing && body.password === undefined) return error(422, t('users.passwordMissing'));
+      if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < 10)) return error(422, t('password.tooShort'));
+      if (body.name !== undefined && typeof body.name !== 'string') return error(422, t('account.nameMissing'));
+      if (existing?.email === user.email && body.role !== undefined && body.role !== 'administrator') return error(422, t('users.keepAdmin'));
       const updated = { ...existing, email: existing?.email ?? email, name: body.name ?? existing?.name ?? email, role: body.role ?? existing?.role ?? 'contributor' };
-      if (body.password) updated.password = await hashPassword(String(body.password), options.iterations);
+      if (body.password !== undefined) updated.password = await hashPassword(body.password, options.iterations);
       next = existing ? users.map((u) => (u === existing ? updated : u)) : [...users, updated];
     }
     try {
