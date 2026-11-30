@@ -4,7 +4,7 @@
 import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
-import { validateField, visibleLength, fieldLimits, allowsSection, canShiftSections, isFixedSection } from 'werft/schema';
+import { validateField, visibleLength, fieldLimits, allowsSection, canShiftSections, isFixedSection, freezeFormFieldNames } from 'werft/schema';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
@@ -536,12 +536,13 @@ function listControl(field, holder, ctx, path) {
   let touched = !!ctx.showErrors;
   const canPick = ctx.canPickItem?.(field, path) !== false;
   const atMax = (list) => hasMaxItems && list.length >= field.maxItems;
-  const add = el('button', { type: 'button', className: 've-button ve-add-item' }, typed && field.name === 'sections' ? t('section.addPlus') : t('item.addPlus'));
+  const add = el('button', { type: 'button', className: 've-button ve-add-item' },
+    typed && field.name === 'sections' ? t('section.addPlus') : field.formFieldsList ? t('formField.addPlus') : t('item.addPlus'));
   const updateListMeta = (markTouched = false) => {
     if (markTouched) touched = true;
     const list = holder[field.name] ?? [];
     const status = listStatus(list.length, field);
-    const { errors } = fieldIssues(holder[field.name], field, validateField, { includeEmpty: touched || !!ctx.showErrors });
+    const { errors, warnings } = fieldIssues(holder[field.name], field, validateField, { includeEmpty: touched || !!ctx.showErrors });
     if (status) {
       listCount.textContent = status.text;
       listCount.className = `ve-field-count${status.state === 'error' && (touched || !!ctx.showErrors || (hasMaxItems && list.length > field.maxItems)) ? ' ve-invalid-text' : ''}`;
@@ -552,6 +553,11 @@ function listControl(field, holder, ctx, path) {
     }
     if (errors.length) {
       listMsg.textContent = errors[0].message;
+      listMsg.className = 've-field-msg';
+      listMsg.hidden = false;
+    } else if (warnings.length) {
+      listMsg.textContent = warnings[0].message;
+      listMsg.className = 've-field-msg ve-warn-text';
       listMsg.hidden = false;
     } else {
       listMsg.textContent = '';
@@ -559,6 +565,39 @@ function listControl(field, holder, ctx, path) {
     }
     listMeta.hidden = listMsg.hidden && listCount.hidden;
     box.classList.toggle('ve-invalid', errors.length > 0);
+    box.classList.toggle('ve-warning', !errors.length && warnings.length > 0);
+    if (field.formFieldsList) {
+      const byPath = new Map([...errors, ...warnings].filter((e) => e.detail?.kind === 'duplicateFieldName')
+        .map((e) => [JSON.stringify([...path, ...e.path.slice(1)]), e]));
+      for (const wrapper of body.querySelectorAll('[data-field-path]')) {
+        const dup = byPath.get(wrapper.dataset.fieldPath);
+        const input = wrapper.querySelector('input, select, textarea');
+        const msg = wrapper.querySelector('.ve-field-msg');
+        const meta = wrapper.querySelector('.ve-field-meta');
+        if (dup) {
+          const isWarn = dup.severity === 'warning';
+          wrapper.dataset.dupError = '1';
+          wrapper.classList.toggle('ve-invalid', !isWarn);
+          wrapper.classList.toggle('ve-warning', isWarn);
+          if (msg) { msg.textContent = dup.message; msg.className = isWarn ? 've-field-msg ve-warn-text' : 've-field-msg'; msg.hidden = false; }
+          if (meta) meta.hidden = false;
+          if (input) {
+            if (!isWarn) input.setAttribute('aria-invalid', 'true');
+            else input.removeAttribute('aria-invalid');
+            if (msg?.id) input.setAttribute('aria-describedby', msg.id);
+          }
+        } else if (wrapper.dataset.dupError) {
+          delete wrapper.dataset.dupError;
+          wrapper.classList.remove('ve-invalid', 've-warning');
+          if (msg) { msg.textContent = ''; msg.hidden = true; }
+          if (meta) meta.hidden = !wrapper.querySelector('.ve-field-count:not([hidden])');
+          if (input) {
+            input.removeAttribute('aria-invalid');
+            input.removeAttribute('aria-describedby');
+          }
+        }
+      }
+    }
     add.hidden = !canPick;
     add.disabled = atMax(list);
   };
@@ -593,10 +632,11 @@ function listControl(field, holder, ctx, path) {
           if (copy != null) delete copy.template_slot;
           list.splice(i + 1, 0, copy);
         }, { disabled: atMax(list) }) : null,
-        !fixed && tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1) }),
-        !fixed && tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1) }),
+        !fixed && tool('↑', t('moveUp'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1) }),
+        !fixed && tool('↓', t('moveDown'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1) }),
         !fixed && tool('✕', t('remove'), async () => {
           if (ctx.confirmRemove && !(await ctx.confirmRemove(`${kind ? `${kind}: ` : ''}${text}`))) return false;
+          if (field.formFieldsList) freezeFormFieldNames(list);
           for (let j = i; j < list.length - 1; j++) swapOpen(j, j + 1);
           openItems.delete(key(list.length - 1));
           list.splice(i, 1);
@@ -627,7 +667,7 @@ function listControl(field, holder, ctx, path) {
         details.append(singleForm);
       } else {
         const fields = typed ? (type?.fields ?? []) : (field.fields ?? []);
-        const inner = buildForm(fields, item, { ...ctx, onChange: () => { retitle(); ctx.onChange(); } }, [...path, i]);
+        const inner = buildForm(fields, item, { ...ctx, onChange: () => { retitle(); if (field.formFieldsList) updateListMeta(true); ctx.onChange(); } }, [...path, i]);
         details.append(fields.length ? inner : el('p', { className: 've-hint' }, t('section.nothingToSet')));
       }
       return row;
@@ -639,7 +679,7 @@ function listControl(field, holder, ctx, path) {
     if (atMax(holder[field.name] ?? [])) return;
     let item;
     if (typed) {
-      const picking = ctx.pickItem?.(field, path);
+      const picking = ctx.pickItem?.(field, path, holder[field.name] ?? []);
       item = picking ? await picking : { [field.typeKey ?? 'type']: field.types[0].name, ...emptyValue({ widget: 'object', fields: field.types[0].fields }) };
       if (!item) return;
     } else item = single ? (emptyValue(single) ?? '') : emptyValue({ widget: 'object', fields: field.fields });
