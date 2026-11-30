@@ -93,7 +93,9 @@ function fixture(t) {
 test('werft smoke signs in, saves a draft and posts every receiving form on a temporary copy', (t) => {
   const site = fixture(t);
   // The installed version runs on the current files, including edits outside HEAD.
-  site.put('data/forms/uncommitted.json', '{"receive":true}');
+  site.put('data/forms/uncommitted.json', JSON.stringify({
+    receive: true, fields: [{ type: 'consent', required: true }, { type: 'textarea', required: true }],
+  }));
   const result = site.smoke();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Sign in: OK\s+List files: OK\s+Save draft: OK/);

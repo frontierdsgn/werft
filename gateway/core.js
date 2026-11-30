@@ -470,7 +470,7 @@ export function createGateway(options) {
       if (source !== path) changes.push({ path: source, data: null });
       changes.push({ path, data });
     }
-    if (!forms.validSettings(changes, files.map((f) => f.path))) return error(422, t('submissions.mailRequired'));
+    if (!await forms.validSettings(changes, files.map((f) => f.path), head.sha)) return error(422, t('submissions.mailRequired'));
     if (!changes.length) return error(422, 'No changes.');
     const message = String(body.message ?? 'Update content').slice(0, 2000);
     let result;

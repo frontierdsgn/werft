@@ -1496,7 +1496,7 @@ form: {
 - The consent field (`type: 'consent'`) links its `privacy_label` (default "Datenschutzerklärung") inside the label to `privacy_url`, falling back to a published `datenschutz` or `privacy` page when left empty. `werft check` reports a consent field that has neither.
 - When a site uses `ctx.formFields()`, the build adds `_werft/form.js`, which keeps native HTML constraint validation intact (so theme `submit` handlers never run with invalid fields) and shows inline German or English error messages (`.werft-field-invalid`, `aria-invalid="true"`) via a capturing `invalid` listener, moving focus to the first invalid control. Without JavaScript, native browser validation applies.
 - `ctx.formHidden(form, options)` renders the `_gotcha` honeypot, `_lang` (`ctx.lang`), `_redirect` (from `options.redirect` or `form.redirect`, resolved to a root-relative path on the site) and, when `turnstileSiteKey` is set in `werft.config.js` (or `options.turnstileSiteKey`), the Cloudflare Turnstile widget and script.
-- Themes that write their own form markup keep working unchanged; they still get the default form fields ("Felder", "Text der Schaltfläche", "Weiterleitung nach dem Absenden") in the editor, and in such themes those fields have no effect:
+- Themes can write their own form markup. Use the same names in the markup and the form definition for fields marked required in the editor.
 
 ```html
 <form method="post" action="/api/werft/forms/newsletter">
@@ -1507,9 +1507,14 @@ form: {
 </form>
 ```
 
-- The body is urlencoded, multipart (files are dropped) or JSON; repeated names become lists. At
+- The body is urlencoded, multipart (files are dropped) or a JSON object; repeated names become lists. At
   most 64 KiB per request, 50 fields and 20,000 characters; fields whose name starts with `_` are not stored.
-- A filled-in `_gotcha` gets the normal reply and stores nothing.
+- Each field declared with `"required": true` needs a non-blank value, including consent checkboxes.
+  The gateway uses the field names from `ctx.formFields()` and checks the page language's field
+  list when present, otherwise the receiving form's field list. Missing values return 422 before
+  storing or sending mail.
+- A non-blank `_gotcha` value gets the normal reply and stores nothing. Blank values and JSON
+  `false` leave the honeypot empty.
 - A plain form post gets a short thank-you page with a link back, or a redirect to `_redirect` (a
   path such as `/danke.html`, without spaces or control characters) on the site the form was on.
   The page the form was on (its referer) counts only on the gateway's own host or the host of the
@@ -1570,6 +1575,7 @@ In the editor, each form has "E-Mail bei neuer Einsendung" (the field `notify` o
 
 Turn off "Einsendungen speichern" in the form or set `"store": false` in its JSON. Leave
 `"receive": true`, configure an e-mail driver and set at least one valid `notify.to` address.
+Deleting a form is refused if it would make a translation receive mail-only submissions without that setup.
 The same form stays on the site. The team gets the submitted fields by e-mail. The gateway
 writes no submission fields or submission file, and there is nothing new to read or export
 under "Einsendungen". Previously stored submissions remain until deleted. The `log` driver is

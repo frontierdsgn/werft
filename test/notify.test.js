@@ -18,6 +18,12 @@ beforeEach(async () => {
   hub.seed({
     '.werft/users.json': serializeUsers([{ email: 'admin@example.org', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) }]),
     'content/forms/anfrage.json': JSON.stringify({ receive: true, title: 'Anfrage', notify: { to: 'team@example.org, chef@example.org; kein-adresse', confirm: true, confirm_text: 'Danke, wir melden uns.' } }),
+    'content/forms/einwilligung.json': JSON.stringify({
+      receive: true, notify: { to: 'team@example.org', confirm: true },
+      fields: [{ type: 'consent', name: 'einwilligung', required: true }, { type: 'textarea', required: true }],
+    }),
+    'content/forms/uebersetzt.json': JSON.stringify({ receive: true }),
+    'content/en/forms/uebersetzt.json': JSON.stringify({ receive: true, store: false }),
     'content/forms/direkt.json': JSON.stringify({ receive: true, store: false, title: 'Direkt', notify: { to: 'team@example.org', confirm: true } }),
     'content/forms/ohne-empfaenger.json': JSON.stringify({ receive: true, store: false, notify: { confirm: true } }),
     'content/forms/newsletter.json': JSON.stringify({ receive: true, title: 'Newsletter' }),
@@ -28,7 +34,7 @@ beforeEach(async () => {
   clock = Date.parse('2026-06-01T10:00:00Z');
   gateway = createGateway({
     storage: githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', api: hub.api, fetch: hub.fetch }),
-    secret: 'x'.repeat(32), site: { name: 'Salon', contentDir: 'content' }, mail, now: () => clock, tickKey: 'cleanup',
+    secret: 'x'.repeat(32), site: { name: 'Salon', contentDir: 'content', languages: ['de', 'en'] }, mail, now: () => clock, tickKey: 'cleanup',
   });
 });
 
@@ -38,6 +44,42 @@ async function stored(body) {
   const { forms } = await (await gateway(new Request(`${ORIGIN}/api/werft/submissions`, { headers: { authorization: `token ${session.access_token}` }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }))).json();
   return forms.flatMap((f) => f.submissions.map((s) => ({ ...s.fields, id: s.id })));
 }
+
+test('requires declared consent and a rendered default field before storing or mailing', async () => {
+  const email = ['email', 'vera@example.org'];
+  const consent = ['einwilligung', 'on'];
+  const message = ['nachricht', 'Bitte melden'];
+  for (const fields of [[email, message], [email, consent], [email, message, ['einwilligung', ' ']]]) {
+    const response = await send('einwilligung', fields);
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), { message: 'Bitte füllen Sie alle Pflichtfelder aus.' });
+  }
+  assert.equal(hub.head('werft-submissions'), undefined);
+  assert.equal(mail.sent.length, 0);
+  assert.equal((await send('einwilligung', [email, consent, message])).status, 201);
+  assert.equal((await stored()).length, 1);
+  assert.equal(mail.sent.length, 2);
+});
+
+test('refuses to promote an invalid mail-only translation when deleting the original', async () => {
+  const session = await gateway(new Request(`${ORIGIN}/api/werft/session`, {
+    method: 'POST', body: JSON.stringify({ email: 'admin@example.org', password: 'admin-password' }),
+  }));
+  const { access_token: token } = await session.json();
+  const save = (files) => gateway(new Request(`${ORIGIN}/api/werft/api/v1/repos/werft/site/contents`, {
+    method: 'POST', headers: { authorization: `token ${token}` }, body: JSON.stringify({ files }),
+  }));
+  const remove = { operation: 'delete', path: 'content/forms/uebersetzt.json' };
+  const path = 'content/en/forms/uebersetzt.json';
+  assert.equal((await save([remove])).status, 422);
+  assert.ok(hub.fileAt('main', remove.path));
+  assert.equal((await save([remove, {
+    operation: 'update', path,
+    content: Buffer.from(JSON.stringify({ receive: true, store: false, notify: { to: 'team@example.org' } })).toString('base64'),
+  }])).status, 201);
+  assert.equal((await send('uebersetzt', { message: 'Nur an das Team' })).status, 201);
+  assert.equal(mail.sent.length, 1);
+});
 
 test('sends each submission to the form\'s recipients, replies going to the visitor', async () => {
   assert.equal((await send('anfrage', [['name', 'Vera'], ['e-mail', 'vera@example.org'], ['termin', 'Montag'], ['termin', 'Dienstag'], ['nachricht', 'Zeile 1\nZeile 2']])).status, 201);
