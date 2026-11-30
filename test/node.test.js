@@ -43,6 +43,14 @@ test('serves the site and nothing beside its output directory', async () => {
   assert.equal((await fetch(`${base}/linked/secret.txt`)).status, 404, 'no way out through a symbolic link');
 });
 
+test('serves the supplied output directory in production mode', async (t) => {
+  const instance = await serve({ dir: root, out: 'other-build', port: 0, secret: 'x'.repeat(32), log: () => {} });
+  t.after(() => instance.close());
+  assert.equal(fs.readFileSync(path.join(root, 'other-build/index.html'), 'utf8'), '<title>Start</title>');
+  fs.writeFileSync(path.join(root, 'other-build/index.html'), '<title>Other build</title>');
+  assert.equal(await (await fetch(instance.url)).text(), '<title>Other build</title>');
+});
+
 test('answers an unknown address with the nearest 404 page and status 404', async () => {
   for (const address of ['/fehlt.html', '/tief/unten/fehlt']) {
     const response = await fetch(`${base}${address}`);

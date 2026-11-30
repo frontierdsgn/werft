@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const werft = fileURLToPath(new URL('..', import.meta.url));
@@ -20,11 +22,18 @@ function fixture(t) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, text);
   };
-  const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull };
+  const globalConfig = path.join(tmp, 'gitconfig');
+  const excludes = path.join(tmp, 'excludes');
+  fs.writeFileSync(excludes, 'ignored.env\n');
+  const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig };
+  execFileSync('git', ['config', '--file', globalConfig, 'core.excludesFile', excludes], { env: gitEnv });
   const git = (...args) => execFileSync('git', args, { cwd: site, env: gitEnv, encoding: 'utf8' });
   put('.gitignore', 'node_modules/\n');
   put('package.json', '{"type":"module"}');
-  put('werft.config.js', `export default { theme: './theme/index.js', content: 'data', languages: ['de', 'en'], twoFactor: true, output: ${JSON.stringify(output)} };`);
+  put('ignored.env', 'ignored by the user\n');
+  put('werft.config.js', `import { existsSync } from 'node:fs';
+    if (existsSync(new URL('./ignored.env', import.meta.url))) throw new Error('Copied a globally ignored file');
+    export default { theme: './theme/index.js', content: 'data', languages: ['de', 'en'], twoFactor: true, output: ${JSON.stringify(output)} };`);
   put('theme/index.js', "import { html } from 'werft'; export default { renderPage: (page) => html\`<h1>\${page.title}</h1>\` };");
   put('data/pages/index.json', '{"title":"Home","sections":[]}');
   put('data/forms/contact.json', '{"receive":true}');
@@ -41,12 +50,13 @@ function fixture(t) {
   git('add', '.');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--quiet', '-m', 'Fixture');
 
+  const env = { ...gitEnv, TMPDIR: scratch, WERFT_MAIL: 'resend', TURNSTILE_SECRET_KEY: 'unused-by-smoke' };
+  const args = (pkg) => [path.join(pkg, 'bin/werft.js'), 'smoke', 'site'];
   function smoke(pkg = werft) {
     const before = git('show-ref');
     const status = git('status', '--porcelain');
-    const result = spawnSync(process.execPath, [path.join(pkg, 'bin/werft.js'), 'smoke', 'site'], {
-      cwd: tmp, encoding: 'utf8', timeout: 60_000,
-      env: { ...gitEnv, TMPDIR: scratch, WERFT_MAIL: 'resend', TURNSTILE_SECRET_KEY: 'unused-by-smoke' },
+    const result = spawnSync(process.execPath, args(pkg), {
+      cwd: tmp, env, encoding: 'utf8', timeout: 60_000,
     });
     assert.ifError(result.error);
     assert.equal(git('show-ref'), before);
@@ -58,7 +68,7 @@ function fixture(t) {
     return result;
   }
 
-  function refuse(route, status, message) {
+  function patchGateway(code) {
     const copy = path.join(tmp, 'werft');
     for (const dir of ['adapters', 'admin', 'bin', 'gateway', 'lib']) {
       fs.cpSync(path.join(werft, dir), path.join(copy, dir), { recursive: true });
@@ -69,11 +79,15 @@ function fixture(t) {
     const original = fs.readFileSync(core, 'utf8');
     const marker = 'const path = url.pathname.slice(PREFIX.length);';
     assert.ok(original.includes(marker));
-    fs.writeFileSync(core, original.replace(marker, `${marker}\n    if (path === ${JSON.stringify(route)}) return error(${status}, ${JSON.stringify(message)});`));
-    return smoke(copy);
+    fs.writeFileSync(core, original.replace(marker, `${marker}\n    ${code}`));
+    return copy;
   }
 
-  return { put, smoke, refuse };
+  function refuse(route, status, message) {
+    return smoke(patchGateway(`if (path === ${JSON.stringify(route)}) return error(${status}, ${JSON.stringify(message)});`));
+  }
+
+  return { put, smoke, refuse, patchGateway, tmp, scratch, env, args };
 }
 
 test('werft smoke signs in, saves a draft and posts every receiving form on a temporary copy', (t) => {
@@ -109,4 +123,34 @@ test('werft smoke names the form and reports the gateway answer when a submissio
   assert.equal(result.status, 1);
   assert.match(result.stdout, /Save draft: OK/);
   assert.match(result.stderr, /Submit form contact: HTTP 502: Ihre Nachricht konnte nicht per E-Mail gesendet werden/);
+});
+
+test('SIGTERM to werft smoke stops its worker and removes the temporary site', { timeout: 15_000 }, async (t) => {
+  const { tmp, scratch, env, args, patchGateway } = fixture(t);
+  const ready = path.join(tmp, 'live-worker');
+  const pkg = patchGateway(`if (path === '/session') {
+    const fs = await import('node:fs');
+    fs.writeFileSync(${JSON.stringify(ready)}, String(process.pid));
+    await new Promise(() => {});
+  }`);
+  const child = spawn(process.execPath, args(pkg), { cwd: tmp, env, stdio: ['ignore', 'ignore', 'pipe'] });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+  const closed = once(child, 'close');
+  for (let i = 0; i < 200 && !fs.existsSync(ready) && child.exitCode === null; i++) await delay(25);
+  assert.ok(fs.existsSync(ready), stderr || 'worker did not reach sign-in');
+  const worker = Number(fs.readFileSync(ready, 'utf8'));
+  try {
+    assert.ok(child.kill('SIGTERM'));
+    const [code, signal] = await closed;
+    assert.equal(signal, null);
+    assert.equal(code, 1);
+    assert.match(stderr, /Interrupted by SIGTERM/);
+    assert.deepEqual(fs.readdirSync(scratch), []);
+    assert.throws(() => process.kill(worker, 0), { code: 'ESRCH' });
+  } catch (failure) {
+    try { process.kill(worker, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    throw failure;
+  }
 });

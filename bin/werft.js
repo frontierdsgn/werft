@@ -105,15 +105,36 @@ const commands = {
     }
   },
   async smoke() {
-    const { spawnSync } = await import('node:child_process');
+    const { execFileSync, fork } = await import('node:child_process');
+    const { once } = await import('node:events');
     const { fileURLToPath } = await import('node:url');
+    const dir = path.resolve(positional[0] ?? '.');
+    // List the working files with the site's Git settings, including the caller's excludes.
+    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+      cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    });
     // Run dev and git without the caller's mail, Turnstile, signing or checkout settings.
     const env = Object.fromEntries(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP'].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
     Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull });
     const worker = fileURLToPath(new URL('./smoke.js', import.meta.url));
-    const result = spawnSync(process.execPath, [worker, positional[0] ?? '.'], { env, stdio: 'inherit' });
-    if (result.error) throw result.error;
-    process.exitCode = result.status ?? 1;
+    const child = fork(worker, [dir], { env, execArgv: [] });
+    const forward = (signal) => {
+      process.exitCode = 1;
+      child.kill(signal);
+    };
+    const interrupt = () => forward('SIGINT');
+    const terminate = () => forward('SIGTERM');
+    process.on('SIGINT', interrupt);
+    process.on('SIGTERM', terminate);
+    try {
+      const closed = once(child, 'close');
+      child.send(files, () => {}); // The worker can be interrupted before receiving the list.
+      const [status] = await closed;
+      process.exitCode ||= status ?? 1;
+    } finally {
+      process.off('SIGINT', interrupt);
+      process.off('SIGTERM', terminate);
+    }
   },
   dev: () => serveCommand(true),
   serve: () => serveCommand(false),

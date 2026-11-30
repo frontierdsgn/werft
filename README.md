@@ -538,6 +538,7 @@ and prints the failing step and the gateway's error response.
 
 The check leaves the site's working tree, branch and submissions unchanged. It needs no external
 network or credentials. Mail uses the local dev log driver and Turnstile is disabled.
+If the site's gate runs `werft smoke`, `update-sites` runs it once directly and again in the gate.
 
 ## Configuration
 

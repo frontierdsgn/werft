@@ -1,6 +1,8 @@
 // The worker for `werft smoke`, started with a local-only environment by the CLI.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,9 +22,10 @@ const git = (dir, ...args) => run('git', args, dir);
 const repo = '/api/v1/repos/werft/site';
 const branch = 'smoke';
 
-async function copySite(source, dir) {
-  const files = new Set(git(source, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean));
+async function copySite(source, dir, listing, signal) {
+  const files = new Set(listing.split('\0').filter(Boolean));
   for (const file of files) {
+    signal.throwIfAborted();
     if (file.startsWith('.werft/') || file.startsWith('node_modules/')) { files.delete(file); continue; }
     const from = path.join(source, file);
     const stat = await fs.stat(from).catch((error) => { if (error.code !== 'ENOENT') throw error; });
@@ -60,9 +63,9 @@ async function receivingForms(dir, files, contentDir, languages) {
   return [...forms].filter(([, form]) => form?.receive === true);
 }
 
-async function smoke(source, tmp) {
+async function smoke(source, tmp, listing, signal) {
   const dir = path.join(tmp, 'site');
-  const files = await copySite(source, dir);
+  const files = await copySite(source, dir, listing, signal);
   const email = 'smoke@werft.invalid';
   const password = randomUUID();
   const secret = randomUUID();
@@ -76,12 +79,14 @@ async function smoke(source, tmp) {
   const { site } = await loadSite(dir);
   const contentDir = site.contentDir ?? site.content ?? 'content';
   const forms = await receivingForms(dir, files, contentDir, siteLanguages(site));
+  signal.throwIfAborted();
   let startError;
   const dev = await serve({
     dir, port: 0, secret, dev: true, mail: 'log', out: path.join(tmp, 'build'),
     log: (line) => { if (line.startsWith('Build failed:')) startError = line; },
   });
   try {
+    signal.throwIfAborted();
     if (startError) throw new Error(`Start dev: ${startError}`);
     let token;
     async function request(step, route, status, body) {
@@ -91,7 +96,7 @@ async function smoke(source, tmp) {
       try {
         const response = await fetch(`${dev.url}/api/werft${route}`, {
           headers, method: body ? 'POST' : 'GET', body: body instanceof URLSearchParams ? body : JSON.stringify(body),
-          redirect: 'manual', signal: AbortSignal.timeout(30_000),
+          redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
         });
         const answer = await response.text();
         let data;
@@ -150,18 +155,43 @@ async function smoke(source, tmp) {
     }
     console.log(`Smoke check passed (${forms.length} receiving form${forms.length === 1 ? '' : 's'}).`);
   } finally {
-    await dev.close();
+    const closed = dev.close();
+    if (signal.aborted) dev.server.closeAllConnections();
+    await closed;
   }
 }
 
-const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'werft-smoke-'));
+const abort = new AbortController();
+let deadline;
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (abort.signal.aborted) return;
+    process.exitCode = 1;
+    abort.abort(new Error(`Interrupted by ${signal}`));
+    // A theme build may be waiting on work that does not observe the abort signal.
+    deadline = setTimeout(() => {
+      console.error(`Smoke check failed: ${abort.signal.reason.message}`);
+      process.exit(1);
+    }, 5_000);
+  });
+}
+const [listing] = await once(process, 'message');
+process.disconnect();
 const cwd = process.cwd();
+const tmp = mkdtempSync(path.resolve(os.tmpdir(), 'werft-smoke-'));
+function removeCopy() {
+  process.chdir(cwd);
+  rmSync(tmp, { recursive: true, force: true });
+}
+process.once('exit', removeCopy);
 try {
-  await smoke(path.resolve(cwd, process.argv[2]), path.resolve(tmp));
+  abort.signal.throwIfAborted();
+  await smoke(process.argv[2], tmp, listing, abort.signal);
 } catch (error) {
-  console.error(`Smoke check failed: ${error.message}`);
+  console.error(`Smoke check failed: ${(abort.signal.reason ?? error).message}`);
   process.exitCode = 1;
 } finally {
-  process.chdir(cwd);
-  await fs.rm(tmp, { recursive: true, force: true });
+  clearTimeout(deadline);
+  removeCopy();
+  process.off('exit', removeCopy);
 }
