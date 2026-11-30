@@ -11,6 +11,8 @@ const originalContent = fs.readFileSync(content, 'utf8');
 const section = j.page.frameLocator('#ve-frame').locator('section.scroll-photo');
 const image = section.getByRole('img', { name: 'Hohes Foto' });
 const overlay = j.page.locator('#ve-overlay');
+const preview = j.page.frameLocator('#ve-frame');
+const outlined = (state) => preview.locator(`[data-ve-outline~="${state}"]`);
 const wait = { timeout: 5000 };
 const fixturePaths = ['theme/index.js', 'content/pages/index.json', 'assets/img/scroll-photo.svg'];
 function commitFixture(message) {
@@ -28,7 +30,7 @@ async function prepare(page, { delta, wheel }) {
     const image = section.querySelector('img');
     const header = doc.querySelector('nav');
     const start = win.scrollY;
-    const targets = [[section, '.ve-section:not(.ve-hover)'], [image, '.ve-image']];
+    const targets = [[section, '[data-ve-outline~="section"]'], [image, '[data-ve-outline~="image"]']];
     win.scrollSamples = new Promise((resolve) => {
       const samples = [];
       let attempts = 0;
@@ -36,15 +38,17 @@ async function prepare(page, { delta, wheel }) {
       function sample() {
         const y = win.scrollY;
         if (y !== previous) {
-          const frameBox = frame.getBoundingClientRect();
-          const scale = frameBox.width / frame.offsetWidth;
+          const scale = frame.getBoundingClientRect().width / frame.offsetWidth;
           const errors = targets.map(([node, selector]) => {
             const rect = node.getBoundingClientRect();
-            const outline = document.querySelector('#ve-overlay ' + selector)?.getBoundingClientRect();
-            return outline ? Math.max(...['left', 'top', 'right', 'bottom'].map((edge) => {
-              const origin = edge === 'left' || edge === 'right' ? frameBox.left : frameBox.top;
-              return Math.abs(outline[edge] - origin - rect[edge] * scale);
-            })) : null;
+            const marked = doc.querySelector(selector);
+            const outline = marked?.getBoundingClientRect();
+            if (!outline) return null;
+            const style = win.getComputedStyle(marked);
+            if (style.outlineStyle === 'none') return null;
+            const expansion = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+            return Math.max(...['left', 'top', 'right', 'bottom'].map((edge, index) =>
+              Math.abs(outline[edge] + (index < 2 ? -expansion : expansion) - rect[edge]) * scale));
           });
           samples.push({ y, scale, headerTop: header.getBoundingClientRect().top, errors });
           previous = y;
@@ -67,7 +71,7 @@ try {
       label: 'Foto', fields: [fields.picture('photo', 'Foto')],
       render: (s, ctx) => ctx.html\`<section class="scroll-photo">\${ctx.img(s.photo)}</section>\`,
     },`)
-    .replace('</head>', '<style>body{overflow-x:clip!important}nav{position:sticky;top:0;z-index:1;background:white}.scroll-photo img{display:block;width:100%;height:2600px;object-fit:cover}</style></head>');
+    .replace('</head>', '<style>body{overflow-x:clip!important}nav{position:sticky;top:0;z-index:1;background:white}.scroll-photo img{display:block;width:100%;height:2600px;object-fit:cover}.text{min-height:1600px}</style></head>');
   const data = JSON.parse(originalContent);
   data.sections.unshift({ type: 'scrollPhoto', photo: { src: '/assets/img/scroll-photo.svg', alt: 'Hohes Foto' } });
   fs.writeFileSync(photo, '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1300"><rect width="600" height="1300" fill="#355c67"/><circle cx="300" cy="500" r="220" fill="#e2bb85"/></svg>');
@@ -85,8 +89,8 @@ try {
   await (await sidebar(j.page)).getByRole('button', { name: /^Start/ }).click();
   await j.step('hover the section and image, then select the image and its section', async () => {
     await image.hover({ position: { x: 120, y: 120 } });
-    await overlay.locator('.ve-image-chip').waitFor(wait);
-    await overlay.locator('.ve-section.ve-hover').waitFor(wait);
+    await outlined('image').waitFor(wait);
+    await outlined('section-hover').waitFor(wait);
     await image.click({ position: { x: 120, y: 120 } });
     const panel = j.page.locator('#ve-panel');
     await panel.getByRole('button', { name: 'Bild ändern' }).waitFor(wait);
@@ -99,7 +103,7 @@ try {
     await j.page.waitForFunction((mobile) => (document.querySelector('#ve-frame').offsetWidth === 390) === mobile, mobile);
     await section.evaluate((node) => node.ownerDocument.defaultView.scrollTo({ top: 0, behavior: 'instant' }));
     await image.hover({ position: { x: 120, y: 200 } });
-    await overlay.locator('.ve-image-chip').waitFor(wait);
+    await outlined('image').waitFor(wait);
     for (const [method, delta, wheel] of [['wheel', 120, true], ['programmatic', 180, false]]) {
       await j.step(`${label} ${method} keeps both outlines within 2 px`, async (page) => {
         const result = await prepare(page, { delta, wheel });
@@ -110,6 +114,45 @@ try {
       });
     }
   }
+  await j.step('wheel scroll moves hover to the section under a stationary pointer', async (page) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.getByRole('button', { name: 'Desktop-Ansicht' }).click();
+    await page.waitForFunction(() => document.querySelector('#ve-frame').offsetWidth === 1200);
+    const pointer = await image.evaluate((node) => {
+      const win = node.ownerDocument.defaultView;
+      const frame = win.frameElement;
+      win.scrollBy({ top: node.getBoundingClientRect().bottom - 250, behavior: 'instant' });
+      const stage = frame.getBoundingClientRect();
+      const scale = stage.width / frame.offsetWidth;
+      return { x: stage.left + 130 * scale, y: stage.top + 200 * scale };
+    });
+    await page.mouse.move(pointer.x, pointer.y);
+    await overlay.locator('.ve-image-chip').waitFor(wait);
+    await page.mouse.wheel(0, 600);
+    await page.waitForFunction(() => document.querySelector('#ve-frame').contentDocument.querySelector('.scroll-photo img').getBoundingClientRect().bottom <= 0);
+    const result = await page.evaluate(({ x, y }) => {
+      const frame = document.querySelector('#ve-frame');
+      const stage = frame.getBoundingClientRect();
+      const scale = stage.width / frame.offsetWidth;
+      const doc = frame.contentDocument;
+      const hit = doc.elementFromPoint((x - stage.left) / scale, (y - stage.top) / scale);
+      const target = hit?.closest('[data-werft-section]');
+      const rect = target?.getBoundingClientRect();
+      const outline = doc.querySelector('[data-ve-outline~="section-hover"]');
+      return {
+        target: target?.className,
+        error: outline && rect ? Math.abs(outline.getBoundingClientRect().top - rect.top) * scale : null,
+        matches: outline === target,
+        imageHover: !!doc.querySelector('[data-ve-outline~="image"]') || !!document.querySelector('#ve-overlay .ve-image-chip'),
+      };
+    }, pointer);
+    j.record('stationary-pointer.json', result);
+    expect(result.target === 'text' && result.matches && result.error !== null && result.error <= 2 && !result.imageHover, JSON.stringify(result));
+    await page.getByRole('button', { name: 'Desktop-Ansicht' }).hover();
+    await section.evaluate((node) => node.ownerDocument.defaultView.scrollBy({ top: 20, behavior: 'instant' }));
+    await outlined('section-hover').waitFor({ state: 'hidden', ...wait });
+  });
+
 } finally {
   fs.writeFileSync(theme, originalTheme);
   fs.writeFileSync(content, originalContent);
