@@ -77,7 +77,7 @@ const commands = {
     const started = Date.now();
     const result = await buildToDisk(positional[0] ?? '.', { out: option('out'), now: option('now') ? new Date(option('now')) : undefined });
     console.log(`Built ${result.files.length} files into ${result.outDir} in ${Date.now() - started} ms`);
-    for (const warning of result.warnings) console.warn(`warning: ${warning}`);
+    for (const warning of result.warnings) console.warn(`werft: warning: ${warning}`);
     if (result.schedule.next_publish) console.log(`Next scheduled publication: ${result.schedule.next_publish}`);
   },
   async check() {
@@ -104,7 +104,7 @@ const commands = {
     try {
       const result = await buildToDisk(dir, {
         out: path.join(tmp, 'site'), now: option('now') ? new Date(option('now')) : undefined,
-        renderUnknownBlock: () => raw(''),
+        renderUnknownBlock: () => raw(''), log: () => {},
       });
       const files = [];
       for (const rel of await fsStore(result.outDir).list('')) {
@@ -114,15 +114,24 @@ const commands = {
       // The content and the theme, so a finding can name where its address is written.
       const themeDir = path.relative(root, path.dirname(path.resolve(root, site.theme)));
       const themeFiles = themeDir ? (await store.list(themeDir)).filter((p) => /\.(js|css|html|json)$/.test(p) && !p.includes('node_modules/')).map((p) => `${themeDir}/${p}`) : [path.normalize(site.theme)];
-      for (const p of themeFiles) sources.push({ path: p, text: await store.readText(p) });
+      const brokenLinks = new Set(result.brokenLinks);
+      for (const p of themeFiles) {
+        if (!brokenLinks.has(p)) sources.push({ path: p, text: await store.readText(p) });
+      }
       const { findings, pages } = check({ files, site, redirects: result.redirects, sources });
       printFindings(findings);
-      for (const warning of result.warnings) console.warn(`warning: ${warning}`);
+      for (const warning of result.warnings) console.warn(`werft: warning: ${warning}`);
+      for (const link of brokenLinks) console.warn(`werft: warning: ${link}: static file is a broken link and was not copied`);
       const errors = findings.filter((f) => f.severity === 'error').length;
-      const warnings = findings.length - errors + contentFindings.length + result.warnings.length;
+      const warnings = findings.length - errors + contentFindings.length + result.warnings.length + brokenLinks.size;
       const failed = errors + (args.includes('--strict') ? warnings : 0);
       printSummary(errors, warnings, pages, files.length);
       if (failed) process.exitCode = 1;
+    } catch (error) {
+      if (error.code !== 'WERFT_BUILD_CONTENT') throw error;
+      console.error(error.message);
+      printSummary(1, contentFindings.length, 0, 0);
+      process.exitCode = 1;
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });
     }

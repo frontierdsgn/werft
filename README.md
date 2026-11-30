@@ -534,6 +534,10 @@ next successful build refreshes the page.
 
 ### Checking a site
 
+A published entry with an active section that references a missing pattern fails the build and
+`werft check`. Broken symbolic links in static files are skipped and counted as warnings by
+`werft check`.
+
 `werft check` builds the site into a temporary directory (the output directory stays as it is) and
 checks every page and stylesheet of the build, without network access. Each problem is printed once
 with its places (`file:line:column` in the build) and, where its address is written in the content
@@ -1025,6 +1029,10 @@ const navigation = ctx.html`<nav aria-label="${menu.label}">${menuList(menu.item
 ```
 
 ### Addresses
+
+The build and `werft check` reject entry slugs and addresses with dot path segments, as well
+as entries that resolve to the same output file. Generated links percent-encode characters that
+need it. `werft check` warns when a slug needs encoding and shows its encoded form.
 
 A page's address is its slug as a folder: `content/pages/kontakt.json` is `kontakt/` (the file
 `kontakt/index.html`), the home page `index` the site's root, the [not-found page](#not-found-page)
@@ -1549,7 +1557,8 @@ Explicit field names in the default forms editor must not start with `_` or equa
 
 - The body is urlencoded, multipart (files are dropped) or a JSON object; repeated names become lists. At
   most 64 KiB per request, 50 fields and 20,000 characters; fields whose name starts with `_` are not stored.
-- Each field declared with `"required": true` needs a non-blank value, including consent checkboxes.
+- Each field declared with `"required": true` needs a non-blank value. Required consent
+  checkboxes need a value that is not a clear no (`false`, `0`, `no`, `off`, `nein` or empty); any other value, such as a checkbox's own `on` or `Ja`, counts.
   The gateway uses the field names from `ctx.formFields()` and checks the page language's field
   list when present, otherwise the receiving form's field list. Missing values return 422 before
   storing or sending mail.
