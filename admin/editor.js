@@ -687,7 +687,7 @@ doc.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' || (event.key === 'Enter' && !multi && !event.shiftKey)) { event.preventDefault(); node.blur(); return; }
   }
   if (event.key === 'Escape' && closeEditorLayer()) { event.preventDefault(); return; }
-  shortcuts(event, !!node && active?.el !== node);
+  shortcuts(event, !!node && !(active?.el === node && active.savedWhileFocused));
 });
 doc.addEventListener('paste', (event) => {
   if (!active || !event.clipboardData) return;
@@ -1730,7 +1730,10 @@ async function save() {
   for (const [path, u] of pendingUploads()) changes.push({ operation: 'create', path, content: u.base64 });
   for (const path of removed) changes.push({ operation: 'delete', path });
   if (!changes.length) return;
-  if (active) active.started = false;
+  if (active) {
+    active.started = false;
+    active.savedWhileFocused = true;
+  }
   const titles = changes.filter((c) => c.path.endsWith('.json')).map((c) => {
     const data = files.get(c.path)?.data ?? JSON.parse(files.get(c.path)?.saved ?? '{}');
     return data.title ?? describe(Object.keys(SETTINGS).find((k) => fileOf(k) === c.path) ?? '')?.title ?? c.path.split('/').pop().replace(/\.json$/, '');
@@ -2688,16 +2691,18 @@ function startEntry() {
   return 'account';
 }
 
-let confirmingAddress = false;
+let addressConfirmation = null;
 window.addEventListener('hashchange', async () => {
   const { source, language } = readAddress();
   layout(); // Keep the address of the open entry until the new address is accepted.
-  if (confirmingAddress || !validEntry(source, language) || (source === selection && language === lang)) return;
+  // The dialog closes visually before its close event resolves the previous request.
+  if (addressConfirmation) await addressConfirmation;
+  if (!validEntry(source, language) || (source === selection && language === lang)) return;
   if (isDirty()) {
     if ($('#ve-confirm').open) return;
-    confirmingAddress = true;
-    const accepted = await confirmDialog(t('address.unsavedTitle'), t('address.unsavedText'), t('continue'));
-    confirmingAddress = false;
+    addressConfirmation = confirmDialog(t('address.unsavedTitle'), t('address.unsavedText'), t('continue'));
+    const accepted = await addressConfirmation;
+    addressConfirmation = null;
     if (!accepted) return;
   }
   switchLanguage(language, source);

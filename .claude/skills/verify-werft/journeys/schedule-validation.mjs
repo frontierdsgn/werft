@@ -24,7 +24,7 @@ try {
     await start.fill('2099-06-01T12:00');
     await error.waitFor({ timeout: 5000 });
     await bar.getByText(/Ungültiger Zeitraum/).waitFor();
-    const end = page.getByLabel('Ausblenden am', { exact: true });
+    const end = page.locator('.ve-schedule').getByLabel('Ausblenden am', { exact: true });
     assert.equal(await end.getAttribute('aria-invalid'), 'true');
     const head = j.git('rev-parse', 'HEAD');
     await page.getByRole('button', { name: 'Speichern (Strg+S)' }).click();

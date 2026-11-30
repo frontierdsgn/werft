@@ -90,7 +90,7 @@ export default theme;
     await panel.getByRole('button', { name: 'Bild ändern' }).waitFor({ timeout: 5000 });
     await panel.getByRole('button', { name: 'Fertig', exact: true }).press('Enter');
     assert.ok(await focused(image));
-    await image.click();
+    await image.press('Enter');
     await panel.getByRole('button', { name: 'Bild ändern' }).waitFor({ timeout: 5000 });
     await page.keyboard.press('Escape');
     await panel.waitFor({ state: 'hidden' });

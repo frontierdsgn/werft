@@ -14,6 +14,9 @@ const wait = { timeout: 15000 };
 const nav = j.page.getByRole('navigation');
 const seiten = j.page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true });
 
+// The journey controls when to reopen the editor after changing its fixture.
+await j.page.addInitScript(() => document.addEventListener('werft:reload', (event) => event.preventDefault()));
+
 try {
   await j.step('a visitor sends the form Anfrage (as a bot would, over HTTP)', async () => {
     const response = await fetch(`${j.run.url}/api/werft/forms/anfrage`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: `karte-${stamp}@verify.test`, nachricht: `Neu ${stamp}`, _redirect: '/danke/' }) });
@@ -100,7 +103,8 @@ try {
     await page.getByRole('heading', { name: /^Kontakt/, level: 1 }).waitFor(wait);
     await page.getByRole('textbox', { name: 'Titel', exact: true }).fill('Kontakt geändert');
     await address('page:index');
-    const prompt = page.getByRole('dialog', { name: 'Ungespeicherte Änderungen' });
+    const prompt = page.locator('#ve-confirm');
+    await prompt.getByRole('heading', { name: 'Ungespeicherte Änderungen' }).waitFor(wait);
     await prompt.getByRole('button', { name: 'Abbrechen' }).click();
     expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', 'cancel did not restore the address');
     await address('page:index');

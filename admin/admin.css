@@ -30,7 +30,7 @@ kbd{font:11px/1 ui-monospace,monospace;color:var(--ve-muted);border:1px solid va
 #ve-app[data-canvas=false] #ve-stage{display:none}
 #ve-phonebar{display:none}
 /* Fixed rows: the banner and the phone bar are often hidden. */
-#ve-top{grid-row:1}#ve-banner{grid-row:2}#ve-dev-notice{grid-row:3}#ve-body{grid-row:4}#ve-phonebar{grid-row:5}
+#ve-top{grid-row:1}#ve-banner{grid-row:2}#ve-dev-notice{grid-row:3;z-index:auto!important}#ve-body{grid-row:4}#ve-phonebar{grid-row:5}
 
 /* ---- Top bar ---- */
 #ve-top{position:relative;z-index:30;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:0 12px;background:var(--ve-chrome);border-bottom:1px solid var(--ve-line);min-width:0}

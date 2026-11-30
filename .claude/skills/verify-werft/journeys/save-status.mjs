@@ -31,7 +31,7 @@ try {
   await j.signIn();
   await j.step('open the page Start', async (page) => {
     await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
-    await page.getByRole('heading', { name: 'Start', level: 1 }).waitFor();
+    await page.getByRole('heading', { name: /^Start/, level: 1 }).waitFor();
   });
   outside('Viele Seiten', () => { for (const file of bulk) fs.writeFileSync(path.join(pagesDir, file), '{"title":"Seite","status":"published"}\n'); });
 
@@ -45,10 +45,11 @@ try {
     expect(built().commit === head, `_werft/build.json names ${built().commit}, HEAD is ${head}`);
   });
 
-  await j.step('another entry does not claim the save', async (page) => {
+  await j.step('the status of the whole save stays visible across entries', async (page) => {
+    const saved = await bar(page).textContent();
     await (await sidebar(page)).getByRole('button', { name: /^Kontakt/ }).click();
-    await page.getByRole('heading', { name: 'Kontakt', level: 1 }).waitFor();
-    expect(!(await bar(page).textContent()).includes('Online'), `Kontakt's bar: ${await bar(page).textContent()}`);
+    await page.getByRole('heading', { name: /^Kontakt/, level: 1 }).waitFor();
+    expect((await bar(page).textContent()) === saved, `Kontakt's bar: ${await bar(page).textContent()}`);
     await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await bar(page).getByText(/^Online seit/).waitFor({ timeout: 5000 });
   });

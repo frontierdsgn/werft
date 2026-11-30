@@ -6,7 +6,7 @@
 // The heading is saved and shown on the public page; the rest is discarded with "Alle Änderungen
 // verwerfen …".
 //   node journeys/inline-editing.mjs <run-dir>
-// The fixture's text heading gets a maximum length of 80 (as phone-editing gives it), committed once.
+// The fixture limits the heading to 80 characters and rich text to 200 for this journey.
 import fs from 'node:fs';
 import path from 'node:path';
 import { journey, expect, sidebar } from './lib.mjs';
@@ -25,21 +25,20 @@ const frame = j.page.frameLocator('#ve-frame');
 const themeFile = path.join(j.run.site, 'theme/index.js');
 const barButtons = (page) => page.locator('#ve-overlay .ve-field-bar button').evaluateAll((nodes) => nodes.map((n) => n.textContent.trim()));
 
+const originalTheme = fs.readFileSync(themeFile, 'utf8');
+const limitedTheme = originalTheme
+  .replace("string('heading', 'Überschrift')", "string('heading', 'Überschrift', { maxLength: 80 })")
+  .replace("markdown('body', 'Text')", "markdown('body', 'Text', { maxLength: 200 })");
+const changeTheme = async (theme) => {
+  fs.writeFileSync(themeFile, theme);
+  for (const deadline = Date.now() + 20000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 200))) {
+    if ((await (await fetch(`${j.run.url}/admin/site/theme/index.js`)).text()) === theme) return;
+  }
+  throw new Error('the editor does not serve the expected theme');
+};
+
 try {
-  await j.step('the fixture heading has a maximum length of 80', async () => {
-    const theme = fs.readFileSync(themeFile, 'utf8');
-    const limited = "string('heading', 'Überschrift', { maxLength: 80 })";
-    if (!theme.includes(limited)) {
-      fs.writeFileSync(themeFile, theme.replace("string('heading', 'Überschrift')", limited)
-        .replace("markdown('body', 'Text')", "markdown('body', 'Text', { maxLength: 200 })"));
-      j.git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-q', '-m', 'Limit the text heading', '--', 'theme/index.js');
-    }
-    let served = '';
-    for (const deadline = Date.now() + 20000; Date.now() < deadline && !served.includes('maxLength: 80'); await new Promise((r) => setTimeout(r, 250))) {
-      served = await (await fetch(`${j.run.url}/admin/site/theme/index.js`)).text();
-    }
-    expect(served.includes('maxLength: 80'), 'the editor does not serve the limited theme');
-  });
+  await j.step('limit the heading to 80 characters and the rich text to 200', () => changeTheme(limitedTheme));
   await j.signIn();
   await j.step('open the page Start: "Desktop" draws it 1200 px wide, scaled to the room beside the panel', async (page) => {
     await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
@@ -205,5 +204,5 @@ try {
   const unexpected = j.failed.filter((response) => !/^(401 GET .*\/api\/werft\/me|400 POST .*\/api\/werft\/login\/oauth\/access_token)$/.test(response));
   expect(unexpected.length === 0, `unexpected responses: ${unexpected.join(' | ')}`);
 } finally {
-  await j.done();
+  try { await changeTheme(originalTheme); } finally { await j.done(); }
 }
