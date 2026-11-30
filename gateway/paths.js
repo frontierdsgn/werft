@@ -5,5 +5,5 @@
 const encoder = new TextEncoder();
 
 export const validPath = (path) => typeof path === 'string'
-  && !/[\u0000-\u001f\u007f]/.test(path)
+  && !/[\u0000-\u001f\u007f-\u009f]/.test(path)
   && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git' && encoder.encode(part).length <= 255);

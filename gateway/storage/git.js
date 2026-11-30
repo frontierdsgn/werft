@@ -20,7 +20,7 @@ function git(cwd, args, { env, buffer = false, input } = {}) {
 
 const conflict = (message) => Object.assign(new Error(message), { status: 409 });
 const invalidMessage = () => Object.assign(new Error('Invalid commit message'), { status: 422 });
-const invalid = (p) => Object.assign(new Error(`Invalid path ${JSON.stringify(p)}`), { status: 422 });
+const invalid = (p) => Object.assign(new Error(`Invalid path ${JSON.stringify(p)}`), { status: 422, invalidPath: p });
 // An ls-tree -z entry: "<meta>\t<path>", where the path may itself hold tabs.
 const entry = (line) => { const tab = line.indexOf('\t'); return [line.slice(0, tab), line.slice(tab + 1)]; };
 
@@ -110,7 +110,7 @@ export async function gitStorage(siteDir) {
       });
       if (ignored) {
         const change = changes.find((c) => repoPath(c.path) === ignored.split('\0')[0].replace(/^\.\//, ''));
-        throw Object.assign(invalid(change.path), { ignoredPath: change.path });
+        throw invalid(change.path);
       }
       const listedBefore = await git(top, ['ls-tree', '-r', '-z', parent, '--', ...paths]);
       const tracked = new Set(listedBefore.split('\0').filter(Boolean).map((line) => entry(line)[1]));
@@ -119,7 +119,9 @@ export async function gitStorage(siteDir) {
         for (const change of changes) {
           const file = path.join(dir, change.path);
           const stat = await fs.lstat(file).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
-          if (stat?.isDirectory() || (change.data && stat?.isSymbolicLink())) throw new Error('Expected a regular file.');
+          if (stat?.isDirectory() || (change.data && stat && (!stat.isFile() || !tracked.has(repoPath(change.path))))) {
+            throw invalid(change.path);
+          }
           touched.push(change.path);
           if (change.data) {
             await fs.mkdir(path.dirname(file), { recursive: true });
@@ -132,17 +134,21 @@ export async function gitStorage(siteDir) {
         await git(top, ['add', '--', ...paths]);
         await git(top, ['commit', '--quiet', '--allow-empty', '-m', message, '--', ...paths], { env: who });
       } catch (e) {
-        const restore = [];
-        for (const p of touched) {
-          if (tracked.has(repoPath(p))) restore.push(repoPath(p));
-          else {
-            const file = path.join(dir, p);
-            await fs.rm(file, { force: true });
-            await removeEmptyParents(file);
+        try {
+          const restore = [];
+          for (const p of touched) {
+            if (tracked.has(repoPath(p))) restore.push(repoPath(p));
+            else {
+              const file = path.join(dir, p);
+              await fs.rm(file, { force: true });
+              await removeEmptyParents(file);
+            }
           }
+          if (touched.length) await git(top, ['reset', '-q', parent, '--', ...touched.map(repoPath)]);
+          if (restore.length) await git(top, ['checkout', parent, '--', ...restore]);
+        } catch (rollbackError) {
+          throw new AggregateError([e, rollbackError], 'Local save and rollback failed.');
         }
-        if (touched.length) await git(top, ['reset', '-q', parent, '--', ...touched.map(repoPath)]);
-        if (restore.length) await git(top, ['checkout', parent, '--', ...restore]);
         throw e;
       }
       const result = await head(branch);

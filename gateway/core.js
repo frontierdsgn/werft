@@ -572,7 +572,7 @@ export function createGateway(options) {
       result = await storage.commit({ branch, parent: head.sha, message, author: { name: user.name ?? user.email, email: user.email }, changes });
     } catch (e) {
       if (e.status === 409) return error(409, t('conflict.save'));
-      if (e.ignoredPath) return invalidPath(t, e.ignoredPath);
+      if (e.invalidPath) return invalidPath(t, e.invalidPath);
       throw e;
     }
     await onCommit?.({ ...result, message, author: user.email, paths: changes.map((c) => c.path) });
@@ -639,9 +639,7 @@ export function createGateway(options) {
       if (path && !visible(path)) return json([]);
       const limit = Math.min(queryInteger(q, 'limit', 30, 0), 100);
       if (!limit) return json([]);
-      const head = await storage.head(branch);
-      const file = path && (await treeAt(head.sha)).some((entry) => entry.path === path);
-      return json((await storage.log({ branch, path, limit, skipPrivate: !file })).map(giteaCommit));
+      return json((await storage.log({ branch, path, limit, skipPrivate: true })).map(giteaCommit));
     }
     return error(404, 'Not found');
   }
@@ -870,11 +868,12 @@ export function createGateway(options) {
     const body = await controlJson(request);
     checkPasswordLength(body, t);
     if (body.action !== undefined && !['signout', 'delete', 'two-factor-off'].includes(body.action)) return error(422, t('unknownAction'));
-    if (!validEmail(body.email)) return error(422, t('email.invalid'));
+    if (!singleLine(body.email) || !body.email.trim()) return error(422, t('email.invalid'));
     const invalidName = nameError(body.name);
     if (invalidName) return error(422, t(invalidName));
     const email = body.email.trim();
     const existing = findUser(users, email);
+    if (!existing && body.action === undefined && !isAddress(email)) return error(422, t('email.invalid'));
     let next;
     if (body.action === 'signout') {
       if (!existing) return error(404, t('users.unknown'));

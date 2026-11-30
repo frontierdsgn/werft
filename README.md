@@ -1263,8 +1263,7 @@ client's address; that address keeps its failures.
 
 The gateway accepts passwords up to 1024 UTF-8 bytes. Control requests, including sign-in and
 bulk file reads, are limited to 64 KiB. Each bulk file read accepts up to 200 distinct paths.
-The editor batches its file reads within these limits. Repository-wide and folder commit history
-omit commits that changed protected `.werft` files, including commits that also changed public files.
+The editor batches its file reads within these limits. Commit history omits commits that changed protected `.werft` files, including commits that also changed public files.
 
 Where the counts live:
 
@@ -1511,8 +1510,9 @@ first non-whitespace character is `=`, `+`, `-` or `@`, gets a leading `'`, so a
 spreadsheet formula. Submissions hold personal data: keep the
 repository private.
 
-JSON submissions accept strings as field values. Other JSON values count as empty. A translated
-form without fields uses the default form's field definitions, including required fields.
+JSON submissions keep strings, convert booleans to text, and keep only string elements in arrays.
+Other JSON values count as empty. A translated form without fields uses the default form's field
+definitions, including required fields.
 
 Deleting is final: the gateway replaces `werft-submissions` with one new commit holding the
 remaining submissions and no history, so no branch leads to a deleted submission any more. Copies

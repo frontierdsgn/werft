@@ -10,7 +10,7 @@ import { createGateway, gatewaySite } from '../gateway/core.js';
 import { fields } from '../lib/index.js';
 import { gitStorage } from '../gateway/storage/git.js';
 import { githubStorage } from '../gateway/storage/github.js';
-import { hashPassword, serializeUsers } from '../gateway/auth.js';
+import { hashPassword, parseUsers, serializeUsers } from '../gateway/auth.js';
 import { codeAt, newSecret, sealSecret, STEP } from '../gateway/totp.js';
 import { memoryMail } from '../gateway/mail.js';
 import { fakeGitHub } from './fake-github.js';
@@ -159,7 +159,7 @@ test('only direct JSON entries get post and collection write permissions', async
   }
 });
 
-test('root and folder commit history omit commits that touch private files', async () => {
+test('root, folder and file commit history omit commits that touch private files', async () => {
   const files = Object.fromEntries(Object.entries(await repoFiles()).filter(([p]) => p.startsWith('site/')).map(([p, text]) => [p.slice(5), text]));
   const { storage } = await setup(files, '.');
   const handler = createGateway({ storage, secret: 'x'.repeat(32), site: { contentDir: 'content' } });
@@ -177,7 +177,7 @@ test('root and folder commit history omit commits that touch private files', asy
   await add('private', ['.werft/note.txt']);
   await add('mixed', ['.werft/note.txt', 'content/user-visible.txt']);
   await add('public', ['content/user-visible.txt']);
-  for (const query of ['', '?path=content']) {
+  for (const query of ['', '?path=content', '?path=content/user-visible.txt']) {
     const result = await handler(new Request(API + '/commits' + query, {
       headers: { authorization: `token ${access_token}` },
     }));
@@ -249,6 +249,7 @@ test('rejects invalid commit messages and path segments before saving', async ()
   const file = { operation: 'create', path: 'example.txt', content: b64('hello') };
   for (const message of ['', ' ', 'bad\0message']) assert.equal((await save([file], message)).status, 422);
   assert.equal((await save([{ ...file, path: 'é'.repeat(128) }])).status, 422);
+  assert.equal((await save([{ ...file, path: 'control\u0085.txt' }])).status, 422);
   assert.equal(store.working(file.path) ?? null, null);
 });
 
@@ -275,7 +276,12 @@ test('local git refuses ignored paths and rolls back failed saves', { skip: kind
   assert.ok(!local.working('ignored.txt'));
   await assertClean();
   fs.mkdirSync(path.join(local.root, 'site/leftover'));
-  assert.equal((await save(added, removed, { ...added, path: 'leftover' })).status, 500);
+  assert.equal((await save(added, removed, { ...added, path: 'leftover' })).status, 422);
+  await assertClean();
+  fs.writeFileSync(path.join(local.root, 'site/untracked.txt'), 'Keep this file');
+  assert.equal((await save(added, removed, { ...added, path: 'untracked.txt' })).status, 422);
+  assert.equal(local.working('untracked.txt'), 'Keep this file');
+  fs.unlinkSync(path.join(local.root, 'site/untracked.txt'));
   await assertClean();
   const hook = path.join(local.root, '.git/hooks/pre-commit');
   fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
@@ -326,7 +332,7 @@ test('commits a change, then refuses a stale one', async () => {
   assert.equal(commits.at(-1).author, 'admin@example.test');
   assert.equal((await update('{"title":"Alt"}\n')).status, 409);
   const { data: log } = await call('/commits?sha=main&path=content/pages/index.json&limit=100', { token });
-  assert.deepEqual(log.map((c) => c.commit.message), ['Edit start', 'init']);
+  assert.deepEqual(log.map((c) => c.commit.message), ['Edit start'], 'the initial commit also changed the private users file');
 });
 
 test('moves and deletes files', async () => {
@@ -585,6 +591,30 @@ test('validates user actions, names, email addresses and methods', async () => {
   assert.equal(created.data.users.find((u) => u.email === 'new@example.test').name, 'New Name');
 });
 
+test('administrators can manage existing accounts with a dotless email domain', async () => {
+  const secret = 'x'.repeat(32);
+  const files = await repoFiles();
+  const email = 'ada@localhost';
+  const users = parseUsers(files['site/.werft/users.json']);
+  users.push({
+    email, name: 'Ada', role: 'contributor', password: await hashPassword('user-password', 1000),
+    totp: await sealSecret(secret, newSecret()),
+  });
+  files['site/.werft/users.json'] = serializeUsers(users);
+  const { storage } = await setup(files);
+  const handler = createGateway({ storage, secret, site: { contentDir: 'content' } });
+  const post = (path, body, token) => handler(new Request(ORIGIN + '/api/werft' + path, {
+    method: 'POST', body: JSON.stringify(body), headers: token ? { authorization: 'token ' + token } : {},
+  }));
+  const { access_token } = await (await post('/session', { email: 'admin@example.test', password: 'admin-password' })).json();
+  const save = (body) => post('/users', { email, ...body }, access_token);
+  for (const action of ['signout', 'two-factor-off']) assert.equal((await save({ action })).status, 200, action);
+  const changed = await save({ role: 'editor' });
+  assert.equal((await changed.json()).users.find((user) => user.email === email).role, 'editor');
+  assert.equal((await save({ action: 'delete' })).status, 200);
+  assert.equal((await save({ password: 'user-password' })).status, 422);
+});
+
 test('password reset responds normally when the configured URL is malformed', async () => {
   const { storage } = await setup({
     ...await repoFiles(), 'site/content/settings/site.json': '{"url":"http://"}',
@@ -839,7 +869,7 @@ test('a change to the own account keeps a newer password and needs a valid sessi
   assert.ok(await signIn('raced@example.test', 'admin-set-password'), 'the administrator\'s password stays');
 });
 
-test('requires string JSON fields and inherits fields from the default form', async () => {
+test('validates JSON fields and inherits fields from the default form', async () => {
   const definition = { receive: true, fields: [
     { type: 'text', name: 'name', required: true },
     { type: 'consent', name: 'agree', required: true },
@@ -854,11 +884,18 @@ test('requires string JSON fields and inherits fields from the default form', as
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ _lang: 'en', name: 'Ada', agree: 'yes', ...body }),
   }));
-  for (const value of [{}, ['yes'], 1, false]) {
-    assert.equal((await send({ name: value })).status, 422);
-    assert.equal((await send({ agree: value })).status, 422);
-  }
-  assert.equal((await send({})).status, 201);
+  for (const value of [{}, [false, 1], 1]) assert.equal((await send({ name: value })).status, 422);
+  for (const value of [{}, ['yes'], 1, false]) assert.equal((await send({ agree: value })).status, 422);
+  assert.equal((await send({ name: ['Ada', false, 'Ed'], agree: true })).status, 201);
+  const login = await handler(new Request(ORIGIN + '/api/werft/session', {
+    method: 'POST', body: JSON.stringify({ email: 'admin@example.test', password: 'admin-password' }),
+  }));
+  const { access_token } = await login.json();
+  const response = await handler(new Request(ORIGIN + '/api/werft/submissions', {
+    headers: { authorization: 'token ' + access_token },
+  }));
+  const { forms } = await response.json();
+  assert.deepEqual(forms.find((form) => form.slug === 'required').submissions[0].fields, { name: ['Ada', 'Ed'], agree: 'true' });
 });
 
 test('mail-only form saves enforce the mail recipient limit', async () => {
@@ -950,10 +987,10 @@ test('rejects JSON form bodies that are not objects', async () => {
   for (const value of ['hello', ['a', 'b'], null, 42, true]) assert.equal((await jsonNewsletter(value)).status, 400);
 });
 
-test('treats blank repeated honeypots and non-string JSON honeypots as empty', async () => {
+test('checks repeated honeypots and treats JSON false as empty', async () => {
   assert.equal((await jsonNewsletter({ message: 'json', _gotcha: false })).status, 201);
   assert.equal((await postNewsletter(new URLSearchParams('message=hi&_gotcha=&_gotcha=+'))).status, 201);
-  assert.equal((await jsonNewsletter({ message: 'json-array', _gotcha: ['', 'spam'] })).status, 201);
+  assert.equal((await jsonNewsletter({ message: 'json-array', _gotcha: ['', 'spam'] })).status, 200);
   assert.equal((await postNewsletter(new URLSearchParams('message=bot&_gotcha=&_gotcha=spam'))).status, 200);
 });
 
@@ -989,7 +1026,7 @@ test('with a Turnstile secret, takes only submissions Turnstile confirms', async
 
 test('required consent accepts only affirmative values', async () => {
   const definition = { receive: true, fields: [{ type: 'consent', name: 'consent', required: true, value: 'agreed' }] };
-  const admin = await signIn('admin@test', 'admin-password');
+  const admin = await signIn('admin@example.test', 'admin-password');
   const created = await call('/contents', {
     token: admin, method: 'POST',
     body: { files: [{ operation: 'create', path: 'content/forms/consent.json', content: b64(JSON.stringify(definition)) }] },

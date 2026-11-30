@@ -100,7 +100,11 @@ async function readFields(request) {
   if (type.includes('json')) {
     const body = await request.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Expected a JSON object');
-    for (const [name, value] of Object.entries(body)) fields[name] = typeof value === 'string' ? value : '';
+    for (const [name, value] of Object.entries(body)) {
+      if (Array.isArray(value)) fields[name] = value.filter((item) => typeof item === 'string');
+      else if (typeof value === 'boolean' && !(name === '_gotcha' && value === false)) fields[name] = String(value);
+      else fields[name] = typeof value === 'string' ? value : '';
+    }
     return fields;
   }
   for (const [name, value] of await request.formData()) {
