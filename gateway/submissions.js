@@ -102,13 +102,14 @@ async function readFields(request) {
 export function submissions({ storage, branch, site, now, secret, mail, turnstileSecret, allowLogMail, localeOf, fetch: request = (...args) => fetch(...args) }) {
   // A form's definition: in the default language, else in another language of the site (a
   // translated form keeps its name, so its submissions are kept with the original's).
-  const formDirs = [site.contentDir, ...(site.languages ?? []).slice(1).map((l) => `${site.contentDir}/${l}`)];
-  const slugOfForm = (path) => formDirs.map((dir) => path.startsWith(`${dir}/forms/`) && /^([^/]+)\.json$/.exec(path.slice(dir.length + 7))?.[1]).find(Boolean);
+  const formDirs = () => [site.contentDir, ...(site.languages ?? []).slice(1).map((l) => `${site.contentDir}/${l}`)];
+  const slugOfForm = (path, dirs) => dirs.map((dir) => path.startsWith(`${dir}/forms/`) && /^([^/]+)\.json$/.exec(path.slice(dir.length + 7))?.[1]).find(Boolean);
   // With the language it is in (null for a site without languages).
   const definitionOf = async (sha, slug) => {
-    for (const [i, dir] of formDirs.entries()) {
+    const languages = site.languages;
+    for (const [i, dir] of formDirs().entries()) {
       const bytes = await storage.read(sha, `${dir}/forms/${slug}.json`);
-      if (bytes) return { form: parse(bytes) ?? {}, lang: site.languages?.[i] ?? null };
+      if (bytes) return { form: parse(bytes) ?? {}, lang: languages?.[i] ?? null };
     }
     return null;
   };
@@ -117,14 +118,15 @@ export function submissions({ storage, branch, site, now, secret, mail, turnstil
   const canSend = (to) => !!mail && to.length > 0 && (mail.kind !== 'log' || allowLogMail);
 
   function validSettings(changes, paths) {
+    const dirs = formDirs();
     const after = new Set(paths);
     for (const { path, data } of changes) {
       if (data) after.add(path);
       else after.delete(path);
     }
     return changes.every(({ path, data }) => {
-      const slug = data && slugOfForm(path);
-      if (!slug || path !== formDirs.map((dir) => `${dir}/forms/${slug}.json`).find((p) => after.has(p))) return true;
+      const slug = data && slugOfForm(path, dirs);
+      if (!slug || path !== dirs.map((dir) => `${dir}/forms/${slug}.json`).find((p) => after.has(p))) return true;
       const form = parse(data);
       return form?.receive !== true || form.store !== false || canSend(recipients(form));
     });
@@ -378,11 +380,12 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
     // After a deletion too, so the page shows what is left.
     const main = (await storage.head(branch)).sha;
     const tree = (await storage.tree(main)).map((e) => e.path);
-    const forms = [...new Set(tree.map(slugOfForm).filter(Boolean))];
+    const dirs = formDirs();
+    const forms = [...new Set(tree.map((path) => slugOfForm(path, dirs)).filter(Boolean))];
     const at = await head();
     const sent = (await pathsAt(at)).filter(isSubmission);
     // The title in the default language where the form has one.
-    const titles = await readMany(main, forms.map((slug) => formDirs.map((dir) => `${dir}/forms/${slug}.json`).find((p) => tree.includes(p))));
+    const titles = await readMany(main, forms.map((slug) => dirs.map((dir) => `${dir}/forms/${slug}.json`).find((p) => tree.includes(p))));
     const texts = at ? await readMany(at, sent) : [];
     const bySlug = new Map(forms.map((slug, i) => [slug, { slug, title: parse(titles[i])?.title ?? slug, submissions: [] }]));
     sent.forEach((path, i) => {

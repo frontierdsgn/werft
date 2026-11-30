@@ -48,6 +48,21 @@ test('calls the deploy hook when a scheduled entry is due, if there is one', asy
   assert.deepEqual([result.rebuilt, result.due], [false, ['due']]);
 });
 
+test('live and tick handle an HTML fallback for missing build metadata', async () => {
+  const { call } = await setup({
+    ASSETS: { fetch: async () => new Response('<html>Fallback</html>', { headers: { 'content-type': 'text/html' } }) },
+    WERFT_TICK_KEY: 'k'.repeat(32),
+  });
+  const session = await call('/api/werft/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@test', password: 'admin-password' }) });
+  const { access_token } = await session.json();
+  const live = await call('/api/werft/live', { headers: { authorization: `token ${access_token}` } });
+  assert.equal(live.status, 200);
+  assert.equal((await live.json()).state, 'unknown');
+  const tick = await call(`/api/werft/tick?key=${'k'.repeat(32)}`);
+  assert.equal(tick.status, 200);
+  assert.deepEqual((await tick.json()).due, ['due']);
+});
+
 test('counts failed sign-ins in the WERFT_KV namespace, by the client address Cloudflare sends', async () => {
   const kv = new Map();
   const WERFT_KV = {
