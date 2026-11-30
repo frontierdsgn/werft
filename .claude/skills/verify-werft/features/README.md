@@ -31,7 +31,7 @@ evidence and cleanup.
   1. `form-email-only`, `edit-page`, `sidebar`, `inline-editing`, `sections`, `schedule-validation`,
      `embed-validation`, `form-field-names`, `missing-preview`, `languages`, `editor-controls`,
      `editor-accessible-labels`, `editor-keyboard`, `upload-name-length`, `upload-undo`,
-     `editor-save-errors`.
+     `editor-save-errors`, `roles`.
   2. `phone-layout`, `phone-editing`, `links`, `signout-draft`.
   3. `save-status`, `save-sequence`, `page-templates`.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
@@ -97,8 +97,8 @@ evidence and cleanup.
 - [Settings and menus for editors](./editor-settings.md): a theme opens the phone number and a
   menu to editors and keeps a code for administrators; the gateway refuses the rest. Journey
   `journeys/editor-settings.mjs`.
-- [Users and roles](./users-roles.md): sign-in per role, what an editor and an author may change. No
-  journey yet: drive it from the file's recipe.
+- [Users and roles](./users-roles.md): sign-in per role, own posts, read-only entries and media
+  permissions. Journey `journeys/roles.mjs` covers authors and contributors.
 
 
 ## Editor fixes

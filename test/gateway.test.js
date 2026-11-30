@@ -364,6 +364,19 @@ test('applies WordPress-style roles', async () => {
   assert.equal(store.working('content/events/a.json'), '{"title":"A","status":"published"}\n');
   assert.equal((await create(contrib, 'content/events/c.json', '{"title":"C","status":"published"}')).status, 403, 'contributors cannot publish');
   assert.equal((await create(contrib, 'content/events/c.json', '{"title":"C","status":"pending"}')).status, 201, 'contributors submit for review');
+  const permissions = async (token) => (await call('/file-contents?ref=main&permissions=edit', {
+    token, method: 'POST', body: { files: ['content/events/a.json', 'content/events/b.json', 'content/events/c.json'] },
+  })).data.map(({ canEdit }) => canEdit);
+  assert.deepEqual(await permissions(author), [false, true, false]);
+  assert.deepEqual(await permissions(contrib), [false, false, true]);
+  const posts = Array.from({ length: 9 }, (_, i) => `content/events/permission-${i}.json`);
+  const query = '/file-contents?ref=main&permissions=edit';
+  const read = (token, files, url = query) => call(url, { token, method: 'POST', body: { files } });
+  for (const token of [author, contrib]) {
+    assert.equal((await read(token, posts)).status, 422);
+    assert.equal((await read(token, [...posts.slice(0, 8), 'content/pages/index.json'])).status, 200);
+    assert.equal((await read(token, posts, '/file-contents?ref=main')).status, 200);
+  }
   assert.equal((await create(contrib, 'assets/img/x.png', 'x')).status, 403, 'contributors cannot upload');
   assert.deepEqual((await call(`${ORIGIN}/api/werft/me`, { token: contrib })).data.statuses, ['draft', 'pending'], 'the admin offers contributors only what they may save');
   assert.deepEqual((await call(`${ORIGIN}/api/werft/me`, { token: author })).data.statuses, ['draft', 'pending', 'published']);

@@ -10,7 +10,20 @@ const CLIENT = '/_werft/dev/client.js';
 const SCRIPT = `
 const { revision, view } = document.currentScript.dataset;
 const events = new EventSource('${EVENTS}');
-let notice, retry;
+const editor = view === 'admin' && document.querySelector('#ve-app');
+let notice, observer, retry;
+function placeNotice() {
+  const editorBody = editor && !editor.hidden && editor.querySelector('#ve-body');
+  if (editorBody) {
+    notice.id = 've-dev-notice';
+    notice.style.position = 'static';
+    editorBody.before(notice);
+  } else {
+    notice.removeAttribute('id');
+    notice.style.position = 'fixed';
+    document.body.append(notice);
+  }
+}
 events.onmessage = ({ data }) => {
   const state = JSON.parse(data);
   clearTimeout(retry);
@@ -19,11 +32,17 @@ events.onmessage = ({ data }) => {
       notice = document.createElement('pre');
       notice.setAttribute('role', 'alert');
       notice.style.cssText = 'position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:1em;max-height:50vh;overflow:auto;white-space:pre-wrap;background:#300;color:#fff';
-      document.body.append(notice);
+      placeNotice();
+      if (editor) {
+        observer = new MutationObserver(placeNotice);
+        observer.observe(editor, { attributes: true, attributeFilter: ['hidden'] });
+      }
     }
     notice.textContent = 'Fehler beim Erstellen der Website:\\n' + state.error;
     return;
   }
+  observer?.disconnect();
+  observer = undefined;
   notice?.remove();
   notice = undefined;
   if (state[view] === revision) return;

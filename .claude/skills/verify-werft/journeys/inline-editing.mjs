@@ -6,7 +6,7 @@
 // The heading is saved and shown on the public page; the rest is discarded with "Alle Änderungen
 // verwerfen …".
 //   node journeys/inline-editing.mjs <run-dir>
-// The fixture's text heading gets a maximum length of 80 (as phone-editing gives it), committed once.
+// The fixture limits the heading to 80 characters and rich text to 200 for this journey.
 import fs from 'node:fs';
 import path from 'node:path';
 import { journey, expect, sidebar } from './lib.mjs';
@@ -14,26 +14,46 @@ import { journey, expect, sidebar } from './lib.mjs';
 const j = await journey(process.argv[2], 'inline-editing');
 const stamp = Date.now().toString(36);
 const heading = `Willkommen ${stamp}`;
+const paste = (field, text) => field.evaluate((node, value) => {
+  const { DataTransfer, ClipboardEvent } = node.ownerDocument.defaultView;
+  const clipboardData = new DataTransfer();
+  clipboardData.setData('text/plain', value);
+  node.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+}, text);
 const wait = { timeout: 15000 };
 const frame = j.page.frameLocator('#ve-frame');
 const themeFile = path.join(j.run.site, 'theme/index.js');
 const barButtons = (page) => page.locator('#ve-overlay .ve-field-bar button').evaluateAll((nodes) => nodes.map((n) => n.textContent.trim()));
 
+const originalTheme = fs.readFileSync(themeFile, 'utf8');
+const limitedTheme = originalTheme
+  .replace("string('heading', 'Überschrift')", "string('heading', 'Überschrift', { maxLength: 80 })")
+  .replace("markdown('body', 'Text')", "markdown('body', 'Text', { maxLength: 200 })");
+const changeTheme = async (theme) => {
+  fs.writeFileSync(themeFile, theme);
+  for (const deadline = Date.now() + 20000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 200))) {
+    if ((await (await fetch(`${j.run.url}/admin/site/theme/index.js`)).text()) === theme) return;
+  }
+  throw new Error('the editor does not serve the expected theme');
+};
+
 try {
-  await j.step('the fixture heading has a maximum length of 80', async () => {
-    const theme = fs.readFileSync(themeFile, 'utf8');
-    const limited = "string('heading', 'Überschrift', { maxLength: 80 })";
-    if (!theme.includes(limited)) {
-      fs.writeFileSync(themeFile, theme.replace("string('heading', 'Überschrift')", limited));
-      j.git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-q', '-m', 'Limit the text heading', '--', 'theme/index.js');
-    }
-    let served = '';
-    for (const deadline = Date.now() + 20000; Date.now() < deadline && !served.includes('maxLength: 80'); await new Promise((r) => setTimeout(r, 250))) {
-      served = await (await fetch(`${j.run.url}/admin/site/theme/index.js`)).text();
-    }
-    expect(served.includes('maxLength: 80'), 'the editor does not serve the limited theme');
-  });
+  await j.step('limit the heading to 80 characters and the rich text to 200', () => changeTheme(limitedTheme));
   await j.signIn();
+  await j.step('theme paragraphs still map to one plain multiline field', async (page) => {
+    const plain = await page.evaluate(async () => {
+      const { mapDocument, pageRenderer } = await import('/admin/visual-map.js');
+      const theme = {
+        renderPage: (page, ctx) => ctx.html`<main>${page.title.split('\n').map((line) => ctx.html`<p>${line}</p>`)}</main>`,
+      };
+      const result = pageRenderer({ site: {}, theme })(
+        { pages: [{ slug: 'index', title: 'First\nSecond' }], posts: [], patterns: [], forms: [], settings: {}, menus: {}, redirects: [] }, 'index');
+      const doc = new DOMParser().parseFromString(result.html, 'text/html');
+      const fields = mapDocument(doc, result).fields;
+      return [...fields.values()].flat().some((entry) => entry.el?.localName === 'main' && entry.plain);
+    });
+    expect(plain, 'the theme’s paragraphs must map to a plain field for in-place editing');
+  });
   await j.step('open the page Start: "Desktop" draws it 1200 px wide, scaled to the room beside the panel', async (page) => {
     await (await sidebar(page)).getByRole('button', { name: /^Start/ }).click();
     await frame.getByRole('heading', { name: /^Willkommen/ }).waitFor(wait);
@@ -69,16 +89,14 @@ try {
     expect(counter === 'noch 0 Zeichen', `the panel's counter says ${counter}`);
     expect(caretAtEnd, 'the caret is not at the end');
   });
-  await j.step('type the new heading and finish with "Fertig"', async (page) => {
+  await j.step('paste a multiline heading, then save while it is still focused', async (page) => {
+    const field = frame.locator('h2[data-werft-field]').first();
     await page.keyboard.press('Control+A');
-    await page.keyboard.type(heading);
-    await page.locator('#ve-overlay').getByRole('button', { name: 'Fertig' }).click();
-    await page.locator('#ve-overlay .ve-field-bar').waitFor({ state: 'hidden', ...wait });
+    await paste(field, `Willkommen\r\n${stamp}`);
+    expect(await field.innerText() === heading, 'the pasted heading must be a single line with a space');
     await page.waitForFunction((h) => document.querySelector('#ve-form [data-field-path=\'["sections",0,"heading"]\'] input')?.value === h, heading, wait);
-  });
-  await j.step('save: one commit, the public page shows the heading', async (page) => {
     const before = Number(j.git('rev-list', '--count', 'HEAD').trim());
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' }).click();
+    await page.keyboard.press('Control+s');
     await page.locator('#ve-top .ve-state').getByText(/^Online seit/).waitFor({ timeout: 60000 });
     expect(Number(j.git('rev-list', '--count', 'HEAD').trim()) === before + 1, 'expected one new commit');
     const file = JSON.parse(j.git('show', 'HEAD:content/pages/index.json'));
@@ -87,6 +105,33 @@ try {
     const html = await (await fetch(`${j.run.url}/`)).text();
     j.record('public-index.html', html);
     expect(html.includes(`<h2>${heading}</h2>`), 'the public page lacks the heading');
+  });
+  await j.step('undo after typing in the still-focused field returns to the saved heading', async (page) => {
+    const field = frame.getByRole('heading', { name: heading, exact: true });
+    expect(await field.evaluate((node) => node.ownerDocument.activeElement === node), 'saving took focus out of the field');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' danach');
+    await frame.getByRole('heading', { name: heading + ' danach', exact: true }).waitFor(wait);
+    await page.keyboard.press('Control+z');
+    await field.waitFor(wait);
+    await page.locator('#ve-top .ve-state').getByText(/Alles gespeichert/).waitFor(wait);
+  });
+  await j.step('at 800 px the compact section toolbar leaves the chip and add controls clear', async (page) => {
+    await page.setViewportSize({ width: 800, height: 900 });
+    const section = frame.locator('[data-werft-section]').first();
+    await section.press('Enter');
+    const tools = page.locator('.ve-section-bar');
+    await tools.waitFor(wait);
+    expect(await tools.locator('.ve-btn-text').count() === 0, 'the toolbar is not compact');
+    expect(await tools.getByRole('button', { name: 'Abschnitt bearbeiten' }).isVisible(), 'the compact edit button has no accessible name');
+    expect(await tools.evaluate((bar) => {
+      const r = bar.getBoundingClientRect();
+      return [...document.querySelectorAll('#ve-overlay .ve-chip, #ve-overlay .ve-add')].every((node) => {
+        const b = node.getBoundingClientRect();
+        return r.bottom <= b.top || r.top >= b.bottom || r.left >= b.right || r.right <= b.left;
+      });
+    }), 'the compact toolbar overlaps a section control');
+    await page.setViewportSize({ width: 1400, height: 900 });
   });
   await j.step('a rich text edits in place with Fett, Kursiv and Link in its bar', async (page) => {
     // At the text's start: "+ Abschnitt" sits on the middle of the selected section's lower edge.
@@ -98,8 +143,12 @@ try {
     expect(label === 'Text' && ['Fett', 'Kursiv', 'Link', 'Fertig'].every((b) => buttons.includes(b)), `rich bar: ${label} ${JSON.stringify(buttons)}`);
   });
   await j.step('a 200-character word neither widens the page nor shifts the overlay', async (page) => {
-    await page.keyboard.press('Control+End');
-    await page.keyboard.type(` ${'Holzbearbeitungsmaschine'.repeat(9).slice(0, 200)}`);
+    const field = frame.locator('[contenteditable="true"]:focus');
+    const word = 'Holzbearbeitungsmaschine'.repeat(9).slice(0, 200);
+    await page.keyboard.press('Control+A');
+    await paste(field, word + 'Ende');
+    await page.getByRole('status').filter({ hasText: 'Höchstens 200 Zeichen.' }).waitFor(wait);
+    expect(await field.innerText() === word, 'the rich text must keep the first 200 characters of the paste');
     await page.waitForTimeout(300);
     const m = await page.evaluate(() => {
       const doc = document.querySelector('#ve-frame').contentDocument;
@@ -169,5 +218,5 @@ try {
   const unexpected = j.failed.filter((response) => !/^(401 GET .*\/api\/werft\/me|400 POST .*\/api\/werft\/login\/oauth\/access_token)$/.test(response));
   expect(unexpected.length === 0, `unexpected responses: ${unexpected.join(' | ')}`);
 } finally {
-  await j.done();
+  try { await changeTheme(originalTheme); } finally { await j.done(); }
 }

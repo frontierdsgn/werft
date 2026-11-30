@@ -2,15 +2,11 @@
 // "Speichern" (saving, unsaved, publishing, online, stopped), the count on the button, and how many
 // form submissions came in since someone last looked at them.
 
-// The state shown beside "Speichern". saving: a save request is under way; dirty: there are unsaved
-// changes; live: the last save of this tab ({ state, paths }); shown: the file of the entry on
-// screen. A save's progress (publishing, online, stopped, waiting) is shown only beside an entry of
-// that save: another entry's title would claim it.
-export function saveState({ saving = false, dirty = false, live = null, shown = null }) {
+// Publishing and online status refer to the whole save, including deleted entries and files.
+export function saveState({ saving = false, dirty = false, live = null }) {
   if (saving) return 'saving';
   if (dirty) return 'unsaved';
-  if (live?.state && shown && live.paths?.includes(shown)) return live.state;
-  return 'saved';
+  return live?.state ?? 'saved';
 }
 
 // The number "Speichern (n)" names: one per changed entry or file, at least 1 when anything changed.

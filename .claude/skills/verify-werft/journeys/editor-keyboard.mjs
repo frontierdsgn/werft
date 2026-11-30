@@ -90,11 +90,26 @@ export default theme;
     await panel.getByRole('button', { name: 'Bild ändern' }).waitFor({ timeout: 5000 });
     await panel.getByRole('button', { name: 'Fertig', exact: true }).press('Enter');
     assert.ok(await focused(image));
+    await image.press('Enter');
+    await panel.getByRole('button', { name: 'Bild ändern' }).waitFor({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    assert.ok(await focused(image));
     await page.keyboard.press('Shift+Tab');
     assert.ok(await focused(section));
     await page.keyboard.press('Enter');
     await row.locator('xpath=self::details[@open]').waitFor({ timeout: 5000 });
   });
+  await j.step('Escape closes the change popover and returns focus to its pill', async (page) => {
+    const pill = page.locator('#ve-top .ve-pill');
+    await pill.click();
+    const pop = page.locator('#ve-changes');
+    await pop.getByRole('button', { name: 'Alle Änderungen verwerfen …' }).focus();
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'hidden' });
+    assert.ok(await focused(pill));
+  });
+
 } finally {
   fs.writeFileSync(theme, originalTheme);
   fs.writeFileSync(file, originalPage);

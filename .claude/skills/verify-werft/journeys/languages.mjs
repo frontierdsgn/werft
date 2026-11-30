@@ -41,6 +41,13 @@ try {
     expect(await page.getByRole('main').getByRole('textbox', { name: 'Titel', exact: true }).count() === 0, 'the panel shows the German page to edit');
     expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt/en', `address ${page.url()}`);
   });
+  await j.step('a same-tab address without a language reopens Start in German', async (page) => {
+    await page.evaluate(() => { location.hash = 'page:index'; });
+    await page.getByRole('heading', { name: /^Start/, level: 1 }).waitFor(wait);
+    await page.locator('#ve-top .ve-top-center').getByText(/Deutsch/).waitFor(wait);
+    await page.evaluate(() => { location.hash = 'page:kontakt/en'; });
+    await page.getByRole('main').getByRole('button', { name: 'Übersetzen', exact: true }).waitFor(wait);
+  });
   await j.step('an address of a missing translation shows the same offer, not a blank editor', async (page) => {
     await page.goto(`${j.run.url}/admin/#page%3Akontakt/en`);
     await page.reload();

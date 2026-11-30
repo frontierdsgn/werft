@@ -7,7 +7,7 @@ import { html } from '../lib/index.js';
 // The admin imports `werft`, which its import map points at the copied lib/; here it is lib/.
 const lib = new URL('../lib/index.js', import.meta.url).href;
 registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
-const { pageRenderer, editableOn, unmark } = await import('../admin/visual-map.js');
+const { pageRenderer, editableOn, textOf, unmark } = await import('../admin/visual-map.js');
 
 const theme = {
   blocks: {
@@ -104,4 +104,13 @@ test('an emptied text stays marked where the theme still renders its element, an
   // The theme leaves the subtitle out when it is empty: marking it would add an element.
   assert.ok(!marked.has('subtitle'));
   assert.equal(unmark(result.html), '<!doctype html><html><body><main><h1></h1><a class="button"></a></main></body></html>');
+});
+
+test('textOf keeps breaks between lines from contenteditable paste', () => {
+  const text = (data) => ({ nodeType: 3, data });
+  const element = (localName, ...childNodes) => ({ nodeType: 1, localName, childNodes });
+  assert.equal(textOf(element('h2', text('First'), element('div', text('second'), element('br'), text('third')), text('last'))),
+    'First\nsecond\nthird\nlast');
+  assert.equal(textOf(element('h2', element('div', text('First')), element('div', element('br')), element('div', text('last')))),
+    'First\n\nlast');
 });

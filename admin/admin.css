@@ -24,13 +24,13 @@ kbd{font:11px/1 ui-monospace,monospace;color:var(--ve-muted);border:1px solid va
 
 /* ---- Frame of the editor ---- */
 #ve-app{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100vh;overflow:hidden}
-#ve-main{display:grid;grid-template-rows:var(--ve-top-h) auto minmax(0,1fr) auto;min-width:0;min-height:0}
+#ve-main{display:grid;grid-template-rows:var(--ve-top-h) auto auto minmax(0,1fr) auto;min-width:0;min-height:0}
 #ve-body{position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--ve-panel-w);min-height:0;min-width:0}
 #ve-app[data-canvas=false] #ve-body{grid-template-columns:minmax(0,1fr)}
 #ve-app[data-canvas=false] #ve-stage{display:none}
 #ve-phonebar{display:none}
 /* Fixed rows: the banner and the phone bar are often hidden. */
-#ve-top{grid-row:1}#ve-banner{grid-row:2}#ve-body{grid-row:3}#ve-phonebar{grid-row:4}
+#ve-top{grid-row:1}#ve-banner{grid-row:2}#ve-dev-notice{grid-row:3;z-index:auto!important}#ve-body{grid-row:4}#ve-phonebar{grid-row:5}
 
 /* ---- Top bar ---- */
 #ve-top{position:relative;z-index:30;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:0 12px;background:var(--ve-chrome);border-bottom:1px solid var(--ve-line);min-width:0}
@@ -470,7 +470,7 @@ body:has(.werft-login){display:flex;align-items:flex-start;justify-content:cente
   #ve-side-foot{padding:6px 10px 10px}
   .ve-signout{min-height:44px;padding:10px 12px;display:inline-flex;align-items:center}
 
-  #ve-main{grid-template-rows:auto auto minmax(0,1fr) auto;overflow:clip}
+  #ve-main{grid-template-rows:auto auto auto minmax(0,1fr) auto;overflow:clip}
   #ve-body{grid-template-columns:minmax(0,1fr)!important;overflow:clip}
   #ve-app[data-tab=content] #ve-stage{display:none}
   #ve-app[data-tab=preview] #ve-form{display:none}

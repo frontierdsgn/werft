@@ -64,6 +64,33 @@ export function toMarkdown(root) {
   return blocks.join('\n\n');
 }
 
+// Keep the formatting and links in the prefix that fits. Cut between graphemes, including
+// when the paste lands inside an existing formatted run.
+export function trimRichText(root, max, length) {
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, 4); // SHOW_TEXT
+  const ends = [];
+  const graphemes = new Intl.Segmenter();
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    for (const { segment, index } of graphemes.segment(node.data)) ends.push([node, index + segment.length]);
+  }
+  const range = doc.createRange();
+  range.setStart(root, 0);
+  let low = 0;
+  let high = ends.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    range.setEnd(...ends[mid - 1]);
+    if (length(toMarkdown(range.cloneContents())) <= max) low = mid;
+    else high = mid - 1;
+  }
+  range.setEnd(...(low ? ends[low - 1] : [root, 0]));
+  const prefix = range.cloneContents();
+  root.replaceChildren(prefix);
+  return toMarkdown(root);
+}
+
 // Whether a text survives being edited this way. Markdown the conversion cannot write back (code,
 // images, nested lists, escaped characters) is edited as Markdown source instead.
 export function editableAsRich(value) {
