@@ -166,6 +166,7 @@ export default {
   'layout.unlocked': 'Layout unlocked',
   'layout.unlock': 'Unlock to add, move and remove sections and entries',
   'layout.lock': 'Lock: change only texts and images',
+  'device.label': 'Preview size',
   'device.desktop': 'Desktop',
   'device.desktopTitle': 'Desktop view',
   'device.mobile': 'Mobile',

@@ -1416,7 +1416,7 @@ function drawBar() {
     lock.setAttribute('aria-pressed', String(!locked));
     right.append(lock);
   }
-  const devices = el('div', { className: 've-devices', role: 'group' });
+  const devices = el('div', { className: 've-devices', role: 'group', ariaLabel: t('device.label') });
   for (const [name, icon, label] of [['desktop', t('device.desktop'), t('device.desktopTitle')], ['mobile', t('device.mobile'), t('device.mobileTitle')]]) {
     const b = button(icon, label, () => { device = name; $('#ve-stage').dataset.device = name; drawBar(); setTimeout(paint, 50); }, `ve-tool${device === name ? ' ve-on' : ''}`);
     b.setAttribute('aria-pressed', String(device === name));

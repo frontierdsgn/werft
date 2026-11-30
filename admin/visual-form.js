@@ -286,7 +286,7 @@ function control(field, holder, ctx, path, siblings = []) {
         if (picked) { set(picked); show(); changedIn(holder); }
       });
       if (clear) clear.onclick = () => { set(undefined); show(); changedIn(holder); button.focus(); };
-      return wrap(labelled(field, el('div', { className: 've-image-field' }, preview, button, camera, clear)), button, { watchBlur: false });
+      return wrap(labelled(field, el('div', { className: 've-image-field', role: 'group' }, preview, button, camera, clear)), button, { watchBlur: false });
     }
     case 'file': {
       const group = el('div', { role: 'group' });
