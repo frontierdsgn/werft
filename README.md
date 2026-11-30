@@ -1527,6 +1527,8 @@ form: {
 },
 ```
 
+Explicit field names in the default forms editor must not start with `_` or equal `cf-turnstile-response`.
+
 - `ctx.formFields(form)` renders labelled, accessible controls (`.werft-field`, `.werft-field-label`, `.werft-field-input`, `.werft-field-hint`, `.werft-field-error`, `.werft-field-check`, `.werft-field-link`) with `required`, `autocomplete` for e-mail and phone, hints linked via `aria-describedby`, and unique IDs per page. Pass a single field or slice (`ctx.formFields(field)`) when a theme wants to lay out or render individual controls itself.
 - The consent field (`type: 'consent'`) links its `privacy_label` (default "Datenschutzerklärung") inside the label to `privacy_url`, falling back to a published `datenschutz` or `privacy` page when left empty. `werft check` reports a consent field that has neither.
 - When a site uses `ctx.formFields()`, the build adds `_werft/form.js`, which keeps native HTML constraint validation intact (so theme `submit` handlers never run with invalid fields) and shows inline German or English error messages (`.werft-field-invalid`, `aria-invalid="true"`) via a capturing `invalid` listener, moving focus to the first invalid control. Without JavaScript, native browser validation applies.

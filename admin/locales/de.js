@@ -306,6 +306,7 @@ export default {
   'limit.date': 'Bitte ein gültiges Datum eingeben.',
   'limit.minItems': ({ min }) => (min === 1 ? 'Mindestens 1 Eintrag.' : `Mindestens ${min} Einträge.`),
   'limit.maxItems': ({ max, count }) => (max === 1 ? `Höchstens 1 Eintrag (aktuell ${count}).` : `Höchstens ${max} Einträge (aktuell ${count}).`),
+  'limit.reservedFieldName': 'Feldnamen dürfen nicht mit „_“ beginnen oder „cf-turnstile-response“ lauten.',
   'limit.duplicateFieldName': 'Der Feldname „{name}“ ist doppelt vergeben. Bitte vergeben Sie einen eindeutigen Feldnamen.',
   'limit.itemsRange': '{count} von {min}–{max} Einträgen',
   'limit.itemsMax': ({ count, max }) => (max === 1 ? `${count} von höchstens 1 Eintrag` : `${count} von höchstens ${max} Einträgen`),

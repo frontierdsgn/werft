@@ -96,6 +96,7 @@ function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur 
   let touched = !!ctx.showErrors;
   const update = (markTouched = false) => {
     if (markTouched) touched = true;
+    delete wrapper.dataset.dupError;
     const val = getValue();
     const counter = lengthStatus(val, field, visibleLength);
     const { errors, warnings } = fieldIssues(val, field, validate, { includeEmpty: touched || !!ctx.showErrors });
@@ -132,7 +133,9 @@ function attachFeedback(wrapper, field, input, path, getValue, ctx, { watchBlur 
       }
     }
   };
-  if (watchBlur && input) input.addEventListener('blur', () => update(true));
+  if (watchBlur && input) input.addEventListener('blur', () => {
+    if (!wrapper.dataset.dupError) update(true);
+  });
   update(false);
   return update;
 }

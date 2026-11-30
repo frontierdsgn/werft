@@ -622,3 +622,15 @@ test('content check warns when a page ends at or before publication', () => {
   }
   assert.deepEqual(findings('2028-07-01T12:00:00Z'), []);
 });
+
+test('content check rejects names reserved by form processing', () => {
+  const names = ['_redirect', ' _gotcha ', '_x', 'cf-turnstile-response', '', 'user_name'];
+  const findings = checkContent({
+    site: {}, theme: { blocks: {}, formFields: [] },
+    sources: [{
+      path: 'content/forms/contact.json',
+      text: JSON.stringify({ title: 'Contact', fields: names.map((name) => ({ type: 'text', label: 'Text', name, required: false })) }),
+    }],
+  });
+  assert.deepEqual(findings.map(({ severity, field }) => [severity, field]), names.slice(0, 4).map((_, i) => ['error', `fields[${i}].name`]));
+});
