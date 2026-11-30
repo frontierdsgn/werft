@@ -1599,7 +1599,12 @@ async function save() {
     toast(t('saved'));
     watchLive(result.commit?.sha, changes.map((c) => c.path), named);
   } catch (error) {
-    toast(error.status === 403 ? t('save.denied', { message: error.message }) : t('save.failed', { message: error.message }), true);
+    if (error.status === 409) {
+      keepNow();
+      toast(t('save.conflict'), true);
+    } else if (error.network) toast(t('save.network'), true);
+    else if (error.status >= 500 && !error.hasMessage) toast(t('save.server'), true);
+    else toast(error.status === 403 ? t('save.denied', { message: error.message }) : t('save.failed', { message: error.message }), true);
   } finally {
     saving = null;
   }

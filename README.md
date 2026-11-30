@@ -86,7 +86,8 @@ site settings, menus, media, form submissions, users; patterns, forms and redire
 and is the same in both views. Its search ("Suchen …") finds pages, posts, patterns and forms by
 their titles and texts in the language being edited, and media files by name, ignoring case and accents;
 Enter opens the first match, Escape ends the search. A switch at its top changes the view; the editor remembers the last
-one, and unsaved changes, undo and "Speichern" carry over between them.
+one, and unsaved changes, undo and "Speichern" carry over between them. If someone else saves
+the same page first, reload to see the new version. The editor offers to restore your local draft.
 
 - **Formular** (the default): the entry as cards, from the top: title and main fields, the sections
   as a list to open, move and remove ("Abschnitt hinzufügen" shows the theme's blocks and patterns
