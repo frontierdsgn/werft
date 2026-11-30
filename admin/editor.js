@@ -805,7 +805,7 @@ function paintNow() {
         bar.append(tool(glyph, words, () => sectionTo(at, () => page.sections.splice(at, 0, ...page.sections.splice(index, 1))),
           { disabled: at < 0 || at >= page.sections.length || !canShiftSections(field, page.sections, index, at) }));
       }
-      if (allowsSection(field, section.type)) {
+      if (def && allowsSection(field, section.type)) {
         bar.append(tool('⧉', t('duplicate'), () => sectionTo(index + 1, () => {
           const copy = structuredClone(section);
           delete copy.template_slot;

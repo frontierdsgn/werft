@@ -664,7 +664,7 @@ function listControl(field, holder, ctx, path) {
         });
         return b;
       };
-      const mayDuplicate = !fixed && (unknown ? field.allowed === undefined : (field.name === 'sections' || field.fixed?.size) && allowsSection(field, type?.name));
+      const mayDuplicate = !fixed && !unknown && (field.name === 'sections' || field.fixed?.size) && allowsSection(field, type?.name);
       const tools = el('span', { className: 've-list-tools' },
         mayDuplicate ? tool('⧉', t('duplicate'), () => {
           for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
