@@ -144,7 +144,10 @@ language).
   `target="_blank" rel="noopener"`. A field's address can still be typed; an unchanged safe address
   (`kontakt/`) stays as it is.
 - Undo and redo below the page (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) cover the page and the panel.
-  "Benutzer" (administrators only) changes users at once, without "Speichern".
+  Ctrl+Z immediately after adding a section removes it. In the section list, moving or removing
+  a section returns focus to the ⋯ menu. Tab reaches sections and images on the page, and Enter
+  or Space opens their fields. "Benutzer" (administrators only) changes users at once, without
+  "Speichern".
 - Undoing an upload from a field excludes the file from the next save if nothing uses it.
   Uploads from "Bilder und Dateien" can be saved on their own.
 - "Mein Konto" (every role): one's own name, the [admin's language](#the-admins-language), one's

@@ -375,6 +375,7 @@ const frameStyle = doc.createElement('style');
 frameStyle.textContent = `html.ve-editing [data-werft-field][contenteditable]{cursor:text;outline:none}
   html.ve-editing a,html.ve-editing button,html.ve-editing summary{cursor:default}
   html.ve-editing [data-werft-image],html.ve-editing [data-werft-part]{cursor:pointer}
+  html.ve-editing :is([data-werft-image],[data-werft-section]):focus-visible{outline:3px solid #2563eb!important;outline-offset:3px}
   html.ve-editing,html.ve-editing body{overflow-x:hidden}
   html.ve-editing [data-werft-field]{overflow-wrap:anywhere}
   html.ve-editing [data-werft-field]:is(:empty,[data-ve-empty]){min-width:6em;min-height:1lh}
@@ -526,6 +527,16 @@ function modeOf(text, entry) {
 
 function applyMode() {
   doc.documentElement.classList.toggle('ve-editing', inlineOn());
+  for (const target of doc.querySelectorAll('[data-werft-image], [data-werft-section]')) {
+    if (inlineOn()) {
+      if (!target.hasAttribute('data-ve-tabindex')) target.dataset.veTabindex = target.getAttribute('tabindex') ?? '';
+      target.tabIndex = 0;
+    } else if (target.hasAttribute('data-ve-tabindex')) {
+      const previous = target.dataset.veTabindex;
+      if (previous) target.setAttribute('tabindex', previous); else target.removeAttribute('tabindex');
+      delete target.dataset.veTabindex;
+    }
+  }
   for (const [id, entries] of model.fields) {
     const text = model.texts.get(id);
     for (const entry of entries) {
@@ -610,6 +621,25 @@ function syncFormSoon() {
   syncTimer = setTimeout(() => { if (hasCanvas()) drawForm(); }, 250);
 }
 doc.addEventListener('keydown', (event) => {
+  const target = event.target;
+  const image = target.matches?.('[data-werft-image]');
+  const section = structureOn() && target.matches?.('[data-werft-section]');
+  if (inlineOn() && (image || section) && !target.isContentEditable && ['Enter', ' '].includes(event.key)) {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (section) {
+      selected = sectionOf(target);
+      hover = {};
+      formHandle?.reveal(['sections', selected]);
+    }
+    if (image) {
+      openImage(target);
+      panelReturnFocus = target;
+      panel.querySelector('header button')?.focus();
+    }
+    paint();
+    return;
+  }
   const node = fieldOf(event.target);
   if (node && active?.el === node) {
     const multi = active.mode === 'rich' || schemaAt(active.source, active.path)?.widget === 'text';
@@ -993,7 +1023,14 @@ const formContext = (onChange, source) => ({
 
 // ---- Side panel ----
 const panel = $('#ve-panel');
-function closePanel() { panel.hidden = true; panel.replaceChildren(); }
+let panelReturnFocus = null;
+function closePanel() {
+  const returnFocus = panel.contains(document.activeElement) ? panelReturnFocus : null;
+  panelReturnFocus = null;
+  panel.hidden = true;
+  panel.replaceChildren();
+  returnFocus?.focus();
+}
 let drawSoon;
 function openPanel(title, source, path, { fields, extra } = {}) {
   const holder = path.length ? getAt(dataOf(source), path) : dataOf(source);
@@ -1846,8 +1883,9 @@ document.addEventListener('keydown', (event) => {
     if ($('#ve-help').open) { closeHelp(); return; }
     if (sideOpen) { setSide(false); return; }
   }
-  if (event.target.closest?.('input, textarea, [contenteditable], select')) { if ((event.ctrlKey || event.metaKey) && ['s', 'k'].includes(event.key.toLowerCase())) shortcuts(event, true); return; }
-  shortcuts(event, false);
+  const field = event.target.closest?.('input, textarea, [contenteditable], select');
+  const undoAddition = field?.hasAttribute('data-undo-addition') && !event.shiftKey && event.key.toLowerCase() === 'z';
+  shortcuts(event, !!field && !undoAddition);
 });
 document.addEventListener('click', (event) => {
   if (changesOpen && !event.target.closest?.('.ve-changes, .ve-pill')) { changesOpen = false; drawBar(); }

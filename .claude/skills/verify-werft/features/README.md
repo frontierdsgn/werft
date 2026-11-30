@@ -27,6 +27,13 @@ evidence and cleanup.
   media paths stored from `/` (documents) no longer resolve, and `phone-editing` changes the Start
   heading and gives the theme a `hero` block that `page-templates` replaces: run `phone-editing` and
   then `links` on a second run, and `page-templates` on a third.
+- For the editor fixes, drive these journeys in sequence on each fixture:
+  1. `form-email-only`, `edit-page`, `sidebar`, `inline-editing`, `sections`, `schedule-validation`,
+     `embed-validation`, `form-field-names`, `missing-preview`, `languages`, `editor-controls`,
+     `editor-accessible-labels`, `editor-keyboard`, `upload-name-length`, `upload-undo`,
+     `editor-save-errors`.
+  2. `phone-layout`, `phone-editing`, `links`, `signout-draft`.
+  3. `save-status`, `save-sequence`, `page-templates`.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
 - CLI through `node <checkout>/bin/werft.js …` in the run's site, as a site's `npx werft …` would.
 - Journeys may run again on the same run: they use fresh values (a timestamp) and restore what they
@@ -92,3 +99,22 @@ evidence and cleanup.
   `journeys/editor-settings.mjs`.
 - [Users and roles](./users-roles.md): sign-in per role, what an editor and an author may change. No
   journey yet: drive it from the file's recipe.
+
+
+## Editor fixes
+
+- `editor-save-errors`, `save-status`, `save-sequence`: save with `Speichern (Strg+S)`. Check
+  German messages in `status`, the state in `#ve-top .ve-state`, and the restored draft after a
+  conflict and reload.
+- `upload-name-length`, `upload-undo`, `editor-accessible-labels`: open `Bilder und Dateien` in
+  the `Seiten` navigation. Check the file names in Git and the upload message in `status`.
+  For a photo attached to a section, use the labelled image group and the ⋯ menu to reorder.
+- `schedule-validation`, `embed-validation`, `form-field-names`: find dates under `Zeitplan`,
+  start with the video section closed, and open the form from `Weitere Inhalte` in the drawer.
+  Check the field feedback and whether saving moves focus to the invalid field.
+- `missing-preview`, `signout-draft`: use the language buttons, `+ Neue Seite` and `Abmelden`
+  in the drawer. Undo and redo from the floating toolbar. Check the empty preview and the
+  draft on cancel, then confirm sign-out.
+- `editor-controls`, `editor-keyboard`: check the ⋯ menu in the panel and the selected section's
+  toolbar on the page. Check focus after move or remove, undo after adding or typing, and the
+  panels opened by Enter and Space on a section or image in the preview.

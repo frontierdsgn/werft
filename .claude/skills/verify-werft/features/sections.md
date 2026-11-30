@@ -7,7 +7,10 @@ selected section (`title` "Hier einen Abschnitt einfügen"); a heading typed in 
 page at once. The selected section's tool bar (`.ve-section-bar`) has "Abschnitt bearbeiten", "Nach
 oben", "Nach unten", "Duplizieren", "Entfernen" (words as tooltips and names); each section in the
 panel has a ⋯ menu (`button "Abschnitt verschieben, duplizieren oder entfernen: …"`, `menu` with
-`menuitem`s; the first enabled item takes the focus, the arrows, Home and End move, Escape closes). Every removal asks ("Abschnitt entfernen?" on the page, "Entfernen?" in the panel); the
+`menuitem`s; the first enabled item takes focus, the arrows, Home and End move it, and Escape closes
+the menu). After a move the ⋯ button on the moved section takes focus. After removing a section,
+the next section’s ⋯ button takes focus, or the previous section’s if the last one was removed.
+Every removal asks ("Abschnitt entfernen?" on the page, "Entfernen?" in the panel); the
 message offers "Rückgängig"; Strg Z and Strg Umschalt Z undo and redo. Visibility is
 `radiogroup "Sichtbarkeit"` (Entwurf / Zur Prüfung / Veröffentlicht) with one sentence under it
 (`.ve-status-help`); the ribbon follows; the dates fold under "Zeitplan" (`details.ve-schedule`).
@@ -20,3 +23,6 @@ it chooses "Leere Seite".
   per step.
 - **Gotcha.** A click on a section's heading also edits it in place, which hides the section's tools
   until Escape or "Fertig".
+
+`editor-keyboard.mjs` also verifies Ctrl+Z at the first focused field after adding a section and
+opens a section and an image from the iframe using Tab, Enter or Space.

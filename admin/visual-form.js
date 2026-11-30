@@ -641,6 +641,7 @@ function listControl(field, holder, ctx, path) {
     add.hidden = !canPick;
     add.disabled = atMax(list);
   };
+  const rowAt = (index) => [...body.children].find((child) => child.dataset.path === key(index));
   const draw = () => {
     const list = holder[field.name] ?? [];
     body.replaceChildren(...list.flatMap((item, i) => {
@@ -651,7 +652,7 @@ function listControl(field, holder, ctx, path) {
       const isSectionExpired = (entry) => typed && field.name === 'sections' && (isExpired(entry) || (entry?.type === 'pattern' && !!ctx.isPatternExpired?.(entry.pattern)));
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));
       const badge = typed && field.name === 'sections' ? el('span', { className: 've-badge', hidden: !isSectionExpired(item) }, t('status.expired')) : null;
-      const tool = (glyph, words, fn, { disabled = false, danger = false } = {}) => {
+      const tool = (glyph, words, fn, { disabled = false, danger = false, focusAt } = {}) => {
         const b = el('button', { type: 'button', className: `ve-icon${danger ? ' ve-danger' : ''}`, title: words, disabled }, el('span', { 'aria-hidden': 'true' }, glyph), el('span', { className: 've-btn-text' }, words));
         b.setAttribute('aria-label', `${words}: ${kind ?? ''} ${text}`.trim());
         b.addEventListener('click', async (e) => {
@@ -661,6 +662,12 @@ function listControl(field, holder, ctx, path) {
           touched = true;
           ctx.onChange();
           draw();
+          if (focusAt !== undefined && field.name === 'sections') {
+            const row = rowAt(Math.min(focusAt, list.length - 1));
+            const target = row?.querySelector('summary .ve-more')
+              ?? row?.querySelector('summary') ?? add;
+            target.focus();
+          }
         });
         return b;
       };
@@ -672,15 +679,15 @@ function listControl(field, holder, ctx, path) {
           if (copy != null) delete copy.template_slot;
           list.splice(i + 1, 0, copy);
         }, { disabled: atMax(list) }) : null,
-        !fixed && tool('↑', t('moveUp'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1) }),
-        !fixed && tool('↓', t('moveDown'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1) }),
+        !fixed && tool('↑', t('moveUp'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || !canShiftSections(field, list, i, i - 1), focusAt: i - 1 }),
+        !fixed && tool('↓', t('moveDown'), () => { if (field.formFieldsList) freezeFormFieldNames(list); swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || !canShiftSections(field, list, i, i + 1), focusAt: i + 1 }),
         !fixed && tool('✕', t('remove'), async () => {
           if (ctx.confirmRemove && !(await ctx.confirmRemove(`${kind ? `${kind}: ` : ''}${text}`))) return false;
           if (field.formFieldsList) freezeFormFieldNames(list);
           for (let j = i; j < list.length - 1; j++) swapOpen(j, j + 1);
           openItems.delete(key(list.length - 1));
           list.splice(i, 1);
-        }, { danger: true }));
+        }, { danger: true, focusAt: i }));
       const fixedBadge = fixed && el('span', { className: 've-badge' }, t('section.fixed'));
       // A page's sections keep their tools in one menu (⋯), with the words visible.
       const menu = typed && field.name === 'sections' && tools.childElementCount ? sectionMenu(tools, `${kind ?? ''} ${text}`.trim()) : null;
@@ -732,9 +739,16 @@ function listControl(field, holder, ctx, path) {
     touched = true;
     ctx.onChange();
     draw();
-    const row = [...body.children].find((child) => child.dataset.path === key(index));
+    const row = rowAt(index);
     row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    row?.querySelector('input, textarea, select, [contenteditable]')?.focus({ preventScroll: true });
+    const first = row?.querySelector('input, textarea, select, [contenteditable]');
+    if (first && field.name === 'sections' && first.closest('#ve-form')) {
+      first.dataset.undoAddition = '';
+      const edited = () => { delete first.dataset.undoAddition; };
+      first.addEventListener('input', edited, { once: true });
+      first.addEventListener('blur', edited, { once: true });
+    }
+    first?.focus({ preventScroll: true });
   }
   add.addEventListener('click', () => addAt(holder[field.name]?.length ?? 0));
   box.append(add);
