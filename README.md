@@ -490,6 +490,11 @@ npx werft secret               # a random secret for WERFT_SECRET / WERFT_PUBLIS
 npx werft publish [dir]        # send the build to werft-publish.php
 ```
 
+Choose an output directory such as `_site` or `dist/site`. The build protects the site directory
+and its parents and only replaces empty directories or previous werft builds. This applies to
+`werft dev` and `werft serve` and to the `.next` and `.old` directories used during a build.
+`werft publish` requires a built output directory.
+
 `werft dev` rebuilds when you save changes to the theme, its static files, content or
 `werft.config.js`. Open pages refresh automatically. Theme and config changes also refresh the
 editor when it has no unsaved changes. Build errors appear in the browser and terminal, and the

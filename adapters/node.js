@@ -78,6 +78,8 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   let refreshAdmin = false;
   // Whether the last build failed: the site stays as it was until a build succeeds.
   let failed = false;
+  let unsafeOutput;
+  let starting = true;
   const live = dev && devReload(root, rebuild, log, out);
   async function rebuild(reason, reloadAdmin = false) {
     refreshAdmin ||= reloadAdmin;
@@ -91,6 +93,7 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
         try {
           const result = await buildToDisk(root, { out, importModule: live ? live.importer(reload) : undefined });
           failed = false;
+          unsafeOutput = undefined;
           if (live) {
             Object.assign(gatewayConfig, gatewaySite(result.site, result.theme));
             Object.assign(render, { site: result.site, theme: result.theme });
@@ -100,7 +103,10 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
           log(`Built ${result.files.length} files in ${Date.now() - started} ms${reason ? ` (${reason})` : ''}`);
         } catch (error) {
           failed = true;
-          log(`Build failed: ${error?.stack ?? error}`);
+          if (error?.code === 'WERFT_UNSAFE_OUTPUT') {
+            if (starting) unsafeOutput = error;
+            else log(error.message);
+          } else log(`Build failed: ${error?.stack ?? error}`);
           if (live) live.built(error?.message ?? String(error), reload);
         }
       } while (again);
@@ -110,6 +116,11 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
   }
   if (live) live.watch();
   await rebuild('start');
+  starting = false;
+  if (unsafeOutput) {
+    if (live) live.close();
+    throw unsafeOutput;
+  }
 
   const liveBuild = async () => {
     try { return JSON.parse(await fs.readFile(path.join(outDir, render.site.base ?? '', '_werft/build.json'), 'utf8')); } catch { return null; }
