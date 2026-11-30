@@ -6,6 +6,7 @@ import { t, intlLocale, fieldText } from './i18n.js';
 export const LIMIT_KINDS = new Set([
   'required', 'maxLength', 'recommendedLength', 'pattern',
   'min', 'max', 'minDate', 'maxDate', 'date', 'minItems', 'maxItems',
+  'duplicateFieldName',
 ]);
 
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -33,6 +34,7 @@ export function limitMessage(detail, fallback = '') {
     case 'date': return t('limit.date');
     case 'minItems': return t('limit.minItems', { min: detail.min });
     case 'maxItems': return t('limit.maxItems', { max: detail.max, count: detail.count });
+    case 'duplicateFieldName': return t('limit.duplicateFieldName', { name: detail.name });
     default: return fallback;
   }
 }
@@ -70,7 +72,7 @@ export function fieldIssues(value, field, validateField, { partial = false, incl
   const errors = [];
   const warnings = [];
   validateField(value, field, (path, message, detail) => {
-    if (path.length !== 1 || !LIMIT_KINDS.has(detail?.kind)) return;
+    if ((path.length !== 1 && detail?.kind !== 'duplicateFieldName') || !LIMIT_KINDS.has(detail?.kind)) return;
     if (!includeEmpty && (detail.kind === 'required' || (detail.kind === 'minItems' && detail.count === 0))) return;
     const issue = { path, message: limitMessage(detail, message), detail, severity: detail.severity ?? 'error' };
     if (issue.severity === 'warning') warnings.push(issue);

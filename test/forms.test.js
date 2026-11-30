@@ -8,8 +8,9 @@ import { githubStorage } from '../gateway/storage/github.js';
 import { fakeGitHub } from './fake-github.js';
 import { csv } from '../admin/csv.js';
 import { build, createContext, fields } from '../lib/index.js';
-import { schema, nextFormFieldName } from '../lib/schema.js';
+import { schema, nextFormFieldName, validateField, validateFields } from '../lib/schema.js';
 import { check, checkContent } from '../lib/check.js';
+import { fieldIssues, collectSaveErrors } from '../admin/limits.js';
 
 const lib = new URL('../lib/index.js', import.meta.url).href;
 registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
@@ -390,4 +391,71 @@ test('field names stay stable across languages and single-control rendering, IDs
     ? { ...s, text: json({ ...formDef, fields: [{ type: 'consent', privacy_url: 'javascript:alert(1)', required: true }] }) }
     : s));
   assert.equal(checkContent({ site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'] }, theme, sources: unsafePrivacy })[0].field, 'fields[0].privacy_url');
+
+  // Scheduled (future publish_date) and expired (past unpublish_date) fallback privacy pages do not satisfy consent.
+  const now = new Date('2026-06-15T12:00:00Z');
+  const scheduledPrivacy = [...noPrivacySources, { path: 'content/pages/datenschutz.json', text: json({ title: 'Datenschutz', status: 'published', publish_date: '2026-07-01T00:00:00Z', sections: [] }) }];
+  assert.equal(checkContent({ site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'] }, theme, sources: scheduledPrivacy, now })[0]?.field, 'fields[3].privacy_url', 'scheduled privacy page is excluded');
+  const expiredPrivacy = [...noPrivacySources, { path: 'content/pages/datenschutz.json', text: json({ title: 'Datenschutz', status: 'published', unpublish_date: '2026-06-01T00:00:00Z', sections: [] }) }];
+  assert.equal(checkContent({ site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'] }, theme, sources: expiredPrivacy, now })[0]?.field, 'fields[3].privacy_url', 'expired privacy page is excluded');
+});
+
+test('adding a field freezes existing unnamed field names, duplicate explicit names are reported in check and editor, and base context deduplicates IDs', () => {
+  // 1. An unnamed email field keeps "email" when a second email field is added, and the new one gets "email_2".
+  const existing = [{ type: 'email', label: 'Alte E-Mail' }];
+  const addedName = nextFormFieldName('email', existing);
+  assert.equal(existing[0].name, 'email', 'existing unnamed email field keeps "email"');
+  assert.equal(addedName, 'email_2', 'newly added email field gets "email_2"');
+
+  // 2. Duplicate explicit field names are reported by werft check and editor validation without silent renaming.
+  const formBlock = { label: 'Formular', fields: [fields.relation('form', 'Formular', 'forms')], render: () => '' };
+  const customBlock = { label: 'Custom', fields: [{ name: 'fields', label: 'Felder', widget: 'list', typeKey: 'type', types: [{ name: 'a', label: 'A', widget: 'object', fields: [fields.string('name', 'Name')] }] }], render: () => '' };
+  const theme = { blocks: { form: formBlock, custom: customBlock } };
+  const formsCollection = schema({ site: { name: 'S' }, theme }).collections.find((c) => c.name === 'forms');
+  const formFieldsDef = formsCollection.fields.find((f) => f.name === 'fields');
+  assert.equal(formFieldsDef.formFieldsList, true, 'default form fields list carries marker');
+  assert.equal(customBlock.fields[0].formFieldsList, undefined, 'unrelated theme list named fields is not marked');
+
+  const dupForm = {
+    title: 'Kontakt',
+    receive: true,
+    fields: [
+      { type: 'text', label: 'Erstes', name: 'same' },
+      { type: 'text', label: 'Zweites', name: 'same' },
+    ],
+  };
+  const checkFindings = checkContent({
+    site: { name: 'S', contentDir: 'content' },
+    theme,
+    sources: [{ path: 'content/forms/dup.json', text: json(dupForm) }],
+  });
+  assert.equal(checkFindings.length, 1);
+  assert.equal(checkFindings[0].field, 'fields[1].name');
+  assert.match(checkFindings[0].message, /„same“.*doppelt/);
+
+  // Editor fieldIssues and collectSaveErrors both report the duplicate field name.
+  const editorIssues = fieldIssues(dupForm.fields, formFieldsDef, validateField);
+  assert.equal(editorIssues.errors.length, 1);
+  assert.equal(editorIssues.errors[0].detail.kind, 'duplicateFieldName');
+  assert.deepEqual(editorIssues.errors[0].path, ['fields', 1, 'name']);
+  const saveErrors = collectSaveErrors([{ path: 'content/forms/dup.json', source: 'form:dup', entryTitle: 'Kontakt', fields: formsCollection.fields, data: dupForm }], validateFields);
+  assert.equal(saveErrors.length, 1);
+  assert.deepEqual(saveErrors[0].fieldPath, ['fields', 1, 'name']);
+
+  // Renderer does not silently rename explicit duplicate names, and base context deduplicates IDs across calls.
+  const dupWithSlug = { slug: 'dup', ...dupForm };
+  const baseCtx = createContext({
+    site: { name: 'S' },
+    theme,
+    content: { pages: [{ slug: 'a', title: 'A', status: 'published' }, { slug: 'b', title: 'B', status: 'published' }], posts: [], patterns: [], forms: [dupWithSlug], settings: { lang: 'de' }, menus: {}, redirects: [] },
+  });
+  const firstBase = baseCtx.formFields(dupWithSlug).value;
+  const secondBase = baseCtx.formFields(dupWithSlug).value;
+  assert.deepEqual([...firstBase.matchAll(/\bname="([^"]+)"/g)].map((m) => m[1]), ['same', 'same'], 'explicit duplicate names are not silently renamed');
+  const baseIds = [...`${firstBase}${secondBase}`.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(baseIds).size, baseIds.length, `duplicate IDs on base context: ${baseIds.join(', ')}`);
+  // Separate page contexts keep independent ID registries.
+  const pageA = baseCtx.for({ slug: 'a', title: 'A' }).formFields(dupWithSlug).value;
+  const pageB = baseCtx.for({ slug: 'b', title: 'B' }).formFields(dupWithSlug).value;
+  assert.equal(pageA.match(/\bid="([^"]+)"/)[1], pageB.match(/\bid="([^"]+)"/)[1]);
 });

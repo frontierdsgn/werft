@@ -1482,7 +1482,7 @@ form: {
 - The consent field (`type: 'consent'`) links its `privacy_label` (default "Datenschutzerklärung") inside the label to `privacy_url`, falling back to a published `datenschutz` or `privacy` page when left empty. `werft check` reports a consent field that has neither.
 - When a site uses `ctx.formFields()`, the build adds `_werft/form.js`, which keeps native HTML constraint validation intact (so theme `submit` handlers never run with invalid fields) and shows inline German or English error messages (`.werft-field-invalid`, `aria-invalid="true"`) via a capturing `invalid` listener, moving focus to the first invalid control. Without JavaScript, native browser validation applies.
 - `ctx.formHidden(form, options)` renders the `_gotcha` honeypot, `_lang` (`ctx.lang`), `_redirect` (from `options.redirect` or `form.redirect`, resolved to a root-relative path on the site) and, when `turnstileSiteKey` is set in `werft.config.js` (or `options.turnstileSiteKey`), the Cloudflare Turnstile widget and script.
-- Themes that write their own form markup keep working unchanged:
+- Themes that write their own form markup keep working unchanged; they still get the default form fields ("Felder", "Text der Schaltfläche", "Weiterleitung nach dem Absenden") in the editor, and in such themes those fields have no effect:
 
 ```html
 <form method="post" action="/api/werft/forms/newsletter">

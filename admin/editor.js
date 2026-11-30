@@ -1227,12 +1227,12 @@ function pickType(field, existing = []) {
   const dialog = $('#ve-types');
   const list = dialog.querySelector('.ve-type-list');
   const title = dialog.querySelector('#ve-types-title');
-  title.textContent = field.name === 'fields' ? t('formField.add') : fieldText(field.label) ?? t('item.add');
+  title.textContent = field.formFieldsList ? t('formField.add') : fieldText(field.label) ?? t('item.add');
   let resolve;
   const picked = new Promise((r) => { resolve = r; });
   const choose = (type) => {
     const item = { [field.typeKey ?? 'type']: type.name, ...emptyValue({ widget: 'object', fields: type.fields }) };
-    if (field.name === 'fields' && type.fields?.some((f) => f.name === 'name') && !item.name) {
+    if (field.formFieldsList && type.fields?.some((f) => f.name === 'name') && !item.name) {
       item.name = nextFormFieldName(type.name, existing);
     }
     resolve(item);

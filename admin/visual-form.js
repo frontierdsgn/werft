@@ -537,7 +537,7 @@ function listControl(field, holder, ctx, path) {
   const canPick = ctx.canPickItem?.(field, path) !== false;
   const atMax = (list) => hasMaxItems && list.length >= field.maxItems;
   const add = el('button', { type: 'button', className: 've-button ve-add-item' },
-    typed && field.name === 'sections' ? t('section.addPlus') : typed && field.name === 'fields' ? t('formField.addPlus') : t('item.addPlus'));
+    typed && field.name === 'sections' ? t('section.addPlus') : field.formFieldsList ? t('formField.addPlus') : t('item.addPlus'));
   const updateListMeta = (markTouched = false) => {
     if (markTouched) touched = true;
     const list = holder[field.name] ?? [];
@@ -560,6 +560,35 @@ function listControl(field, holder, ctx, path) {
     }
     listMeta.hidden = listMsg.hidden && listCount.hidden;
     box.classList.toggle('ve-invalid', errors.length > 0);
+    if (field.formFieldsList) {
+      const byPath = new Map(errors.filter((e) => e.detail?.kind === 'duplicateFieldName')
+        .map((e) => [JSON.stringify([...path, ...e.path.slice(1)]), e.message]));
+      for (const wrapper of body.querySelectorAll('[data-field-path]')) {
+        const dup = byPath.get(wrapper.dataset.fieldPath);
+        const input = wrapper.querySelector('input, select, textarea');
+        const msg = wrapper.querySelector('.ve-field-msg');
+        const meta = wrapper.querySelector('.ve-field-meta');
+        if (dup) {
+          wrapper.dataset.dupError = '1';
+          wrapper.classList.add('ve-invalid');
+          if (msg) { msg.textContent = dup; msg.className = 've-field-msg'; msg.hidden = false; }
+          if (meta) meta.hidden = false;
+          if (input) {
+            input.setAttribute('aria-invalid', 'true');
+            if (msg?.id) input.setAttribute('aria-describedby', msg.id);
+          }
+        } else if (wrapper.dataset.dupError) {
+          delete wrapper.dataset.dupError;
+          wrapper.classList.remove('ve-invalid');
+          if (msg) { msg.textContent = ''; msg.hidden = true; }
+          if (meta) meta.hidden = !wrapper.querySelector('.ve-field-count:not([hidden])');
+          if (input) {
+            input.removeAttribute('aria-invalid');
+            input.removeAttribute('aria-describedby');
+          }
+        }
+      }
+    }
     add.hidden = !canPick;
     add.disabled = atMax(list);
   };
@@ -628,7 +657,7 @@ function listControl(field, holder, ctx, path) {
         details.append(singleForm);
       } else {
         const fields = typed ? (type?.fields ?? []) : (field.fields ?? []);
-        const inner = buildForm(fields, item, { ...ctx, onChange: () => { retitle(); ctx.onChange(); } }, [...path, i]);
+        const inner = buildForm(fields, item, { ...ctx, onChange: () => { retitle(); if (field.formFieldsList) updateListMeta(true); ctx.onChange(); } }, [...path, i]);
         details.append(fields.length ? inner : el('p', { className: 've-hint' }, t('section.nothingToSet')));
       }
       return row;
