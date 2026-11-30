@@ -128,7 +128,7 @@ export function formView(app, root) {
   const schedule = named('publish_date', 'unpublish_date');
   if (status || schedule.length) {
     const help = el('p', { className: 've-hint ve-status-help' });
-    const group = status && el('div', { className: 've-seg ve-status', role: 'radiogroup', 'aria-label': t('visibility') });
+    const group = status && el('div', { className: 've-seg ve-status', role: 'radiogroup', ariaLabel: t('visibility') });
     if (status) {
       const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
       const shown = () => { help.textContent = statusHelp(data.status ?? 'published') ?? ''; };
@@ -469,7 +469,7 @@ export function usersView(app, root) {
     const name = el('input', { id: 've-user-name', type: 'text', value: user?.name ?? '', required: true, autocomplete: 'off' });
     const email = el('input', { id: 've-user-email', type: 'email', value: user?.email ?? '', required: true, readOnly: !!user, autocomplete: 'off' });
     const password = el('input', { id: 've-user-password', type: 'password', minLength: 10, required: !user, autocomplete: 'new-password' });
-    const choices = el('div', { className: 've-choices', role: 'radiogroup', 'aria-label': t('users.role') }, ...Object.keys(roles).map((id) => el('label', { className: 've-choice' },
+    const choices = el('div', { className: 've-choices', role: 'radiogroup', ariaLabel: t('users.role') }, ...Object.keys(roles).map((id) => el('label', { className: 've-choice' },
       el('input', { type: 'radio', name: 've-role', value: id, checked: (user?.role ?? 'editor') === id }),
       el('span', {}, el('strong', {}, roleName(id, roles)), el('small', {}, roleHelp(id) ?? '')))));
     form.append(field(t('name'), name), field(t('users.email'), email, user ? t('users.emailFixed') : t('users.emailNew')),
