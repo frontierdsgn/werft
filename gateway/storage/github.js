@@ -9,6 +9,7 @@
 // failure() read a workflow's runs with the same credentials.
 
 import { messages } from '../messages.js';
+import { validPath } from '../paths.js';
 
 const german = messages('de');
 
@@ -134,6 +135,8 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   // parent null creates the branch; squash makes the new commit a root commit, so the branch no
   // longer leads to its earlier commits.
   async function commit({ branch, parent, message, author, changes, squash = false }) {
+    const wrong = changes.find((c) => !validPath(c.path));
+    if (wrong) throw Object.assign(new Error(`Invalid path ${JSON.stringify(wrong.path)}`), { status: 422 });
     const base = parent && await commitObject(parent);
     const entries = await Promise.all(changes.map(async ({ path, data }) => {
       if (!data) return { path: full(path), mode: '100644', type: 'blob', sha: null };
