@@ -184,7 +184,9 @@ async function smoke(source, tmp, listing, signal) {
       const fields = new URLSearchParams({ email, message: 'werft smoke' });
       if (Array.isArray(form.fields)) {
         for (const [field, name] of resolveFormFieldNames(form.fields)) {
-          if (field.required === true && !fields.has(name)) fields.set(name, field.type === 'email' ? email : 'werft smoke');
+          if (field.required !== true) continue;
+          if (field.type === 'consent') fields.set(name, 'on');
+          else if (!fields.has(name)) fields.set(name, field.type === 'email' ? email : 'werft smoke');
         }
       }
       const posted = await request(step, `/forms/${encodeURIComponent(slug)}`, 201, fields);

@@ -707,6 +707,34 @@ test('with a Turnstile secret, takes only submissions Turnstile confirms', async
   assert.deepEqual(data.forms[0].submissions.find((s) => s.fields.email === 'human@test').fields, { email: 'human@test' }, 'the token is not stored');
   assert.ok(!data.forms[0].submissions.some((s) => s.fields.email === 'robot@test'));
 });
+
+test('required consent accepts only affirmative values', async () => {
+  const definition = { receive: true, fields: [{ type: 'consent', name: 'consent', required: true, value: 'agreed' }] };
+  const admin = await signIn('admin@test', 'admin-password');
+  const created = await call('/contents', {
+    token: admin, method: 'POST',
+    body: { files: [{ operation: 'create', path: 'content/forms/consent.json', content: b64(JSON.stringify(definition)) }] },
+  });
+  assert.equal(created.status, 201);
+  const send = (body, contentType) => gateway(new Request(`${ORIGIN}/api/werft/forms/consent`, {
+    method: 'POST', headers: { accept: 'application/json', 'content-type': contentType }, body,
+  }));
+  const json = (value, email) => send(JSON.stringify({ email, consent: value }), 'application/json');
+  for (const value of [false, 'false', '0', '', null, undefined, 'maybe']) {
+    const response = await json(value, 'declined@example.test');
+    assert.equal(response.status, 422, String(value));
+    assert.match((await response.json()).message, /Pflichtfelder/);
+  }
+  for (const value of [true, 'on', 'true', '1', 'yes', 'agreed']) {
+    assert.equal((await json(value, 'agreed@example.test')).status, 201, String(value));
+  }
+  const browser = new URLSearchParams({ email: 'browser@example.test', consent: 'Ja' });
+  assert.equal((await send(browser, 'application/x-www-form-urlencoded')).status, 201);
+  const { data } = await call(`${ORIGIN}/api/werft/submissions`, { token: admin });
+  const saved = data.forms.find((form) => form.slug === 'consent').submissions;
+  assert.equal(saved.length, 7);
+  assert.ok(saved.every(({ fields }) => fields.email !== 'declined@example.test'));
+});
 });
 
 test('a site at the root of its git checkout: "./" does not lead to the private files', async () => {

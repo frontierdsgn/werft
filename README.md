@@ -1557,7 +1557,8 @@ Explicit field names in the default forms editor must not start with `_` or equa
 
 - The body is urlencoded, multipart (files are dropped) or a JSON object; repeated names become lists. At
   most 64 KiB per request, 50 fields and 20,000 characters; fields whose name starts with `_` are not stored.
-- Each field declared with `"required": true` needs a non-blank value, including consent checkboxes.
+- Each field declared with `"required": true` needs a non-blank value. Required consent
+  checkboxes need an affirmative value (`true`, `on`, `1`, `yes`, `Ja` or the field’s configured value).
   The gateway uses the field names from `ctx.formFields()` and checks the page language's field
   list when present, otherwise the receiving form's field list. Missing values return 422 before
   storing or sending mail.

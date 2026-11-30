@@ -48,6 +48,13 @@ const stamp = (time) => new Date(time).toISOString().replace(/[-:]|\.\d+/g, '');
 const parse = (bytes) => { try { return JSON.parse(decoder.decode(bytes)); } catch { return null; } };
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 const filled = (value) => [value].flat().some((v) => v?.trim());
+const consentGiven = (value, configured) => {
+  if (typeof value !== 'string') return false;
+  const answer = value.trim();
+  const normalized = answer.toLowerCase();
+  if (['', 'false', '0'].includes(normalized)) return false;
+  return ['on', 'true', '1', 'yes', 'ja'].includes(normalized) || answer === String(configured ?? '').trim();
+};
 const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
 // What visitors read, by language. A text comes from the form in the page's language (`thanks`,
@@ -330,7 +337,11 @@ ${escapeHTML(value)}</textarea></label>`)).join('');
     const declared = local?.fields ?? form.fields;
     if (Array.isArray(declared)) {
       for (const [field, name] of resolveFormFieldNames(declared)) {
-        if (field.required === true && (!Object.hasOwn(kept, name) || !filled(kept[name]))) return say(422, 'required');
+        if (field.required !== true) continue;
+        const value = kept[name];
+        if (!Object.hasOwn(kept, name) || !(field.type === 'consent' ? consentGiven(value, field.value) : filled(value))) {
+          return say(422, 'required');
+        }
       }
     }
     if (!Object.values(kept).some(filled)) return say(422, 'empty');
