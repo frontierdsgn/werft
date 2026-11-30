@@ -20,9 +20,10 @@ evidence and cleanup.
   accessible names; the admin is German. One surface: the page (`#ve-frame`) beside the content
   panel (`main`); the sidebar is a drawer behind "Seiten" in `toolbar "Editor"`, opened by
   `sidebar(page)` from `lib.mjs`; on a phone it is the first screen.
-- Order on one run: `form-email-only` first (it expects no stored submission yet), `page-templates`
-  (serves the fixture under `/website/`) and `phone-editing` (extends the fixture) last; `dev-reload`
-  expects the Start heading to begin with "Willkommen", as the other journeys leave it.
+- Order on one run: `form-email-only` first (it expects no stored submission yet), then the others,
+  `dev-reload` (expects a Start heading beginning with "Willkommen" and leaves Start renamed) after
+  every journey that opens `/^Start/`, `page-templates` (serves the fixture under `/website/`) last.
+  `phone-editing` changes the Start heading and expects the page Start: give it a run of its own.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
 - CLI through `node <checkout>/bin/werft.js …` in the run's site, as a site's `npx werft …` would.
 - Journeys may run again on the same run: they use fresh values (a timestamp) and restore what they
