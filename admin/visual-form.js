@@ -495,6 +495,33 @@ function summaryOf(def, item, ctx) {
   return first(def?.fields, item);
 }
 
+// The ⋯ button of a section and the menu it opens with the section's tools (move, duplicate,
+// remove), each named in words. Clicks stay in the summary, so the section does not open or close.
+function sectionMenu(tools, name) {
+  const items = [...tools.children];
+  for (const item of items) item.setAttribute('role', 'menuitem');
+  const list = el('div', { className: 've-menu', role: 'menu', hidden: true }, ...items);
+  const more = el('button', { type: 'button', className: 've-icon ve-more', title: t('section.menu') }, el('span', { 'aria-hidden': 'true' }, '⋯'));
+  more.setAttribute('aria-label', `${t('section.menu')}: ${name}`);
+  more.setAttribute('aria-haspopup', 'menu');
+  more.setAttribute('aria-expanded', 'false');
+  const close = () => { list.hidden = true; more.setAttribute('aria-expanded', 'false'); };
+  more.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const opening = list.hidden;
+    document.querySelectorAll('.ve-menu:not([hidden])').forEach((m) => { m.hidden = true; m.previousElementSibling?.setAttribute('aria-expanded', 'false'); });
+    list.hidden = !opening;
+    more.setAttribute('aria-expanded', String(opening));
+    if (opening) {
+      list.querySelector('button:not(:disabled)')?.focus();
+      setTimeout(() => document.addEventListener('click', close, { once: true }));
+    }
+  });
+  list.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); more.focus(); } });
+  return el('span', { className: 've-menu-wrap' }, more, list);
+}
+
 function listControl(field, holder, ctx, path) {
   const typed = !!field.types;
   const typeOf = (item) => (typed ? field.types.find((t) => t.name === item?.[field.typeKey ?? 'type']) : null);
@@ -624,7 +651,7 @@ function listControl(field, holder, ctx, path) {
         });
         return b;
       };
-      const mayDuplicate = !fixed && (unknown ? field.allowed === undefined : field.fixed?.size && allowsSection(field, type?.name));
+      const mayDuplicate = !fixed && (unknown ? field.allowed === undefined : (field.name === 'sections' || field.fixed?.size) && allowsSection(field, type?.name));
       const tools = el('span', { className: 've-list-tools' },
         mayDuplicate ? tool('⧉', t('duplicate'), () => {
           for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
@@ -642,7 +669,9 @@ function listControl(field, holder, ctx, path) {
           list.splice(i, 1);
         }, { danger: true }));
       const fixedBadge = fixed && el('span', { className: 've-badge' }, t('section.fixed'));
-      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, fixedBadge, tools));
+      // A page's sections keep their tools in one menu (⋯), with the words visible.
+      const menu = typed && field.name === 'sections' && tools.childElementCount ? sectionMenu(tools, `${kind ?? ''} ${text}`.trim()) : null;
+      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, fixedBadge, menu ?? tools));
       details.dataset.path = key(i);
       details.addEventListener('toggle', () => openItems[details.open ? 'add' : 'delete'](key(i)));
       const retitle = () => {

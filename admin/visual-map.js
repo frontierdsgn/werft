@@ -45,7 +45,9 @@ export function rootOf(content, source) {
 function collect(value, source, path, texts, images, isMedia) {
   if (typeof value === 'string') {
     if (isMedia(value)) images.push({ source, path, value });
-    else if (value.trim() && !STRUCTURE.has(path.at(-1))) texts.push({ source, path, value });
+    // An empty text is marked too: where the theme still renders its element, the element stays
+    // editable on the page (a theme that leaves it out changes the page, so it stays unmarked).
+    else if ((value.trim() || value === '') && !STRUCTURE.has(path.at(-1))) texts.push({ source, path, value });
   } else if (Array.isArray(value)) value.forEach((v, i) => collect(v, source, [...path, i], texts, images, isMedia));
   else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) collect(v, source, [...path, k], texts, images, isMedia);
 }
