@@ -105,7 +105,7 @@ export function formView(app, root) {
   if (type === 'page') page.append(card(null, null, app.addressCard(slug)));
 
   if (named('sections').length) {
-    page.append(card(t('sections'), type === 'page' ? t('sections.pageLead') : t('sections.patternLead'),
+    page.append(card(t('sections'), type === 'pattern' ? t('sections.patternLead') : type === 'post' ? t('sections.postLead') : t('sections.pageLead'),
     buildForm(named('sections'), data, ctx)));
   }
 

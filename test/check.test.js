@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from '../lib/check.js';
-import { build, html } from '../lib/index.js';
+import { check, checkContent } from '../lib/check.js';
+import { build, fields, html } from '../lib/index.js';
 
 const cli = fileURLToPath(new URL('../bin/werft.js', import.meta.url));
 
@@ -19,6 +19,55 @@ const run = (map, options = {}) => {
   return { ...result, findings: result.findings.filter(({ rule }) => rule !== 'missing-lang' && rule !== 'heading-order') };
 };
 const rules = (result) => result.findings.map((f) => `${f.file}:${f.line}:${f.column} ${f.severity} ${f.rule}`);
+
+test('schema checks template slots and allowed sections in pages, posts and patterns', () => {
+  const text = { type: 'text' };
+  const hero = { type: 'hero' };
+  const fixed = { ...text, template_slot: 1 };
+  const closing = { ...hero, template_slot: 3 };
+  const postFields = [fields.string('title', 'Title')];
+  const theme = {
+    blocks: { text: {}, hero: {} },
+    templates: {
+      article: { sections: [text, text, text, hero], fixed: [1, 3], allowed: ['text'] },
+      withHeader: { sections: [hero, text], fixed: [0], allowed: ['text'] },
+    },
+    patterns: { allowed: ['text'] },
+    postTypes: [
+      { name: 'news', fields: postFields, allowed: ['hero'] },
+      { name: 'notes', fields: postFields, allowed: [] },
+    ],
+  };
+  const findings = (folder, value) => checkContent({
+    site: { languages: ['de', 'en'] }, theme,
+    sources: [{ path: `content/en/${folder}/entry.json`, text: JSON.stringify({ title: 'Title', status: 'draft', ...value }) }],
+  }).map(({ field, message }) => [field, message]);
+  const disallowed = 'Dieser Abschnitt ist hier nicht erlaubt.';
+  const checkPage = (sections, template = 'article') => findings('pages', { template, sections });
+  const header = { ...hero, template_slot: 0 };
+  assert.deepEqual(checkPage([header, text], 'withHeader'), []);
+  assert.deepEqual(checkPage([text, header], 'withHeader'), [['sections[1]', 'Der erste feste Abschnitt muss ganz oben stehen.']]);
+  assert.deepEqual(checkPage([fixed, text, closing, text]), []);
+  assert.deepEqual(checkPage([text, fixed, text, text, closing]), []);
+  assert.deepEqual(checkPage([text, fixed, closing, hero]), [['sections[3].type', disallowed]]);
+  assert.deepEqual(checkPage([text, fixed, { type: 'pattern', pattern: 'reuse' }, closing]), [['sections[2].type', disallowed]]);
+  for (const sections of [undefined, [closing], [text, text, closing]]) {
+    assert.match(checkPage(sections)[0][1], /feste Abschnitt aus der Vorlage fehlt/);
+  }
+  assert.match(checkPage([closing, fixed])[0][1], /falschen Reihenfolge/);
+  assert.match(checkPage([fixed, fixed, closing])[0][1], /nur einmal/);
+  assert.match(checkPage([{ ...hero, template_slot: 1 }, closing])[0][1], /passt nicht/);
+  assert.deepEqual(checkPage([fixed, closing], 'missing'), [['template', 'Diese Seitenvorlage gibt es in diesem Design nicht.']]);
+  assert.deepEqual(findings('pages', { sections: [hero, text] }), []);
+  assert.deepEqual(findings('news', { sections: [hero] }), []);
+  assert.deepEqual(findings('news', { sections: [text] }), [['sections[0].type', disallowed]]);
+  assert.deepEqual(findings('notes', { sections: [hero] }), [['sections[0].type', disallowed]]);
+  const pattern = (sections) => checkContent({
+    site: {}, theme, sources: [{ path: 'content/patterns/reuse.json', text: JSON.stringify({ title: 'Pattern', sections }) }],
+  });
+  assert.deepEqual(pattern([text]), []);
+  assert.equal(pattern([hero])[0].message, disallowed);
+});
 
 test('a clean build has no findings', () => {
   const result = run({

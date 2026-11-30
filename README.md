@@ -323,7 +323,7 @@ show every part.
    - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`. Render sections
      through `ctx.blocks()` (and check block types with `ctx.uses()`), which omit expired sections
      and patterns.
-   - Optional: [`help`](#help-in-the-editor), [`menus`](#menus), `settingsFields`, `formFields`, `postType`
+   - Optional: [`templates`](#page-templates-and-section-rules), [`help`](#help-in-the-editor), [`menus`](#menus), `settingsFields`, `formFields`, `postType`
      (`{ name, label, singular, fields, date }`), `staticDir` (CSS, JS, fonts copied as they are; a link
      is copied as what it leads to, a broken one is skipped and named).
    - Site settings and menus are the administrators'. A field or group in `settingsFields`
@@ -873,6 +873,47 @@ shows only its own. The gateway checks `content/<lang>/…` like
 the same path of the default language (roles and kinds), and a translated form's submissions go with
 its original's. The gateway's thank-you page, its messages and the confirmation e-mail are in the
 language of the page the form was on (see [Form submissions](#form-submissions)).
+
+### Page templates and section rules
+
+Declare named layouts in the theme. The block names refer to keys in `theme.blocks`.
+
+```js
+templates: {
+  service: {
+    label: 'Leistung',
+    description: 'Eine Leistung mit Überschrift und Beschreibung vorstellen.',
+    sections: [
+      { type: 'hero', heading: 'Name der Leistung' },
+      { type: 'text', body: 'Beschreiben Sie die Leistung.' },
+    ],
+    allowed: ['text', 'gallery'],
+    fixed: [0],
+  },
+},
+patterns: { allowed: ['text', 'gallery'] },
+```
+
+- “Neue Seite” offers an empty page or a template with its description and a thumbnail made by
+  the theme's `renderPage(page, ctx)` from the starting sections. A template starts a draft and
+  its name is stored as `template` in the page file. Blank and existing pages without this field
+  use the theme's full section picker.
+- `allowed` lists the types that can be added and that may occur outside fixed positions. Omit it
+  for all section types, or use `[]` for no additions. Include `'pattern'` to allow references to
+  saved patterns alongside blocks. A pattern's own sections follow `patterns.allowed`, with no
+  nested pattern references.
+- `fixed` lists zero-based positions in the starting `sections`. werft stores those positions as
+  `template_slot` identifiers on the fixed sections. They must appear once each, in order.
+  Editors can change their fields and add, duplicate or remove other sections between them.
+  Moving a section across a fixed section is unavailable. Fixed sections can use types outside
+  `allowed`.
+- A `postType` or member of `postTypes` with `allowed` gets the standard `sections` list for those
+  types, which the theme can render with `ctx.blocks(post.sections)`. With `allowed` omitted, the
+  post type uses its own fields as before.
+
+Both editor views apply these rules. `werft check` reports unknown templates, disallowed sections,
+and invalid fixed sections as schema errors, including in drafts. If a change to the theme makes
+an existing page break those rules, editors can still save it.
 
 ### Post types, taxonomies and pages of listings
 
