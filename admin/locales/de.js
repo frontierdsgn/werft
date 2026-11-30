@@ -145,6 +145,7 @@ export default {
   'changes.deleted': 'gelöscht',
   'changes.discard': 'Alle Änderungen verwerfen …',
   'changes.discardTitle': 'Alle Änderungen verwerfen?',
+  'signOut.unsavedTitle': 'Ohne Speichern abmelden?',
   'changes.discardText': 'Alles, was Sie seit dem letzten Speichern geändert haben, geht verloren.',
   'changes.discarded': 'Die Änderungen sind verworfen.',
   'live.onlineToast': 'Gespeichert und online seit {time}: {titles}.',

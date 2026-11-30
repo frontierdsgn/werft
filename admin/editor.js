@@ -1369,6 +1369,7 @@ function confirmDialog(title, text, yes, { other, cancel = t('cancel') } = {}) {
     ...(other ? [el('button', { value: 'other', className: 've-tool' }, other)] : []),
     el('button', { value: 'yes', className: [t('remove'), t('discard'), t('delete')].includes(yes) ? 've-primary ve-danger' : 've-primary' }, yes),
     el('button', { value: 'cancel', className: 've-tool', autofocus: true }, cancel));
+  dialog.returnValue = '';
   dialog.showModal();
   return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes' ? true : dialog.returnValue === 'other' ? 'other' : false), { once: true }));
 }
@@ -1851,7 +1852,7 @@ document.addEventListener('keydown', (event) => {
 document.addEventListener('click', (event) => {
   if (changesOpen && !event.target.closest?.('.ve-changes, .ve-pill')) { changesOpen = false; drawBar(); }
 });
-window.addEventListener('beforeunload', (event) => { if (isDirty()) event.preventDefault(); });
+window.addEventListener('beforeunload', (event) => { if (!signingOut && isDirty()) event.preventDefault(); });
 document.addEventListener('werft:reload', (event) => { if (saving || isDirty()) event.preventDefault(); });
 $('#ve-stage').addEventListener('mouseleave', () => { hover = {}; paint(); });
 $('#ve-stage').addEventListener('click', (event) => { if (event.target.id === 've-stage') { selected = null; paint(); } });
@@ -2510,6 +2511,7 @@ const app = {
   // Ends this session ({ everywhere: true }: all of the user's) and leaves for the sign-in page; on
   // a failure it says so and stays.
   signOut: async (options) => {
+    if (isDirty() && !(await confirmDialog(t('signOut.unsavedTitle'), t('changes.discardText'), t('discard')))) return;
     try { await signOut(options); } catch (e) { toast(e.message, true); return; }
     signingOut = true;
     localStorage.removeItem(DRAFT);

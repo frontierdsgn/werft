@@ -145,6 +145,7 @@ export default {
   'changes.deleted': 'deleted',
   'changes.discard': 'Discard all changes …',
   'changes.discardTitle': 'Discard all changes?',
+  'signOut.unsavedTitle': 'Sign out without saving?',
   'changes.discardText': 'Everything you changed since the last save will be lost.',
   'changes.discarded': 'The changes are discarded.',
   'live.onlineToast': 'Saved and online since {time}: {titles}.',
