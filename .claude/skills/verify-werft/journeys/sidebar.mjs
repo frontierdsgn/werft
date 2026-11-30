@@ -133,7 +133,12 @@ try {
         <a href="kontakt.html#anfrage%3Aformular">Formular auf Kontakt</a><div style="height:200vh"></div>
         <div id="anfrage:formular">${'${ctx.blocks(page.sections)}'}</div>`));
       await fs.writeFile(config, originalConfig.replace('export default {', "export default { urls: 'html',"));
-      await page.waitForFunction(async () => (await fetch('/kontakt.html')).ok);
+      await page.waitForFunction(async () => {
+        try {
+          const config = await (await fetch('/admin/site/werft.config.js', { cache: 'no-store' })).text();
+          return config.includes("urls: 'html'") && (await fetch('/kontakt.html')).ok;
+        } catch { return false; }
+      });
       await page.reload();
       const preview = page.frameLocator('#ve-frame');
       const fragment = preview.getByRole('link', { name: 'Zum Formular' });
