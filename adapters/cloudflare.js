@@ -56,7 +56,7 @@ export function pagesFunction({ site, theme, fetch: request = (...args) => fetch
     const base = site.base ? `/${site.base.replace(/^\/|\/$/g, '')}/` : '/';
     const deployed = async (url) => {
       const response = await env.ASSETS.fetch(new URL(`${base}_werft/build.json`, url));
-      return response.ok ? response.json() : null;
+      return response.ok ? response.json().catch(() => null) : null;
     };
     const storage = githubStorage({
       owner, repo, dir: env.WERFT_DIR ?? '', api, fetch: request,

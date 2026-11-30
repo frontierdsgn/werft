@@ -91,7 +91,6 @@ export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: 
 export function createGateway(options) {
   const { storage, secret, branch = 'main', site, onCommit, onTick, mail = null } = options;
   const now = options.now ?? (() => Date.now());
-  const maxMedia = mediaMaxBytes(site);
   const extraAlerts = [options.alertTo ?? []].flat().flatMap((v) => String(v).split(/[\s,;]+/)).filter(isAddress);
   if (!secret || secret.length < 32) throw new Error('WERFT_SECRET must be set to at least 32 characters.');
 
@@ -418,6 +417,7 @@ export function createGateway(options) {
   const readMany = (sha, paths) => (storage.readMany ? storage.readMany(sha, paths) : Promise.all(paths.map((p) => storage.read(sha, p))));
 
   async function changeFiles(t, user, body) {
+    const maxMedia = mediaMaxBytes(site);
     if ((body.branch ?? branch) !== branch || body.new_branch) return error(422, `Only the ${branch} branch can be changed.`);
     const head = await storage.head(branch);
     const files = await treeAt(head.sha);

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serve } from '../adapters/node.js';
+import { hashPassword, serializeUsers } from '../gateway/auth.js';
 
 let server, base, root;
 const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
@@ -96,7 +97,10 @@ test('dev rebuilds and signals browsers after source edits, including recovery f
     fs.mkdirSync(path.dirname(path.join(site, file)), { recursive: true });
     fs.writeFileSync(path.join(site, file), text);
   };
-  const config = (output) => `export default { theme: './theme/index.js', output: '${output}', content: 'data' };`;
+  const config = (output, content = 'data', mediaMaxBytes = 32) => `export default {
+    theme: './theme/index.js', output: '${output}', content: '${content}',
+    mediaDirs: ['assets'], mediaMaxBytes: ${mediaMaxBytes}, languages: ['de', 'en'],
+  };`;
   put('package.json', '{"type":"module"}');
   put('werft.config.js', config('_site'));
   put('theme/index.js', "import { renderPage } from './layout.js'; export default { renderPage, staticDir: 'static' };");
@@ -105,6 +109,11 @@ test('dev rebuilds and signals browsers after source edits, including recovery f
   put('static/style.css', 'body { color: red }');
   put('data/pages/index.json', '{"title":"Start","status":"published"}');
   execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: site });
+  put('new-data/pages/index.json', '{"title":"Start","status":"published"}');
+  put('new-data/en/forms/contact.json', '{"title":"Contact","receive":true}');
+  put('.werft/users.json', serializeUsers([{ email: 'admin@test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) }]));
+  execFileSync('git', ['add', '.'], { cwd: site });
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@test', 'commit', '--quiet', '-m', 'init'], { cwd: site });
   const logs = [];
   dev = await serve({ dir: site, port: 0, secret: 'x'.repeat(32), dev: true, log: (line) => logs.push(line) });
   const url = `http://127.0.0.1:${dev.server.address().port}`;
@@ -169,10 +178,28 @@ test('dev rebuilds and signals browsers after source edits, including recovery f
     assert.equal((await next()).admin, styled.admin);
     assert.equal(await instance(), themeInstance);
 
-    put('werft.config.js', config('public'));
+    put('werft.config.js', config('public', 'new-data', 8));
     await next();
     assert.equal((await fetch(url + '/admin/')).status, 200);
     assert.ok(fs.existsSync(path.join(site, 'public/index.html')));
+
+    const post = (route, body, token) => fetch(url + '/api/werft' + route, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(token && { authorization: `token ${token}` }) },
+      body: JSON.stringify(body),
+    });
+    const session = await post('/session', { email: 'admin@test', password: 'admin-password' });
+    assert.equal(session.status, 200);
+    const { access_token: token } = await session.json();
+    const saved = await post('/api/v1/repos/werft/site/contents', {
+      files: [{ operation: 'create', path: 'assets/large.pdf', content: Buffer.from('%PDF-1.4 ').toString('base64') }],
+    }, token);
+    assert.equal(saved.status, 413);
+    const submitted = await post('/forms/contact', { email: 'visitor@test' });
+    assert.equal(submitted.status, 201);
+    const listed = await fetch(url + '/api/werft/submissions', { headers: { authorization: `token ${token}` } });
+    assert.equal(listed.status, 200);
+    assert.equal((await listed.json()).forms[0].title, 'Contact');
     assert.equal((await fetch(base + '/_werft/dev/events')).status, 404);
   } finally {
     await reader.cancel();
