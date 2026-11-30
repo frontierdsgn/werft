@@ -58,10 +58,10 @@ const storages = {
     const reachable = (branch, text) => { try { return git('log', '-p', '--format=', branch, '--').toString().includes(text); } catch { return false; } };
     return { root, git, storage: await gitStorage(path.join(root, site)), outside: () => fs.readFileSync(path.join(root, 'outside.txt'), 'utf8'), working: (rel) => (fs.existsSync(path.join(root, 'site', rel)) ? fs.readFileSync(path.join(root, 'site', rel), 'utf8') : null), reachable };
   },
-  async github(files) {
+  async github(files, site = 'site') {
     const hub = fakeGitHub();
     hub.seed(files);
-    return { storage: githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', dir: 'site', api: hub.api, fetch: hub.fetch }), outside: () => hub.fileAt('main', 'outside.txt'), working: (rel) => hub.fileAt('main', `site/${rel}`), reachable: (branch, text) => [...hub.history(branch)].some((t) => t.includes(text)) };
+    return { storage: githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', dir: site === '.' ? '' : site, api: hub.api, fetch: hub.fetch }), outside: () => hub.fileAt('main', 'outside.txt'), working: (rel) => hub.fileAt('main', `site/${rel}`), reachable: (branch, text) => [...hub.history(branch)].some((t) => t.includes(text)) };
   },
 };
 
@@ -156,6 +156,33 @@ test('only direct JSON entries get post and collection write permissions', async
       const file = { operation: 'create', path: `content/${folder}/${name}`, content: b64('{"status":"draft"}') };
       assert.equal((await call('/contents', { token, method: 'POST', body: { files: [file] } })).status, 403, file.path);
     }
+  }
+});
+
+test('root and folder commit history omit commits that touch private files', async () => {
+  const files = Object.fromEntries(Object.entries(await repoFiles()).filter(([p]) => p.startsWith('site/')).map(([p, text]) => [p.slice(5), text]));
+  const { storage } = await setup(files, '.');
+  const handler = createGateway({ storage, secret: 'x'.repeat(32), site: { contentDir: 'content' } });
+  const signIn = await handler(new Request(ORIGIN + '/api/werft/session', {
+    method: 'POST', body: JSON.stringify({ email: 'contrib@example.test', password: 'contrib-password' }),
+  }));
+  const { access_token } = await signIn.json();
+  let { sha } = await storage.head('main');
+  const add = async (message, paths) => {
+    ({ sha } = await storage.commit({
+      branch: 'main', parent: sha, message, author: { name: 'Ada', email: 'admin@example.test' },
+      changes: paths.map((path) => ({ path, data: new TextEncoder().encode(message) })),
+    }));
+  };
+  await add('private', ['.werft/note.txt']);
+  await add('mixed', ['.werft/note.txt', 'content/user-visible.txt']);
+  await add('public', ['content/user-visible.txt']);
+  for (const query of ['', '?path=content']) {
+    const result = await handler(new Request(API + '/commits' + query, {
+      headers: { authorization: `token ${access_token}` },
+    }));
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).map(({ commit }) => commit.message), ['public']);
   }
 });
 

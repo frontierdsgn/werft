@@ -23,7 +23,7 @@ function requestURL(req, origin) {
   const url = new URL(origin);
   url.pathname = target.pathname.replace(/^\/+/, '/');
   url.search = target.search;
-  decodeURIComponent(url.pathname);
+  if (decodeURIComponent(url.pathname).includes('\0')) throw new URIError('Invalid request path');
   return url;
 }
 

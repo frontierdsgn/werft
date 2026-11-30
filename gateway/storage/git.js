@@ -164,13 +164,19 @@ export async function gitStorage(siteDir) {
     return run;
   }
 
-  async function log({ branch, path: p, limit = 100 }) {
-    const out = await git(top, ['log', `-n${limit}`, '--format=%H%x00%an%x00%ae%x00%aI%x00%s%x00', `refs/heads/${branch}`, '--', repoPath(p ?? '')]);
+  async function log({ branch, path: p, limit = 100, skipPrivate = false }) {
+    const scope = p ? repoPath(p) : prefix;
+    const out = await git(top, ['log', `-n${limit}`, '--format=%H%x00%an%x00%ae%x00%aI%x00%s%x00', `refs/heads/${branch}`, ...(scope ? ['--', scope] : [])]);
     const fields = out.split('\0');
     const commits = [];
     for (let i = 0; i + 4 < fields.length; i += 5) {
       const [sha, name, email, date, message] = fields.slice(i, i + 5).map((f) => f.trim());
-      if (sha) commits.push({ sha, author: { name, email }, date, message });
+      if (!sha) continue;
+      if (skipPrivate) {
+        const changed = await git(top, ['diff-tree', '--root', '-m', '-r', '--no-commit-id', '--name-only', '--no-renames', '-z', sha, '--', repoPath('.werft')]);
+        if (changed) continue;
+      }
+      commits.push({ sha, author: { name, email }, date, message });
     }
     return commits;
   }

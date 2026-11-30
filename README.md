@@ -1263,7 +1263,8 @@ client's address; that address keeps its failures.
 
 The gateway accepts passwords up to 1024 UTF-8 bytes. Control requests, including sign-in and
 bulk file reads, are limited to 64 KiB. Each bulk file read accepts up to 200 distinct paths.
-The editor batches its file reads within these limits.
+The editor batches its file reads within these limits. Repository-wide and folder commit history
+omit commits that changed protected `.werft` files, including commits that also changed public files.
 
 Where the counts live:
 

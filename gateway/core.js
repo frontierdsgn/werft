@@ -638,7 +638,10 @@ export function createGateway(options) {
       if (path && !validPath(path)) return invalidPath(say(request), path);
       if (path && !visible(path)) return json([]);
       const limit = Math.min(queryInteger(q, 'limit', 30, 0), 100);
-      return json((await storage.log({ branch, path, limit })).map(giteaCommit));
+      if (!limit) return json([]);
+      const head = await storage.head(branch);
+      const file = path && (await treeAt(head.sha)).some((entry) => entry.path === path);
+      return json((await storage.log({ branch, path, limit, skipPrivate: !file })).map(giteaCommit));
     }
     return error(404, 'Not found');
   }

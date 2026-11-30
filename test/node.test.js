@@ -99,6 +99,7 @@ test('serves the site and nothing beside its output directory', async () => {
 
 test('rejects malformed URLs with 400 and ignores a malformed Host header', async () => {
   assert.equal((await fetch(`${base}/%ZZ`)).status, 400);
+  assert.equal((await fetch(`${base}/%00`)).status, 400);
   assert.equal((await fetch(`${base}/api/werft/%ZZ`)).status, 400);
   const status = await new Promise((resolve, reject) => {
     http.get(base, { headers: { host: '[' } }, (response) => {

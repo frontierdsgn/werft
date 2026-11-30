@@ -210,9 +210,25 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
 
   const toEntry = (c) => ({ sha: c.sha, author: { name: c.commit.author.name, email: c.commit.author.email }, date: c.commit.author.date, message: c.commit.message });
 
-  async function log({ branch, path, limit = 100 }) {
+  async function log({ branch, path, limit = 100, skipPrivate = false }) {
     const query = new URLSearchParams({ sha: branch, per_page: String(Math.min(limit, 100)), ...((path || prefix) && { path: full(path ?? '').replace(/\/$/, '') }) });
-    return (await gh(`/commits?${query}`)).data.map(toEntry);
+    const { data: history } = await gh(`/commits?${query}`);
+    if (!skipPrivate) return history.map(toEntry);
+
+    // Compare the protected path with every parent without one REST request per commit.
+    const ids = [...new Set(history.flatMap((commit) => [commit.sha, ...commit.parents.map((p) => p.sha)]))];
+    const protectedAt = new Map();
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const entries = await objectsAt(chunk.map((sha) => `${sha}:${full('.werft')}`), 'oid');
+      chunk.forEach((sha, j) => protectedAt.set(sha, entries[j]?.oid ?? null));
+    }
+    return history.filter((commit) => {
+      const current = protectedAt.get(commit.sha);
+      return commit.parents.length
+        ? commit.parents.every((parent) => protectedAt.get(parent.sha) === current)
+        : current === null;
+    }).map(toEntry);
   }
 
   // The current file was added just after the most recent deletion, or at the start of its history.
