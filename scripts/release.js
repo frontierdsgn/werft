@@ -7,8 +7,8 @@
 //     werft as github:frontierdsgn/werft#<tag> or as npm:@frontierdsgn/werft@<version>) to the given
 //     or the newest tag, keeping the site's form: npm install of the tag or version, one commit
 //     with package.json and package-lock.json on the branch build/werft-<tag>, and a pull request
-//     to the site's default branch. If the site's package.json has a gate script, `npm run gate`
-//     must pass on the new werft first, or the site is reported as failed and nothing is pushed.
+//     to the site's default branch. The new werft's smoke check and the site's `npm run gate`
+//     (if present) must pass first, or the site is reported as failed and nothing is pushed.
 //     Each site is built with its old and its new werft first; if the public pages differ
 //     (anything outside admin/ and _werft/build.json), the site is held back unless
 //     --accept-changes is given. Only patch updates can be squash-merged by the script, once
@@ -167,6 +167,7 @@ export function updateSite(repo, tag, { dryRun = false, acceptChanges = false, s
       exec('npm', ['ci'], { cwd: dir });
       exec('npx', ['werft', 'build', '--out', path.join(tmp, 'old')], { cwd: dir });
       exec('npm', ['install', ...dependency.install(tag)], { cwd: dir });
+      exec('node', ['node_modules/werft/bin/werft.js', 'smoke'], { cwd: dir });
       // The site's own gate on the new werft; when it fails, exec throws with its last lines.
       const gate = Boolean(pkg.scripts?.gate);
       if (gate) exec('npm', ['run', 'gate'], { cwd: dir });
@@ -199,7 +200,7 @@ export function updateSite(repo, tag, { dryRun = false, acceptChanges = false, s
       const next = patch
         ? 'Opened by `npm run update-sites`, which merges it once `gate` passed on this commit.'
         : 'Review the release notes, include any required site changes in this pull request, and merge it manually once `gate` passes.';
-      const body = `Moves werft from ${from} to ${tag} ([release notes](https://github.com/${WERFT}/releases/tag/${tag})).\n\n${gate ? 'The site\'s gate passed locally on the new werft.' : 'The site has no gate script.'} ${changed.length ? `The public pages differ in ${changed.length} files (accepted with --accept-changes):\n\n${changed.slice(0, 50).map((f) => `- \`${f}\``).join('\n')}` : 'The public pages are unchanged.'}\n\n${next}`;
+      const body = `Moves werft from ${from} to ${tag} ([release notes](https://github.com/${WERFT}/releases/tag/${tag})).\n\nThe gateway smoke check passed locally on the new werft. ${gate ? 'The site\'s gate passed locally on the new werft.' : 'The site has no gate script.'} ${changed.length ? `The public pages differ in ${changed.length} files (accepted with --accept-changes):\n\n${changed.slice(0, 50).map((f) => `- \`${f}\``).join('\n')}` : 'The public pages are unchanged.'}\n\n${next}`;
       const url = openPull() ?? exec('gh', ['pr', 'create', '-R', repo, '--head', branch, '--title', title, '--body', body]);
       console.log(`${summary}; pull request ${url}`);
       if (!patch) return 'held';

@@ -474,6 +474,7 @@ npx @frontierdsgn/werft init [dir] [--project <name>]
 npx werft build [dir]          # build into the site's output directory
 npx werft check [dir] [--strict]
                                # build elsewhere and check links, media and alt texts
+npx werft smoke [dir]          # sign in, save a draft and submit forms on a temporary copy
 npx werft dev [dir] [--port 8787]
                                # site, /admin and gateway on this checkout; commits locally
 npx werft serve [dir]          # the same for production; needs WERFT_SECRET
@@ -542,6 +543,19 @@ In a site's gate, `werft check` replaces `werft build` (it builds too, but does 
 directory; a gate step that needs `_site` still runs `werft build`): `"gate": "werft check"`, or
 `npx --no-install werft check` as a step of a gate script. A finding then stops the deploy, also
 when an editor's save caused it; warnings do not.
+
+### Checking the gateway
+
+Run `werft smoke` after installing the site's dependencies. For example, set the site's gate
+script to `"gate": "werft check && werft smoke"`. The smoke check starts the dev server on loopback
+with a temporary copy of the checkout, signs in as a throwaway administrator, reads the editor's
+file list, saves a draft and posts one submission to each form that takes submissions
+(`"receive": true`, using the same language fallback as the gateway). It exits with 1 on failure
+and prints the failing step and the gateway's error response.
+
+The check leaves the site's working tree, branch and submissions unchanged. It needs no external
+network or credentials. Mail uses the local dev log driver and Turnstile is disabled.
+If the site's gate runs `werft smoke`, `update-sites` runs it once directly and again in the gate.
 
 ## Configuration
 
@@ -1726,10 +1740,11 @@ By default the script considers every repository in the frontierdsgn organizatio
 Use `--repo owner/name` to select one.
 An update opens a pull request to the site's default branch with one commit touching
 `package.json` and `package-lock.json` on the branch `build/werft-vX.Y.Z`, titled
-`build(deps): bump werft from … to …`. Before committing, the script runs the site's own gate
-(`npm run gate`, if the site's `package.json` has that script) on the new werft, and builds each
-site with its old and its new werft. A site whose gate or build fails is reported as failed with
-the last lines of the output, and nothing is pushed. If the public pages differ (anything outside
+`build(deps): bump werft from … to …`. Before committing, the script runs `werft smoke` and the
+site's own gate (`npm run gate`, if defined) on the newly installed werft, and builds each site
+with its old and its new werft. The target release must include `werft smoke`. A site whose smoke
+check, gate or build fails is reported as failed with the last lines of the output, and nothing
+is pushed. If the public pages differ (anything outside
 `admin/` and `_werft/build.json`), the site is held back and the changed files are listed; check
 them with `npm run dev` in the site, then rerun with `--repo owner/name --accept-changes`
 to accept the changes for that site.

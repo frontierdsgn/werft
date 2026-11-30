@@ -41,7 +41,7 @@ events.onmessage = ({ data }) => {
 
 let registered = false;
 
-export function devReload(root, rebuild, log) {
+export function devReload(root, rebuild, log, out) {
   if (!registered) {
     if (modules.registerHooks) modules.registerHooks({ resolve: resolveSync });
     else modules.register('./dev-imports.js', import.meta.url);
@@ -73,7 +73,7 @@ export function devReload(root, rebuild, log) {
         const module = await import(url);
         if (isConfig) {
           const site = module.default;
-          const output = path.resolve(root, site.output ?? '_site');
+          const output = path.resolve(root, out ?? site.output ?? '_site');
           for (const dir of [output, output + '.next', output + '.old']) outputs.add(dir);
           contentDirs = [site.contentDir ?? site.content ?? 'content', ...(site.mediaDirs ?? [])].map((dir) => path.resolve(root, dir));
         }

@@ -127,6 +127,38 @@ const commands = {
       await fs.rm(tmp, { recursive: true, force: true });
     }
   },
+  async smoke() {
+    const { execFileSync, fork } = await import('node:child_process');
+    const { once } = await import('node:events');
+    const { fileURLToPath } = await import('node:url');
+    const dir = path.resolve(positional[0] ?? '.');
+    // List the working files with the site's Git settings, including the caller's excludes.
+    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+      cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    });
+    // Run dev and git without the caller's mail, Turnstile, signing or checkout settings.
+    const env = Object.fromEntries(['PATH', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP'].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
+    Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull });
+    const worker = fileURLToPath(new URL('./smoke.js', import.meta.url));
+    const child = fork(worker, [dir], { env, execArgv: [] });
+    const forward = (signal) => {
+      process.exitCode = 1;
+      child.kill(signal);
+    };
+    const interrupt = () => forward('SIGINT');
+    const terminate = () => forward('SIGTERM');
+    process.on('SIGINT', interrupt);
+    process.on('SIGTERM', terminate);
+    try {
+      const closed = once(child, 'close');
+      child.send(files, () => {}); // The worker can be interrupted before receiving the list.
+      const [status] = await closed;
+      process.exitCode ||= status ?? 1;
+    } finally {
+      process.off('SIGINT', interrupt);
+      process.off('SIGTERM', terminate);
+    }
+  },
   dev: () => serveCommand(true),
   serve: () => serveCommand(false),
   // Sends the built site to werft-publish.php on PHP web space (WERFT_PUBLISH_URL, WERFT_PUBLISH_SECRET).
@@ -182,6 +214,7 @@ const commands = {
   init [dir] [--project name]                 Create a minimal working werft site without overwriting existing files
   build [dir] [--out dir] [--now iso-date]   Build the site
   check [dir] [--strict] [--now iso-date]     Check content, build and check links, media, alt texts (--strict: warnings fail)
+  smoke [dir]                                Check gateway sign-in, saving and form submissions on a temporary copy
   dev [dir] [--port 8787]                     Local server: site, /admin and gateway on this git checkout
   serve [dir] [--port] [--host]               Same for production; needs WERFT_SECRET, publishes scheduled entries
   user list|add|set|remove [email] [dir]      Manage .werft/users.json (--role, --name, --password)

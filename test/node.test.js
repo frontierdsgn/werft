@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { serve } from '../adapters/node.js';
 
 let server, base, root;
@@ -41,6 +42,26 @@ test('serves the site and nothing beside its output directory', async () => {
   assert.equal(sibling.status, 404);
   fs.symlinkSync(path.join(root, '_site-secret'), path.join(root, '_site/linked'));
   assert.equal((await fetch(`${base}/linked/secret.txt`)).status, 404, 'no way out through a symbolic link');
+});
+
+test('serves the supplied output directory in production mode', async (t) => {
+  const instance = await serve({ dir: root, out: 'other-build', port: 0, secret: 'x'.repeat(32), log: () => {} });
+  t.after(() => instance.close());
+  assert.equal(fs.readFileSync(path.join(root, 'other-build/index.html'), 'utf8'), '<title>Start</title>');
+  fs.writeFileSync(path.join(root, 'other-build/index.html'), '<title>Other build</title>');
+  assert.equal(await (await fetch(instance.url)).text(), '<title>Other build</title>');
+});
+
+test('dev ignores writes to a relative output override', async (t) => {
+  const logs = [];
+  const instance = await serve({
+    dir: root, out: 'dev-build', port: 0, secret: 'x'.repeat(32), dev: true, log: (line) => logs.push(line),
+  });
+  t.after(() => instance.close());
+  assert.match(await (await fetch(instance.url)).text(), /<title>Start<\/title>/);
+  assert.ok(fs.existsSync(path.join(root, 'dev-build/index.html')));
+  await delay(400);
+  assert.equal(logs.filter((line) => line.startsWith('Built ')).length, 1, logs.join('\n'));
 });
 
 test('answers an unknown address with the nearest 404 page and status 404', async () => {
