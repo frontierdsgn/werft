@@ -536,7 +536,8 @@ function listControl(field, holder, ctx, path) {
   let touched = !!ctx.showErrors;
   const canPick = ctx.canPickItem?.(field, path) !== false;
   const atMax = (list) => hasMaxItems && list.length >= field.maxItems;
-  const add = el('button', { type: 'button', className: 've-button ve-add-item' }, typed && field.name === 'sections' ? t('section.addPlus') : t('item.addPlus'));
+  const add = el('button', { type: 'button', className: 've-button ve-add-item' },
+    typed && field.name === 'sections' ? t('section.addPlus') : typed && field.name === 'fields' ? t('formField.addPlus') : t('item.addPlus'));
   const updateListMeta = (markTouched = false) => {
     if (markTouched) touched = true;
     const list = holder[field.name] ?? [];

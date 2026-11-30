@@ -306,6 +306,9 @@ body:has(#ve-panel:not([hidden])) #ve-stage{margin-right:380px}
 .ve-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:22px}
 .ve-wide-dialog{width:min(1000px,calc(100vw - 48px));max-width:none;max-height:calc(100vh - 48px)}
 .ve-section-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px;margin-top:14px}
+.ve-type-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:12px}
+.ve-type-choice{text-align:left;border:1px solid var(--ve-line);background:var(--ve-paper);border-radius:8px;padding:10px 12px;cursor:pointer;font-size:15px;font-weight:600;color:var(--ve-ink)}
+.ve-type-choice:hover{border-color:var(--ve-accent);box-shadow:0 0 0 3px var(--ve-accent-soft)}
 .ve-section-card{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:1px solid var(--ve-line);background:var(--ve-paper);border-radius:10px;padding:8px;cursor:pointer;font-size:14px;font-weight:600}
 .ve-section-card:hover{border-color:var(--ve-accent);box-shadow:0 0 0 3px var(--ve-accent-soft)}
 .ve-section-card small{color:var(--ve-muted);font-size:12.5px;font-weight:400}

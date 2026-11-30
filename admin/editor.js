@@ -874,9 +874,9 @@ const formContext = (onChange, source) => ({
   } : null,
   suggest: (field) => (field.name === 'url' ? slugsIn('pages').map((slug) => ({ value: `${slug}.html`, label: titleOf('pages', slug) })) : []),
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
-  // A new entry of a list with several kinds: a section from the picker with examples. Other such
-  // lists (none in today's schema) start with the first kind.
-  pickItem: (field, path) => (path.length === 1 && field.name === 'sections' ? pickSection(field) : undefined),
+  // A new entry of a list with several kinds: sections get visual previews, other typed lists
+  // (such as form fields) open a plain choice dialog.
+  pickItem: (field, path) => (path.length === 1 && field.name === 'sections' ? pickSection(field) : pickType(field)),
   canPickItem: (field, path) => (path.length !== 1 || field.name !== 'sections' || hasSectionChoices(field)),
 });
 
@@ -1220,6 +1220,26 @@ function pickSection(field) {
     cards.push(...slugsIn('patterns').map((slug) => card(t('section.pattern', { title: titleOf('patterns', slug) }), { type: 'pattern', pattern: slug }, t('section.patternNote'))));
   }
   return pickCards(t('sections.add'), t('sections.pickHint'), cards);
+}
+
+// Resolves with a new entry of a typed list (such as form fields), or null when cancelled.
+function pickType(field) {
+  const dialog = $('#ve-types');
+  const list = dialog.querySelector('.ve-type-list');
+  const title = dialog.querySelector('#ve-types-title');
+  title.textContent = field.name === 'fields' ? t('formField.add') : fieldText(field.label) ?? t('item.add');
+  let resolve;
+  const picked = new Promise((r) => { resolve = r; });
+  const choose = (type) => {
+    resolve({ [field.typeKey ?? 'type']: type.name, ...emptyValue({ widget: 'object', fields: type.fields }) });
+    dialog.close();
+  };
+  dialog.addEventListener('close', () => resolve(null), { once: true });
+  list.replaceChildren(...(field.types ?? []).map((type) => button(fieldText(type.label) ?? type.name, null, () => choose(type), 've-type-choice')));
+  dialog.querySelector('.ve-cancel').onclick = () => dialog.close();
+  dialog.showModal();
+  list.querySelector('button')?.focus();
+  return picked;
 }
 
 // ---- Dialogs ----

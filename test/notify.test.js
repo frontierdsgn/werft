@@ -164,9 +164,9 @@ test('saving an email-only form requires team delivery and sending without confi
 
 test('the editor offers taking submissions and the e-mail settings with every form', () => {
   const forms = schema({ site: { name: 'S' }, theme: { blocks: {}, formFields: [{ name: 'title', label: 'Titel', widget: 'string' }] } }).collections.find((c) => c.name === 'forms');
-  assert.deepEqual(forms.fields.map((f) => f.name), ['title', 'receive', 'store', 'thanks', 'notify']);
-  assert.deepEqual(forms.fields[4].fields.map((f) => f.name), ['to', 'confirm', 'confirm_subject', 'confirm_text']);
+  assert.deepEqual(forms.fields.map((f) => f.name), ['title', 'fields', 'button', 'redirect', 'receive', 'store', 'thanks', 'notify']);
+  assert.deepEqual(forms.fields.find((f) => f.name === 'notify').fields.map((f) => f.name), ['to', 'confirm', 'confirm_subject', 'confirm_text']);
   const translated = schema({ site: { name: 'S', languages: ['de', 'en'] }, theme: { blocks: {}, formFields: [{ name: 'title', label: 'Titel', widget: 'string' }] }, lang: 'en' }).collections.find((c) => c.name === 'forms');
-  assert.deepEqual(translated.fields.map((f) => f.name), ['title', 'receive', 'store', 'thanks', 'notify']);
-  assert.deepEqual(translated.fields[4].fields.map((f) => f.name), ['confirm_subject', 'confirm_text'], 'who gets e-mail is set in the default language');
+  assert.deepEqual(translated.fields.map((f) => f.name), ['title', 'fields', 'button', 'redirect', 'receive', 'store', 'thanks', 'notify']);
+  assert.deepEqual(translated.fields.find((f) => f.name === 'notify').fields.map((f) => f.name), ['confirm_subject', 'confirm_text'], 'who gets e-mail is set in the default language');
 });

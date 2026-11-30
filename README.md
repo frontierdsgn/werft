@@ -75,7 +75,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 | Menus, site settings, SEO | [Menu locations](#menus) the theme declares, with editable sub-items; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
 | Revisions | Every save is a git commit. "Frühere Versionen" under each entry compares a version with the current one by content and brings it back as an unsaved change. "Gelöschte Inhalte" (under "Weitere Inhalte", administrators and editors) lists pages, posts, patterns and forms deleted in the last 30 (on request 100) commits that changed the content, and brings one back as it was last saved, a page or post as a draft, as an unsaved change. |
 | Reusable blocks | Patterns: sections shared by several pages. |
-| Forms, redirects | Form definitions edited in the admin (the theme renders them); visitors' submissions kept in the repository and shown under "Einsendungen" (see [Form submissions](#form-submissions)); redirects written as `_redirects` and `.htaccess` (`/alt/*` to `/neu/:splat` works in both). |
+| Forms, redirects | Form definitions edited in the admin (default field types or custom `formFields`, rendered with `ctx.formFields()` and `ctx.formHidden()` or custom markup); visitors' submissions kept in the repository and shown under "Einsendungen" (see [Form submissions](#form-submissions)); redirects written as `_redirects` and `.htaccess` (`/alt/*` to `/neu/:splat` works in both). |
 
 ### Editor
 
@@ -361,8 +361,9 @@ show every part.
      the feed lists the first.
    - `ctx` offers `settings`, `menu(id)`, `image(src)` (with width and height), `img(image, options)`
      (a responsive `<img>`, see [Images](#images)), `file(value)` (see [Files](#files)),
-     `embed(value, options)` (see [Embeds](#embeds)), `posts()`, `form(slug)`, `organization()`,
-     `md()`, `inline()`. `posts()` returns the published posts newest first by their date, posts
+     `embed(value, options)` (see [Embeds](#embeds)), `posts()`, `form(slug)`,
+     `formFields(form)`, `formHidden(form)` (see [Form submissions](#form-submissions)),
+     `organization()`, `md()`, `inline()`. `posts()` returns the published posts newest first by their date, posts
      without a date last by slug; `posts({ slugs })` returns the named posts in that order, and
      `limit` cuts the list. The admin lists posts newest first too. `posts({ type })` lists another
      post type, `posts({ taxonomy, term })` only the posts with that term; `postUrl(post)` leads to a
@@ -1452,6 +1453,35 @@ made before stay where they are: a clone that fetched the branch, and on GitHub 
 which are unreachable but can still be fetched by their id until GitHub cleans them up (GitHub
 Support removes them on request). werft 0.4.0 kept submissions on the site's branch; delete those
 there (`git rm -r .werft/submissions`), they remain in that branch's history.
+
+#### Rendering forms
+
+Every theme that declares `formFields` or a `fields.relation(..., 'forms')` field gets werft's default form model in the editor: title, fields ("Feld hinzufügen": Text, E-Mail, Telefon, Auswahl, Ankreuzen, Nachricht, Einwilligung with a link to the privacy page), submit button text and optional redirect page, followed by the gateway settings below. A theme can extend or override fields through `formFields` as before, or opt out with `formFields: false`.
+
+The theme keeps its own `<form>` and styles and uses `ctx.formFields(form)` and `ctx.formHidden(form)` ([forms.js](lib/forms.js)) for the controls and hidden gateway inputs:
+
+```js
+// In a theme block:
+form: {
+  label: 'Formular',
+  fields: [fields.relation('form', 'Formular', 'forms')],
+  render: (section, ctx) => {
+    const form = ctx.form(section.form);
+    if (!form) return ctx.html``;
+    return ctx.html`<form method="post" action="/api/werft/forms/${form.slug}" aria-label="${form.title}">
+      ${ctx.formFields(form)}
+      ${ctx.formHidden(form)}
+      <button type="submit">${form.button || 'Absenden'}</button>
+    </form>`;
+  },
+},
+```
+
+- `ctx.formFields(form)` renders labelled, accessible controls (`.werft-field`, `.werft-field-label`, `.werft-field-input`, `.werft-field-hint`, `.werft-field-error`, `.werft-field-check`, `.werft-field-link`) with `required`, `autocomplete` for e-mail and phone, hints linked via `aria-describedby`, and unique IDs per page. Pass a single field or slice (`ctx.formFields(field)`) when a theme wants to lay out or render individual controls itself.
+- The consent field (`type: 'consent'`) links its `privacy_label` (default "Datenschutzerklärung") inside the label to `privacy_url`, falling back to a published `datenschutz` or `privacy` page when left empty.
+- When a site uses `ctx.formFields()`, the build adds `_werft/form.js`, which shows inline German or English error messages (`.werft-field-invalid`, `aria-invalid="true"`) and moves focus to the first invalid control on submit. Without JavaScript, native HTML constraint validation applies.
+- `ctx.formHidden(form, options)` renders the `_gotcha` honeypot, `_lang` (`ctx.lang`), `_redirect` (from `options.redirect` or `form.redirect`, resolved to a root-relative path on the site) and, when `turnstileSiteKey` is set in `werft.config.js` (or `options.turnstileSiteKey`), the Cloudflare Turnstile widget and script.
+- Themes that write their own form markup keep working unchanged:
 
 ```html
 <form method="post" action="/api/werft/forms/newsletter">

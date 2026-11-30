@@ -6,6 +6,9 @@ import { createGateway } from '../gateway/core.js';
 import { githubStorage } from '../gateway/storage/github.js';
 import { fakeGitHub } from './fake-github.js';
 import { csv } from '../admin/csv.js';
+import { build, createContext, fields } from '../lib/index.js';
+import { schema } from '../lib/schema.js';
+import { check, checkContent } from '../lib/check.js';
 
 const json = (data) => `${JSON.stringify(data)}\n`;
 
@@ -65,4 +68,230 @@ test('the CSV of submissions turns no cell into a formula', () => {
     + '"x";"\'-1";"\'@SUM(A1)"\r\n'
     + '"x";"\'\tTab";"\'\rReturn"\r\n'
     + '"x";"a=b";"Ä ""Zitat"""\r\n');
+});
+
+function memoryStore(entries) {
+  return {
+    async list(dir) {
+      const prefix = `${dir}/`;
+      return Object.keys(entries).filter((p) => p.startsWith(prefix)).map((p) => p.slice(prefix.length)).sort();
+    },
+    async readText(p) {
+      if (!(p in entries)) throw Object.assign(new Error(`Missing ${p}`), { code: 'ENOENT' });
+      return entries[p];
+    },
+    async readBytes(p) { return new TextEncoder().encode(await this.readText(p)); },
+  };
+}
+
+const ALL_FIELDS_FORM = {
+  title: 'Kontakt',
+  receive: true,
+  button: 'Nachricht senden',
+  redirect: 'danke.html',
+  fields: [
+    { type: 'text', label: 'Ihr Name', required: true, placeholder: 'Vor- und Nachname', hint: 'Wie dürfen wir Sie ansprechen?' },
+    { type: 'email', label: 'E-Mail-Adresse', required: true },
+    { type: 'tel', label: 'Telefonnummer', hint: 'Optional für einen Rückruf' },
+    { type: 'select', label: 'Anliegen', required: true, options: 'Beratung\nTermin\nSonstiges' },
+    { type: 'checkbox', label: 'Rückruf gewünscht' },
+    { type: 'textarea', label: 'Ihre Nachricht', required: true, placeholder: 'Worum geht es?' },
+    { type: 'consent', label: 'Ich habe die Datenschutzerklärung gelesen und stimme zu.', privacy_url: 'datenschutz.html', required: true },
+  ],
+};
+
+test('the default form schema offers all seven field types and lets themes extend formFields', () => {
+  const formBlock = { label: 'Formular', fields: [fields.relation('form', 'Formular', 'forms')], render: () => '' };
+  const auto = schema({ site: { name: 'S' }, theme: { blocks: { form: formBlock } } }).collections.find((c) => c.name === 'forms');
+  assert.ok(auto, 'a theme with a form relation gets the forms collection without declaring formFields');
+  assert.deepEqual(auto.fields.find((f) => f.name === 'fields').types.map((t) => [t.name, t.label]), [
+    ['text', 'Text'],
+    ['email', 'E-Mail'],
+    ['tel', 'Telefon'],
+    ['select', 'Auswahl'],
+    ['checkbox', 'Ankreuzen'],
+    ['textarea', 'Nachricht'],
+    ['consent', 'Einwilligung'],
+  ]);
+  const extended = schema({
+    site: { name: 'S' },
+    theme: { blocks: {}, formFields: [fields.string('intro', 'Einleitung'), fields.string('button', 'Absenden-Text')] },
+  }).collections.find((c) => c.name === 'forms');
+  assert.deepEqual(extended.fields.map((f) => f.name), ['title', 'fields', 'button', 'redirect', 'intro', 'receive', 'store', 'thanks', 'notify']);
+  assert.equal(extended.fields.find((f) => f.name === 'button').label, 'Absenden-Text', 'theme field overrides default of the same name');
+  assert.equal(schema({ site: { name: 'S' }, theme: { blocks: { form: formBlock }, formFields: false } }).collections.find((c) => c.name === 'forms'), undefined);
+});
+
+test('ctx.formFields and ctx.formHidden render accessible controls, pass werft check, and submit cleanly to the gateway', async () => {
+  const theme = {
+    blocks: {
+      form: {
+        label: 'Formular',
+        fields: [fields.relation('form', 'Formular', 'forms')],
+        render: (s, ctx) => {
+          const form = ctx.form(s.form);
+          if (!form) return ctx.html``;
+          return ctx.html`<form method="post" action="/api/werft/forms/${form.slug}" aria-label="${form.title}">${ctx.formFields(form)}${ctx.formHidden(form)}<button type="submit">${form.button || 'Absenden'}</button></form>`;
+        },
+      },
+    },
+    renderPage: (page, ctx) => ctx.html`<!doctype html><html lang="${ctx.lang}"><head><title>${page.title}</title></head><body><main><h1>${page.title}</h1>${ctx.blocks(page.sections)}</main></body></html>`,
+  };
+  const entries = {
+    'content/settings/site.json': json({ title: 'Test', lang: 'de', url: 'https://test.example/' }),
+    'content/pages/index.json': json({ title: 'Start', status: 'published', sections: [] }),
+    'content/pages/kontakt.json': json({ title: 'Kontakt', status: 'published', sections: [{ type: 'form', form: 'kontakt' }] }),
+    'content/pages/danke.json': json({ title: 'Danke', status: 'published', sections: [] }),
+    'content/pages/datenschutz.json': json({ title: 'Datenschutz', status: 'published', sections: [] }),
+    'content/forms/kontakt.json': json(ALL_FIELDS_FORM),
+  };
+  const built = await build({ site: { name: 'Test', contentDir: 'content' }, theme, store: memoryStore(entries) });
+  const byPath = new Map(built.files.map((f) => [f.path, f.text]));
+  const page = byPath.get('kontakt/index.html');
+  assert.ok(byPath.has('_werft/form.js'), 'build emits _werft/form.js when ctx.formFields is used');
+  assert.match(page, /<label class="werft-field-label" for="wf-kontakt-ihr-name">Ihr Name <span class="werft-field-required" aria-hidden="true">\*<\/span><\/label>/);
+  assert.match(page, /<input class="werft-field-input" type="text" id="wf-kontakt-ihr-name" name="ihr_name" required placeholder="Vor- und Nachname" aria-describedby="wf-kontakt-ihr-name-hint">/);
+  assert.match(page, /<p class="werft-field-hint" id="wf-kontakt-ihr-name-hint">Wie dürfen wir Sie ansprechen\?<\/p>/);
+  assert.match(page, /<input class="werft-field-input" type="email" id="wf-kontakt-email" name="email" required autocomplete="email">/);
+  assert.match(page, /<input class="werft-field-input" type="tel" id="wf-kontakt-telefonnummer" name="telefonnummer" autocomplete="tel" aria-describedby="wf-kontakt-telefonnummer-hint">/);
+  assert.match(page, /<select class="werft-field-input" id="wf-kontakt-anliegen" name="anliegen" required><option value="">– bitte wählen –<\/option><option value="Beratung">Beratung<\/option><option value="Termin">Termin<\/option><option value="Sonstiges">Sonstiges<\/option><\/select>/);
+  assert.match(page, /<input class="werft-field-input" type="checkbox" id="wf-kontakt-rueckruf-gewuenscht" name="rueckruf_gewuenscht" value="Ja">/);
+  assert.match(page, /<textarea class="werft-field-input" id="wf-kontakt-ihre-nachricht" name="ihre_nachricht" rows="5" required placeholder="Worum geht es\?"><\/textarea>/);
+  assert.match(page, /<input class="werft-field-input" type="checkbox" id="wf-kontakt-einwilligung" name="einwilligung" value="Ja" required>/);
+  assert.match(page, /<label class="werft-field-label" for="wf-kontakt-einwilligung">Ich habe die <a class="werft-field-link" href="\.\.\/datenschutz\/">Datenschutzerklärung<\/a> gelesen und stimme zu\. <span class="werft-field-required" aria-hidden="true">\*<\/span><\/label>/);
+  assert.match(page, /<input type="text" name="_gotcha" tabindex="-1" autocomplete="off" aria-hidden="true" hidden>/);
+  assert.match(page, /<input type="hidden" name="_lang" value="de">/);
+  assert.match(page, /<input type="hidden" name="_redirect" value="\/danke\/">/);
+  assert.match(page, /<script src="\.\.\/_werft\/form\.js" defer><\/script>/);
+  assert.doesNotMatch(page, /cf-turnstile/, 'no Turnstile markup without a configured site key');
+
+  // Content schema validation and HTML accessibility/link check pass with zero errors and warnings.
+  const sources = Object.entries(entries).map(([path, text]) => ({ path, text }));
+  assert.deepEqual(checkContent({ site: { name: 'Test', contentDir: 'content' }, theme, sources }), []);
+  const checked = check({
+    files: built.files.map((f) => ({ path: f.path, size: Buffer.byteLength(f.text), text: f.text })),
+    site: { name: 'Test' },
+    redirects: built.redirects,
+    sources,
+  });
+  assert.deepEqual(checked.findings, []);
+
+  // Submitting the exact field names and hidden inputs rendered by the helpers is accepted by the gateway.
+  const hub = fakeGitHub();
+  hub.seed(entries);
+  const gateway = createGateway({
+    storage: githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', api: hub.api, fetch: hub.fetch }),
+    secret: 'x'.repeat(32),
+    site: { name: 'Test', contentDir: 'content' },
+  });
+  const formBody = new URLSearchParams({
+    ihr_name: 'Ada Muster',
+    email: 'ada@example.org',
+    telefonnummer: '+49 30 123456',
+    anliegen: 'Termin',
+    rueckruf_gewuenscht: 'Ja',
+    ihre_nachricht: 'Hallo, ich habe eine Frage.',
+    einwilligung: 'Ja',
+    _gotcha: '',
+    _lang: 'de',
+    _redirect: '/danke/',
+  });
+  const response = await gateway(new Request('https://test.example/api/werft/forms/kontakt', {
+    method: 'POST',
+    headers: { referer: 'https://test.example/kontakt/' },
+    body: formBody,
+  }));
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('location'), 'https://test.example/danke/');
+  const stored = [...hub.history('werft-submissions')].join('\n');
+  assert.match(stored, /"ihr_name": "Ada Muster"/);
+  assert.match(stored, /"email": "ada@example\.org"/);
+  assert.match(stored, /"anliegen": "Termin"/);
+  assert.match(stored, /"einwilligung": "Ja"/);
+  assert.doesNotMatch(stored, /"_gotcha"|"_lang"|"_redirect"/);
+});
+
+test('ctx.formFields escapes editor-provided labels, hints, options, consent text and unsafe URLs', () => {
+  const evil = '"><script>alert(1)</script>&"';
+  const form = {
+    slug: 'evil',
+    redirect: 'https://evil.example/phish',
+    fields: [
+      { type: 'text', label: evil, name: '_bad', placeholder: evil, hint: evil, required: true },
+      { type: 'select', label: 'Wahl', options: `<b>One</b>\n"Two" & 'Three'` },
+      { type: 'consent', label: `Lies ${evil}`, privacy_url: 'javascript:alert(1)', privacy_label: evil },
+      { type: 'consent', label: 'Zustimmen', privacy_url: 'https://example.org/privacy?a=1&b=2', privacy_label: '<Datenschutz>' },
+    ],
+  };
+  const ctx = createContext({
+    site: { name: 'S', turnstileSiteKey: '0x4AAA"test' },
+    theme: { blocks: {} },
+    content: { pages: [{ slug: 'index', title: 'Start', status: 'published' }], posts: [], patterns: [], forms: [form], settings: { lang: 'de' }, menus: {}, redirects: [] },
+  }).for({ slug: 'index', title: 'Start' });
+
+  const fieldsHTML = ctx.formFields(form).value;
+  const hiddenHTML = ctx.formHidden(form).value;
+  assert.doesNotMatch(fieldsHTML, /<script>alert\(1\)<\/script>/, 'no unescaped script tags in labels, hints or placeholders');
+  assert.doesNotMatch(fieldsHTML, /<b>One<\/b>/, 'select options are escaped');
+  assert.doesNotMatch(fieldsHTML, /javascript:/i, 'javascript: privacy URL is refused');
+  assert.doesNotMatch(fieldsHTML, /name="_bad"/, 'leading underscore field names are sanitized for the gateway');
+  assert.match(fieldsHTML, /<option value="&lt;b&gt;One&lt;\/b&gt;">&lt;b&gt;One&lt;\/b&gt;<\/option>/);
+  assert.match(fieldsHTML, /<a class="werft-field-link" href="https:\/\/example\.org\/privacy\?a=1&amp;b=2">&lt;Datenschutz&gt;<\/a>/);
+  assert.doesNotMatch(hiddenHTML, /_redirect/, 'external redirect URL is omitted');
+  assert.match(hiddenHTML, /<div class="cf-turnstile" data-sitekey="0x4AAA&quot;test"><\/div>/);
+  assert.match(hiddenHTML, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
+});
+
+test('ctx.formFields supports single controls, deduplicates IDs and scripts, and handles languages and default privacy pages', async () => {
+  const theme = {
+    blocks: {
+      split: {
+        label: 'Split',
+        fields: [],
+        render: (_s, ctx) => {
+          const form = ctx.form('contact');
+          return ctx.html`<form method="post" action="/api/werft/forms/contact">${ctx.formFields(form.fields[0])}${ctx.formFields(form.fields.slice(1))}${ctx.formHidden(form)}<button>Send</button></form>
+            <form method="post" action="/api/werft/forms/contact">${ctx.formFields(form)}${ctx.formHidden(form)}<button>Send</button></form>`;
+        },
+      },
+    },
+    renderPage: (page, ctx) => ctx.html`<!doctype html><html lang="${ctx.lang}"><head><title>${page.title}</title></head><body><main><h1>${page.title}</h1>${ctx.blocks(page.sections)}</main></body></html>`,
+  };
+  const entries = {
+    'content/settings/site.json': json({ title: 'Site' }),
+    'content/pages/index.json': json({ title: 'Start', status: 'published', sections: [] }),
+    'content/pages/datenschutz.json': json({ title: 'Datenschutz', status: 'published', sections: [] }),
+    'content/pages/danke.json': json({ title: 'Danke', status: 'published', sections: [] }),
+    'content/forms/contact.json': json({
+      title: 'Kontakt',
+      receive: true,
+      redirect: 'danke.html',
+      fields: [{ type: 'email', label: 'Email', required: true }, { type: 'consent', required: true }],
+    }),
+    'content/en/pages/index.json': json({ title: 'Home', status: 'published', sections: [{ type: 'split' }] }),
+    'content/en/pages/privacy.json': json({ title: 'Privacy', status: 'published', sections: [] }),
+    'content/en/pages/danke.json': json({ title: 'Thanks', status: 'published', sections: [] }),
+  };
+  const built = await build({
+    site: { name: 'Site', contentDir: 'content', languages: ['de', 'en'], turnstileSiteKey: 'ts-key' },
+    theme,
+    store: memoryStore(entries),
+  });
+  const enIndex = built.files.find((f) => f.path === 'en/index.html').text;
+  assert.equal((enIndex.match(/_werft\/form\.js/g) ?? []).length, 1, 'form script is emitted once per page');
+  assert.equal((enIndex.match(/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/g) ?? []).length, 1, 'Turnstile script is emitted once per page');
+  assert.match(enIndex, /I have read the <a class="werft-field-link" href="privacy\/">privacy policy<\/a>/, 'English default consent links to the published privacy page');
+  assert.match(enIndex, /<input type="hidden" name="_lang" value="en">/);
+  assert.match(enIndex, /<input type="hidden" name="_redirect" value="\/en\/danke\/">/);
+  // Every rendered control id on the page is unique even with two copies of the form.
+  const ids = [...enIndex.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(', ')}`);
+
+  // A build that never calls ctx.formFields omits _werft/form.js.
+  const plain = await build({
+    site: { name: 'Plain', contentDir: 'content' },
+    theme: { blocks: {}, renderPage: (p, ctx) => ctx.html`<!doctype html><html lang="de"><head><title>${p.title}</title></head><body><h1>${p.title}</h1></body></html>` },
+    store: memoryStore({ 'content/settings/site.json': json({ title: 'Plain' }), 'content/pages/index.json': json({ title: 'Start', status: 'published' }) }),
+  });
+  assert.ok(!plain.files.some((f) => f.path === '_werft/form.js'));
 });
