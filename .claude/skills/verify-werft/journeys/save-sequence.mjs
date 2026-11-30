@@ -17,7 +17,17 @@ const pagesDir = path.join(j.run.site, 'content/pages');
 const outside = (message, change) => { change(); j.git('add', '-A', 'content/pages'); j.git('-c', 'user.name=Outside', '-c', 'user.email=outside@verify.test', 'commit', '--quiet', '-m', message, '--', 'content/pages'); };
 const bulk = Array.from({ length: 3000 }, (_, i) => `seq-${stamp}-${i}.json`);
 const broken = `kaputt-${stamp}.json`;
-const built = () => JSON.parse(fs.readFileSync(path.join(j.run.site, '_site/_werft/build.json'), 'utf8'));
+const buildFile = path.join(j.run.site, '_site/_werft/build.json');
+const built = () => {
+  try { return JSON.parse(fs.readFileSync(buildFile, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; return {}; }
+};
+async function waitForBuild(head) {
+  for (const deadline = Date.now() + 60000; Date.now() < deadline && built().commit !== head;) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  expect(built().commit === head, `_werft/build.json names ${built().commit}, HEAD is ${head}`);
+}
 const cleanUp = () => {
   const left = [...bulk, broken].filter((file) => fs.existsSync(path.join(pagesDir, file)));
   if (left.length) outside('Aufgeräumt', () => { for (const file of left) fs.rmSync(path.join(pagesDir, file)); });
@@ -61,7 +71,7 @@ try {
     expect(at('Wird gespeichert …') > -1 && at('Wird gespeichert …') < at('Wird veröffentlicht …') && at('Wird veröffentlicht …') < at('Online seit'), `states: ${JSON.stringify(states)}`);
     expect(new RegExp(`^Gespeichert und online seit \\d{1,2}:\\d{2}: (Start ${stamp}, Kontakt ${stamp}|Kontakt ${stamp}, Start ${stamp})\\.$`).test(message), `message: ${message}`);
     const head = j.git('rev-parse', 'HEAD').trim();
-    expect(built().commit === head, `_werft/build.json names ${built().commit}, HEAD is ${head}`);
+    await waitForBuild(head);
   });
   cleanUp();
 
@@ -89,8 +99,7 @@ try {
   await j.step('the cause is removed; "Noch einmal prüfen" finds the change online', async (page) => {
     cleanUp();
     const head = j.git('rev-parse', 'HEAD').trim();
-    for (const deadline = Date.now() + 60000; Date.now() < deadline && built().commit !== head;) await new Promise((r) => setTimeout(r, 300));
-    expect(built().commit === head, 'the site was not built again');
+    await waitForBuild(head);
     await page.locator('#ve-banner').getByRole('button', { name: 'Noch einmal prüfen' }).click();
     await state(page).getByText(/^Online seit/).waitFor({ timeout: 30000 });
     expect(await page.locator('#ve-banner').isHidden(), 'the banner stayed after the change went online');

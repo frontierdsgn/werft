@@ -118,6 +118,8 @@ language).
   Änderungen verwerfen …"; "Speichern (2)" (Ctrl+S) writes every changed file and upload in one
   commit, then the state beside it goes "Wird gespeichert …", "Wird veröffentlicht …", "Online seit
   14:32", and the message names the entries (see [Whether a save is online](#whether-a-save-is-online)).
+  If someone else saves the same entry first, reload to see the new version. The editor offers
+  to restore your local draft.
 - **On a phone** (up to 700 px wide): the sidebar is the first screen, a full-screen list; an entry
   shows its panel with "Inhalt", "Vorschau" and "Speichern" at the bottom, touch targets of at
   least 44 px, and camera upload ("Foto aufnehmen …") on image pickers and the media library.
