@@ -17,9 +17,10 @@ const el = (tag, props = {}, ...children) => {
 const dateTime = (iso) => new Date(iso).toLocaleString(intlLocale(), { dateStyle: 'long', timeStyle: 'short' });
 
 // What a kind of entry is, in a sentence, above its form.
-const lead = (kind) => ({
-  page: t('lead.page'),
-  post: t('lead.post'),
+// phone: the page is behind "Vorschau" below, not beside the panel.
+const lead = (kind, phone) => ({
+  page: phone ? t('lead.pagePhone') : t('lead.page'),
+  post: phone ? t('lead.postPhone') : t('lead.post'),
   term: t('lead.term'),
   pattern: t('lead.pattern'),
   form: t('lead.form'),
@@ -114,12 +115,12 @@ export function formView(app, root) {
 
   const named = (...names) => fields.filter((f) => names.includes(f.name));
   const rest = fields.filter((f) => !['status', 'publish_date', 'unpublish_date', 'seo', 'sections'].includes(f.name));
-  page.append(head(app, kind, title, lead(type), app.sharedNote(source)));
+  page.append(head(app, kind, title, lead(type, app.isPhone()), app.sharedNote(source)));
   page.append(card(null, null, buildForm(rest, data, ctx)));
   if (type === 'page') page.append(card(null, null, app.addressCard(slug)));
 
   if (named('sections').length) {
-    page.append(card(t('sections'), type === 'pattern' ? t('sections.patternLead') : type === 'post' ? t('sections.postLead') : t('sections.pageLead'),
+    page.append(card(t('sections'), type === 'pattern' ? t('sections.patternLead') : type === 'post' ? t('sections.postLead') : (app.isPhone() ? t('sections.pageLeadPhone') : t('sections.pageLead')),
     buildForm(named('sections'), data, ctx)));
   }
 

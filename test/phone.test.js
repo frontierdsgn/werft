@@ -5,6 +5,7 @@ import {
   PHONE_BREAKPOINT,
   isPhoneViewport,
   initialPhoneState,
+  frameMetrics,
   cameraUploadAvailable,
   autoOpenListCount,
   resolveImageTarget,
@@ -24,6 +25,14 @@ test('a phone starts on the full-screen list unless the address names an entry; 
   assert.deepEqual(initialPhoneState({ width: 700 }), { phoneScreen: 'list', showPreview: false });
   assert.deepEqual(initialPhoneState({ width: 701 }), { phoneScreen: 'edit', showPreview: false });
   assert.deepEqual(initialPhoneState({ width: 1440, hashOpen: 'settings' }), { phoneScreen: 'edit', showPreview: false });
+});
+
+test('"Desktop" draws the page 1200 px wide, scaled down to the room; mobile and a phone at their own width', () => {
+  assert.deepEqual(frameMetrics({ width: 600, height: 700 }), { width: 1200, height: 1400, scale: 0.5 });
+  assert.deepEqual(frameMetrics({ width: 1300, height: 700 }), { width: 1300, height: 700, scale: 1 });
+  assert.deepEqual(frameMetrics({ width: 390, height: 700, mobile: true }), { width: 390, height: 700, scale: 1 });
+  assert.deepEqual(frameMetrics({ width: 390, height: 700, phone: true }), { width: 390, height: 700, scale: 1 });
+  assert.equal(frameMetrics({ width: 0, height: 700 }), null);
 });
 
 test('camera capture is offered for image pickers only', () => {

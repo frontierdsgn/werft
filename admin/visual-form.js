@@ -518,7 +518,16 @@ function sectionMenu(tools, name) {
       setTimeout(() => document.addEventListener('click', close, { once: true }));
     }
   });
-  list.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); more.focus(); } });
+  // The keys of a menu: arrows and Home / End move between its items, Escape closes it.
+  list.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); more.focus(); return; }
+    const enabled = items.filter((item) => !item.disabled);
+    const at = enabled.indexOf(document.activeElement);
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: enabled.length - 1 }[event.key];
+    if (next === undefined || !enabled.length) return;
+    event.preventDefault();
+    enabled[(next + enabled.length) % enabled.length].focus();
+  });
   return el('span', { className: 've-menu-wrap' }, more, list);
 }
 

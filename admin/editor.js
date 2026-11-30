@@ -28,7 +28,7 @@ import { chooseLink } from './link-dialog.js';
 import { entryTargets, NEW_WINDOW, isWebLink } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from './limits.js';
-import { PHONE_BREAKPOINT, initialPhoneState, cameraUploadAvailable, resolveImageTarget } from './phone.js';
+import { PHONE_BREAKPOINT, initialPhoneState, frameMetrics, cameraUploadAvailable, resolveImageTarget } from './phone.js';
 import { saveState, changeCount, newSince, cutToLength } from './changes.js';
 
 const REPO = '/api/v1/repos/werft/site';
@@ -414,10 +414,13 @@ function draw() {
     result = { html: post.html, texts: [], images: [], note: post.note };
   } else {
     const slug = previewPage(data);
-    if (slug) file = addresses.page(slug, lang).file;
-    result = slug === undefined
-      ? { html: '<!doctype html><html><head></head><body></body></html>', texts: [], images: [], note: t('preview.noPage', { language: languageName(lang) }) }
-      : renderer(data, slug);
+    // A page the language lacks has no preview (the panel offers to translate it).
+    if (data.pages.some((page) => page.slug === slug)) {
+      if (slug) file = addresses.page(slug, lang).file;
+      result = renderer(data, slug);
+    } else {
+      result = { html: '<!doctype html><html><head></head><body></body></html>', texts: [], images: [], note: data.pages.length ? null : t('preview.noPage', { language: languageName(lang) }) };
+    }
   }
   baseEl.href = new URL(file.replace(/[^/]*$/, ''), siteURL).href;
   const parsed = new DOMParser().parseFromString(result.html, 'text/html');
@@ -617,8 +620,18 @@ win.addEventListener('resize', () => paint());
 doc.addEventListener('submit', (event) => event.preventDefault(), true);
 doc.addEventListener('click', (event) => {
   const node = event.target;
-  // Nothing on the page leads away or sends anything in the editor.
+  // Nothing on the page leads away or sends anything in the editor; a link to another page of the
+  // site opens it here: a link that is not a text to edit at once, any link with Strg (⌘).
   if (node.closest?.('a, button, label, summary, input, select, textarea')) event.preventDefault();
+  const link = node.closest?.('a[href]');
+  if (link && (event.ctrlKey || event.metaKey || !(fieldOf(node) ?? node.closest?.('[data-werft-part]')))) {
+    const target = pageOfURL(link.href);
+    if (target) {
+      if (target.lang !== lang) switchLanguage(target.lang, `page:${target.slug}`); else open(`page:${target.slug}`);
+      return;
+    }
+    if (link.hash && new URL(link.href).pathname === new URL(pageURL(current)).pathname) { doc.querySelector(link.hash)?.scrollIntoView({ behavior: 'smooth' }); return; }
+  }
   const index = sectionOf(node);
   const onEntry = selection === `page:${current}`;
   if (isPhone()) {
@@ -647,6 +660,32 @@ doc.addEventListener('click', (event) => {
   paint();
 }, true);
 
+// The page a link leads to, { slug, lang }, when it is another page of the site.
+function pageOfURL(href) {
+  const url = new URL(href, siteURL);
+  const root = new URL(siteURL);
+  if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) return null;
+  const rest = decodeURIComponent(url.pathname.slice(root.pathname.length));
+  const addresses = siteAddresses({ site, theme, content: content(), preview: true });
+  for (const l of languages.length ? languages : [lang]) {
+    const slug = slugsIn('pages', l).find((s) => { const at = addresses.page(s, l); return [at.url, at.url.replace(/\/$/, ''), at.file, `${langPrefix(l)}${pageFile(s)}`].includes(rest); });
+    if (slug) return slug !== current || l !== lang ? { slug, lang: l } : null;
+  }
+  return null;
+}
+
+// ---- The frame in the room it has (phone.js frameMetrics) ----
+let frameScale = 1;
+const canvas = $('#ve-canvas');
+function fitFrame() {
+  const metrics = frameMetrics({ width: canvas.clientWidth, height: canvas.clientHeight, mobile: device === 'mobile', phone: isPhone() });
+  if (!metrics) return;
+  frameScale = metrics.scale;
+  Object.assign(frame.style, { width: `${metrics.width}px`, height: `${metrics.height}px`, transform: metrics.scale === 1 ? '' : `scale(${metrics.scale})` });
+  paint();
+}
+new ResizeObserver(fitFrame).observe(canvas);
+
 // ---- Overlay: outlines and tool bars over the page frame ----
 const overlay = $('#ve-overlay');
 let painting = false;
@@ -655,12 +694,15 @@ function paint() {
   painting = true;
   requestAnimationFrame(() => { painting = false; paintNow(); });
 }
-function rectOf(els) {
+// Where elements of the page are, over the frame (scaled with it); `scaled: false` in the page's
+// own pixels.
+function rectOf(els, { scaled = true } = {}) {
   const rects = els.filter((n) => n?.isConnected).map((n) => n.getBoundingClientRect()).filter((r) => r.width || r.height);
   if (!rects.length) return null;
+  const k = scaled ? frameScale : 1;
   const left = Math.min(...rects.map((r) => r.left));
   const top = Math.min(...rects.map((r) => r.top));
-  return { left, top, width: Math.max(...rects.map((r) => r.right)) - left, height: Math.max(...rects.map((r) => r.bottom)) - top };
+  return { left: left * k, top: top * k, width: (Math.max(...rects.map((r) => r.right)) - left) * k, height: (Math.max(...rects.map((r) => r.bottom)) - top) * k };
 }
 function box(rect, className) {
   const node = el('div', { className: `ve-box ${className}` });
@@ -850,6 +892,8 @@ function paintNow() {
       if (owner?.path.length && active.source !== selection) bar.append(button(t('options'), t('editThing', { name: owner.label }), () => openPanel(owner.title, owner.source, owner.path)));
       const note = sharedNote(active.source);
       if (note) bar.append(el('span', { className: 've-note' }, note));
+      const link = active.el.closest('a[href]');
+      if (link && pageOfURL(link.href)) bar.append(el('span', { className: 've-field-label' }, t('link.follow')));
       const done = Object.assign(button(t('done'), null, () => active?.el.blur(), 've-tool ve-done'), { title: t('done.inline') });
       done.addEventListener('mousedown', (event) => event.preventDefault());
       bar.append(done);
@@ -1151,7 +1195,7 @@ function sectionTo(index, fn) {
   change(fn);
   selected = index;
   formHandle?.reveal(['sections', index]);
-  const top = rectOf(model.sections.get(index) ?? [])?.top;
+  const top = rectOf(model.sections.get(index) ?? [], { scaled: false })?.top;
   if (top != null && (top < 0 || top > win.innerHeight - 80)) win.scrollBy({ top: top - 40, behavior: 'smooth' });
   paint();
 }
@@ -1462,7 +1506,7 @@ function drawBar() {
   if (hasCanvas()) {
     const devices = el('div', { className: 've-seg ve-devices', role: 'group', ariaLabel: t('device.label') });
     for (const [name, icon, label] of [['desktop', t('device.desktop'), t('device.desktopTitle')], ['mobile', t('device.mobile'), t('device.mobileTitle')]]) {
-      const b = button(icon, label, () => { device = name; $('#ve-stage').dataset.device = name; drawBar(); setTimeout(paint, 50); }, 've-tool');
+      const b = button(icon, label, () => { device = name; $('#ve-stage').dataset.device = name; drawBar(); setTimeout(fitFrame, 50); }, 've-tool');
       b.setAttribute('aria-pressed', String(device === name));
       devices.append(b);
     }
@@ -1776,7 +1820,7 @@ function shortcuts(event, inField) {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]:modal')) {
     if (changesOpen) { changesOpen = false; drawBar(); return; }
-    if ($('#ve-help').open) { $('#ve-help').close(); drawBar(); return; }
+    if ($('#ve-help').open) { closeHelp(); return; }
     if (sideOpen) { setSide(false); return; }
   }
   if (event.target.closest?.('input, textarea, [contenteditable], select')) { if ((event.ctrlKey || event.metaKey) && ['s', 'k'].includes(event.key.toLowerCase())) shortcuts(event, true); return; }
@@ -1814,6 +1858,8 @@ function openPage(slug) {
 // redirects) or `media` / `submissions` / `users` / `deleted` / `account`, and closes the sidebar.
 function open(source) {
   const [kind, slug] = source.split(':');
+  // Chosen from the sidebar or the list: the keyboard goes on in the panel.
+  const fromList = sideOpen || (isPhone() && phoneScreen === 'list');
   if (kind === 'page') current = slug;
   selection = source;
   selected = null;
@@ -1824,6 +1870,10 @@ function open(source) {
   draw();
   drawForm();
   if (source === 'submissions') seeSubmissions();
+  if (fromList) {
+    const heading = $('#ve-form h1');
+    if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+  }
 }
 
 // What the stylesheet needs to know; the address keeps what is open.
@@ -1851,9 +1901,13 @@ phoneQuery.addEventListener('change', () => {
 const firstRunKey = `werft.firstRun:${base}:${me.email.toLowerCase()}`;
 const firstRunSeen = () => { try { return !!localStorage.getItem(firstRunKey); } catch { return true; } };
 function firstRunCard() {
+  // On a phone and where no text of the page can be edited in place (the role, the entry), the
+  // steps go through the panel.
+  const inPlace = inlineOn() && [...(model?.fields.values() ?? [])].some((entries) => entries.some((e) => e.el?.isContentEditable));
+  const steps = isPhone() ? [t('firstRun.clickPhone'), t('firstRun.changePhone')] : inPlace ? [t('firstRun.click'), t('firstRun.change')] : [t('firstRun.clickPanel'), t('firstRun.change')];
   const card = el('section', { className: 've-card ve-firstrun', ariaLabel: t('firstRun.title') },
     el('h2', {}, t('firstRun.title')),
-    el('ol', {}, el('li', {}, t('firstRun.click')), el('li', {}, t('firstRun.change')), el('li', {}, t('firstRun.save'))));
+    el('ol', {}, ...[...steps, t('firstRun.save')].map((step) => el('li', {}, step))));
   card.append(button(t('firstRun.ok'), null, () => {
     try { localStorage.setItem(firstRunKey, '1'); } catch { /* shown again next time */ }
     card.remove();
@@ -2397,7 +2451,7 @@ async function removeFile(path) {
 const app = {
   site, theme, me, can, schema, branch, REPO, api, el, button,
   get selection() { return selection; },
-  dataOf, describe, topFields, schemaAt, statusOf, sharedNote, fileOf, showErrorsFor,
+  dataOf, describe, topFields, schemaAt, statusOf, sharedNote, fileOf, showErrorsFor, isPhone,
   savedText: (source) => files.get(fileOf(source))?.saved ?? null,
   // The file's content as it will be saved (for a language's settings: what differs).
   fileData: (source) => { syncViews(); return files.get(fileOf(source))?.data ?? null; },
@@ -2412,7 +2466,7 @@ const app = {
   showSection(index) {
     if (!structureOn()) return;
     selected = index;
-    const rect = rectOf(model.sections.get(index) ?? []);
+    const rect = rectOf(model.sections.get(index) ?? [], { scaled: false });
     if (rect && (rect.top < 0 || rect.top > win.innerHeight - 80)) win.scrollBy({ top: rect.top - 40, behavior: 'smooth' });
     paint();
   },
@@ -2441,7 +2495,7 @@ const app = {
 // "Hilfe": a drawer beside the work, with the site's contact person and the short guides.
 function toggleHelp() {
   const dialog = $('#ve-help');
-  if (dialog.open) { dialog.close(); drawBar(); return; }
+  if (dialog.open) { closeHelp(); return; }
   const { contact, guide } = helpContent(site, theme);
   $('#ve-help-contact').hidden = !contact.length;
   $('#ve-help-contact ul').replaceChildren(...contact.map(({ label, href }) =>
@@ -2456,9 +2510,16 @@ function toggleHelp() {
 // ---- Start ----
 $('#ve-user').textContent = me.name ?? me.email;
 $('#ve-site').textContent = site.name;
-$('#ve-help-close').addEventListener('click', () => { $('#ve-help').close(); drawBar(); });
+// Closed, "Hilfe" has the focus again.
+function closeHelp() {
+  $('#ve-help').close();
+  drawBar();
+  $('#ve-top .ve-help-btn')?.focus();
+}
+$('#ve-help-close').addEventListener('click', closeHelp);
 $('#ve-app').hidden = false;
-if (hashOpen && /^(page|post\.[^:]+|term\.[^:]+|pattern|form):/.test(hashOpen) && FOLDERS[hashOpen.split(':')[0]] ? dataOf(hashOpen) : SHEETS.includes(hashOpen)) {
+// An address of a page the language lacks opens its offer to translate it.
+if (hashOpen && /^(page|post\.[^:]+|term\.[^:]+|pattern|form):/.test(hashOpen) && FOLDERS[hashOpen.split(':')[0]] ? dataOf(hashOpen) || app.translatableFrom(hashOpen) : SHEETS.includes(hashOpen)) {
   if (hashOpen.startsWith('page:')) current = hashOpen.slice(5);
   selection = hashOpen;
 } else if (isPhone()) phoneScreen = 'list';

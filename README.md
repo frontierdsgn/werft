@@ -27,9 +27,9 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 ┌──────────────────────┐        ┌──────────────────────────────────────┐
 │ /admin               │  HTTP  │ gateway  /api/werft/...              │
 │ werft editor:        ├───────▶│  sign-in, users, roles, scheduling,  │
-│  form view,          │        │  file API (read, save, versions)     │
-│  on-page view,       │        └──────────────────┬───────────────────┘
-│  live preview        │                           │ one commit per save
+│  the page, edited in │        │  file API (read, save, versions)     │
+│  place, beside the   │        └──────────────────┬───────────────────┘
+│  content panel       │                           │ one commit per save
 └──────────────────────┘                           │
                                                    ▼
                                 ┌──────────────────────────────────────┐
@@ -42,10 +42,10 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
                                 └──────────────────────────────────────┘
 ```
 
-- **Editor** ([admin/editor.js](admin/editor.js)): one app with a shared sidebar and two views,
-  "Formular" ([form-view.js](admin/form-view.js), fields beside a live preview) and "Auf der Seite"
-  (editing on the rendered page). Both read the fields from the site's schema
-  ([lib/schema.js](lib/schema.js)) and share undo, saving and the unsaved state.
+- **Editor** ([admin/editor.js](admin/editor.js)): one app, one surface: the page as the theme
+  renders it, edited in place, beside a content panel with the entry's fields
+  ([form-view.js](admin/form-view.js)); the sidebar is a drawer. The fields come from the site's
+  schema ([lib/schema.js](lib/schema.js)); page and panel share undo, saving and the unsaved state.
 - **Gateway** ([gateway/core.js](gateway/core.js)): a small file API in the shape of Gitea's (tree,
   file contents, one commit for many files, history). It signs editors in with werft's own users
   (`.werft/users.json`, PBKDF2 password hashes), checks every change against the editor's role, and
@@ -72,9 +72,9 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 | WordPress | werft |
 |---|---|
 | Login at /admin, users, roles | Own e-mail/password logins, no GitHub account needed. Roles Administrator, Redakteur, Autor, Mitarbeiter with WordPress's rules ([roles.js](gateway/roles.js)), enforced by the gateway; a theme can open chosen site settings and menus to Redakteure and hide technical ones (see [Install](#install)). "Benutzer" in the editor for administrators; "Mein Konto" for everyone. |
-| Pages and posts | Pages built from sections (the theme's blocks), plus the theme's post types (e.g. news and events), each in the sidebar, and its taxonomies (categories, tags) under "Weitere Inhalte"; a post's terms are boxes to tick (see [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings)). Add, delete, reorder sections. "Seite duplizieren" (in a page's settings and at the end of its form) copies a page in the language being edited as a draft under a new title and address, without its publishing date and SEO title. "Adresse" in a page's settings changes its address and the page it sits below ("Unter der Seite", see [Addresses](#addresses)); administrators only, since it adds redirects: in one save the page and its translations are renamed, links in the content follow, every published page whose address changed (the page and those below it) redirects from its old address, and what still names the old address (a full URL) is listed. The sidebar shows pages below their parent page. |
+| Pages and posts | Pages built from sections (the theme's blocks), plus the theme's post types (e.g. news and events), each in the sidebar, and its taxonomies (categories, tags) under "Weitere Inhalte"; a post's terms are boxes to tick (see [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings)). Add, delete, reorder sections. "Seite duplizieren" (at the end of a page's panel) copies a page in the language being edited as a draft under a new title and address, without its publishing date and SEO title. "Adresse ändern …" in a page's panel changes its address and the page it sits below ("Unter der Seite", see [Addresses](#addresses)); administrators only, since it adds redirects: in one save the page and its translations are renamed, links in the content follow, every published page whose address changed (the page and those below it) redirects from its old address, and what still names the old address (a full URL) is listed. The sidebar shows pages below their parent page. |
 | Draft, pending review, publish, schedule | Status per entry; a future publish date schedules it and an optional end date ("Ausblenden am", also on patterns and single sections) hides it again (see [Scheduling](#scheduling)). Contributors can change their own drafts and posts pending review. They are offered only "Entwurf" and "Zur Prüfung"; when the gateway refuses a change for the editor's role, the admin says so instead of "try again later". |
-| Visual editing, preview | Two views of the same [editor](#editor), switched at the top of the sidebar: "Formular" shows the fields beside a live preview rendered by the site's own theme (a click on a section in the preview opens it in the form); "Auf der Seite" edits on the page itself. A post without a page of its own (no `renderPost` in the theme) is previewed marked on the page that lists it, else alone in the theme's listing section, else as a card of its fields. |
+| Visual editing, preview | One surface in the [editor](#editor): the page, rendered by the site's own theme, beside a content panel with the entry's fields; a click on a section opens it in the panel, a click on a text edits it in place, and the panel's changes show on the page at once. A post without a page of its own (no `renderPost` in the theme) is previewed marked on the page that lists it, else alone in the theme's listing section, else as a card of its fields. |
 | Media library, alt text | "Bilder und Dateien" lists [images and documents](#files) with where each is used. Search by file name, alternative text and page, or filter by unused files or images without alternative text ("Ohne Alternativtext auf: …"). |
 | Menus, site settings, SEO | [Menu locations](#menus) the theme declares, with editable sub-items; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
 | Revisions | Every save is a git commit. "Frühere Versionen" under each entry compares a version with the current one by content and brings it back as an unsaved change. "Gelöschte Inhalte" (under "Weitere Inhalte", administrators and editors) lists pages, posts, patterns and forms deleted in the last 30 (on request 100) commits that changed the content, and brings one back as it was last saved, a page or post as a draft, as an unsaved change. |
@@ -83,31 +83,47 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 
 ### Editor
 
-`/admin` is one app. The sidebar lists everything that can be edited (pages, the theme's post types,
-site settings, menus, media, form submissions, users; patterns, forms and redirects folded under "Weitere Inhalte")
-and is the same in both views. Its search ("Suchen …") finds pages, posts, patterns and forms by
-their titles and texts in the language being edited, and media files by name, ignoring case and accents;
-Enter opens the first match, Escape ends the search. A switch at its top changes the view; the editor remembers the last
-one, and unsaved changes, undo and "Speichern" carry over between them.
+`/admin` is one app with one surface: the page, as the site's theme renders it, lit in the middle,
+and the content panel docked beside it with the entry's fields. There is no view to choose and no
+mode to enter; what is open shows in the address (`#page:kontakt`, `#page:kontakt/en` for another
+language).
 
-- **Formular** (the default): the entry as cards, from the top: title and main fields, the sections
-  as a list to open, move and remove ("Abschnitt hinzufügen" shows the theme's blocks and patterns
-  with thumbnails), "Sichtbarkeit" as choices with a sentence each, SEO folded, "Frühere Versionen".
-  The live preview sits beside it, renders the page at 1200 px width scaled to fit, and can be
-  hidden. Text is 15 px and controls 36–38 px high, so the form and the preview both have room;
-  actions carry words, only the move and remove tools in lists are icons with tooltips, and every
-  removal asks first.
-- **Auf der Seite**: the site as the theme renders it, edited there like Squarespace's page editor.
-  Hover outlines a section; a click on a text edits it in place (rich text gets a bar for bold,
-  italic, links, headings and lists), a click on an image opens the image picker with upload. Texts
-  that cannot be edited in place (a link address, a value the theme turns into a class or an
-  anchor) open a small dialog; "Abschnitt bearbeiten" shows all fields of a section as a form.
-  Layout follows the theme: no free positioning or resizing. Behind the lock ("Layout gesperrt")
-  sections and list items can be added, duplicated, moved and removed. Desktop and mobile width.
-- **On a phone** (up to 700 px wide): the sidebar opens as a full-screen list and the form view
-  becomes a single column with touch targets of at least 44 px, the live preview behind "Vorschau",
-  and camera upload ("Foto aufnehmen …") on image pickers and the media library. "Auf der Seite"
-  stays desktop-only and says so, offering a button back to the form view.
+- **The sidebar** opens as a drawer with "Seiten" at the top left and closes after a choice or
+  with Escape. It is a map: the pages as a tree with their status, each post type, "Website"
+  (settings, menus, "Bilder und Dateien" with the number of files, "Einsendungen" with the number
+  of submissions this browser has not shown yet, users) and "Weitere Inhalte" (patterns, forms,
+  terms, redirects, deleted entries); "Mein Konto" and "Abmelden" at the bottom. Its search
+  ("Suchen …", Ctrl+K) finds pages, posts, patterns and forms by their titles and texts in the
+  language being edited, and media files by name, ignoring case and accents; Enter opens the first
+  match, Escape ends the search.
+- **The page**: a click on a section selects it and opens its fields in the panel; its tool bar
+  ("Abschnitt bearbeiten", "Nach oben", "Nach unten", "Duplizieren", "Entfernen", the words as
+  tooltips) and "+ Abschnitt" on both edges change the layout, which follows the theme (no free
+  positioning or resizing). A click on a text edits it in place, with a small bar naming the field
+  ("Fertig" ends it; rich text also gets bold, italic, links, headings and lists); a field's
+  maximum length holds there too, and an emptied text keeps its place with the field's name. A
+  click on an image opens the image picker with upload; texts that cannot be edited in place (a
+  link address, a value the theme turns into a class or an anchor) open in the panel. A link to
+  another page of the site opens that page (Ctrl+click on a link that is also a text to edit).
+  "Desktop" draws the page 1200 px wide, scaled down to the room; "Mobil" at 390 px.
+- **The panel**: title and main fields, the sections as a list to open (each with a ⋯ menu to move,
+  duplicate or remove it; "Abschnitt hinzufügen" shows the theme's blocks and patterns with
+  thumbnails), "Sichtbarkeit" as one choice of Entwurf, Zur Prüfung and Veröffentlicht with one
+  sentence under it and the dates folded under "Zeitplan" (a draft or a page under review carries
+  a ribbon above the page), SEO folded, "Frühere Versionen". Settings, menus, redirects, images,
+  submissions, users and the account have no page and fill the whole width. Every removal asks
+  first; the message after it offers "Rückgängig". A card with three steps greets the first visit
+  until "Verstanden" (remembered in the browser).
+- **Saving**: a pill counts the unsaved changes ("2 Änderungen") and lists them, with "Alle
+  Änderungen verwerfen …"; "Speichern (2)" (Ctrl+S) writes every changed file and upload in one
+  commit, then the state beside it goes "Wird gespeichert …", "Wird veröffentlicht …", "Online seit
+  14:32", and the message names the entries (see [Whether a save is online](#whether-a-save-is-online)).
+- **On a phone** (up to 700 px wide): the sidebar is the first screen, a full-screen list; an entry
+  shows its panel with "Inhalt", "Vorschau" and "Speichern" at the bottom, touch targets of at
+  least 44 px, and camera upload ("Foto aufnehmen …") on image pickers and the media library.
+  "Vorschau" shows the page; a tapped section opens in "Inhalt". Texts are edited in the panel there.
+- The look ("Bühne"): graphite around the lit page, 14 px system font, 36 px controls; actions carry
+  words, only the move and remove tools are symbols with their words as tooltips.
 - Links: "Link" in the bar of rich text, and "Link auswählen …" beside the address of a link field
   (`fields.link()`, menu items, a theme's own text field with `link: true`), open a dialog that
   chooses where the link leads, by keyboard too: a page or post in the language of the entry being
@@ -125,8 +141,8 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
   beside the address (`fields.newWindow()`, part of `fields.link()`), which the theme renders as
   `target="_blank" rel="noopener"`. A field's address can still be typed; an unchanged safe address
   (`kontakt/`) stays as it is.
-- Both: undo and redo (Ctrl+Z, Ctrl+Y); "Speichern" (Ctrl+S) writes every changed file and upload in
-  one commit. "Benutzer" (administrators only) changes users at once, without "Speichern".
+- Undo and redo below the page (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) cover the page and the panel.
+  "Benutzer" (administrators only) changes users at once, without "Speichern".
 - "Mein Konto" (every role): one's own name, the [admin's language](#the-admins-language), one's
   own password (with the current one; wrong guesses count against the session like
   [sign-in](#sign-in) attempts, 5 then a growing wait; the other devices are then signed out) and
@@ -138,16 +154,17 @@ one, and unsaved changes, undo and "Speichern" carry over between them.
   replaces those with the kept changes, as unsaved changes. New uploads too large for the browser's
   storage are not kept, and the message says so. "Abmelden" removes them from the browser.
 
-How "Auf der Seite" finds the content on the page ([visual-map.js](admin/visual-map.js)): it renders
+How the editor finds the content on the page ([visual-map.js](admin/visual-map.js)): it renders
 the page a second time with each text wrapped in invisible private-use markers and keeps a marker
 only where the page without markers is unchanged, so a value the theme compares or slugifies is
-never marked. Themes need nothing extra. Theme scripts do not run in the editor (e.g. a mobile menu
+never marked (nor an empty text whose element the theme leaves out). Themes need nothing extra. Theme scripts do not run in the editor (e.g. a mobile menu
 shows open).
 
 ### Help in the editor
 
-“Hilfe” (“Help”) in the sidebar opens short guides in the admin's language, German or English.
-The sidebar points to Help once per account and site in the current browser after signing in.
+“Hilfe” (“Help”) at the top right opens a drawer beside the work with short guides in the admin's
+language, German or English. On the first visit (per account and site in the current browser) a
+card above the content shows three steps until "Verstanden".
 
 To show who can help with the site, add `support` to `werft.config.js`:
 
@@ -171,8 +188,11 @@ as written, like the site's contact details.
 
 ### Whether a save is online
 
-After "Speichern" the top bar says, beside "Alles gespeichert", whether that save is on the website,
-while an entry of that save is open; when it stops, a message names what was saved:
+After "Speichern" ("Wird gespeichert …" while the commit is made) the top bar says, beside "Alles
+gespeichert", whether that save is on the website, while an entry of that save is open; when it is
+online, a message names what was saved; when it stops, a banner above the page stays, names what was
+saved, says that it stays saved and which state the website shows, and offers "Noch einmal prüfen"
+(asks again, e.g. once the cause is fixed):
 
 | Text | State (`/api/werft/live`) | Means |
 |---|---|---|
@@ -325,8 +345,8 @@ show every part.
      `pattern` (a regular expression string or `RegExp`) with a plain-language `patternHint`,
      `min`/`max` for `number`, `date` and `datetime` fields (ISO strings, UTC for `datetime`), and
      `minItems`/`maxItems` for `list` (and multi-select `relation`) fields.
-     The editor shows character and item counts while typing, marks violations and blocks saving in
-     both views with one message naming the entry and field (`recommendedLength` only warns and does
+     The editor shows character and item counts while typing (on the page a text stops at its
+     `maxLength`), marks violations and blocks saving with one message naming the entry and field (`recommendedLength` only warns and does
      not block saving); existing content that breaks a new limit still opens in the editor and saves
      once fixed. `werft check` enforces the same rules before deploy; the gateway does not.
    - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`. Render sections
@@ -880,9 +900,10 @@ html`<html lang="${ctx.lang}"><link rel="stylesheet" href="${ctx.url('assets/css
   ${ctx.translations.map((t) => html`<a href="${t.url}" hreflang="${t.lang}">${t.lang}</a>`)}`
 ```
 
-In the editor, "Sprache" at the top of the sidebar picks the language; the sidebar, both views and
-the preview then show that language. A page that exists in another language is listed under "Noch
-nicht übersetzt"; "Übersetzen" copies it, as a draft with the same slug, for translating in place.
+In the editor, "Sprache" at the top of the sidebar picks the language; the sidebar, the page and
+the panel then show that language. A page that exists in another language is listed under "Noch
+nicht übersetzt"; opened (also from the address, or by switching the language on it), its panel
+offers "Übersetzen", which copies it, as a draft with the same slug, for translating in place.
 Site settings and menus are edited complete and saved with only what differs from the default
 language. A pattern or form that is not translated shows the default language's until it is
 changed, which saves it in the language being edited. A language without posts of its own lists

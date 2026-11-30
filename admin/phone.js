@@ -14,6 +14,16 @@ export function initialPhoneState({ width, hashOpen = null }) {
   return { phoneScreen: isPhoneViewport(width) && !hashOpen ? 'list' : 'edit', showPreview: false };
 }
 
+// The page's frame in the room it has: on a larger screen "Desktop" draws the page at least
+// `desktop` pixels wide (where themes show their desktop layout) and scales it down to fit; the
+// mobile view and a phone draw it at the room's own width.
+export function frameMetrics({ width, height, mobile = false, phone = false, desktop = 1200 }) {
+  if (!width || !height) return null;
+  if (mobile || phone || width >= desktop) return { width, height, scale: 1 };
+  const scale = width / desktop;
+  return { width: desktop, height: height / scale, scale };
+}
+
 export const cameraUploadAvailable = ({ image, canMedia, accept }) =>
   Boolean(image && canMedia && Array.isArray(accept) && accept.length > 0);
 
