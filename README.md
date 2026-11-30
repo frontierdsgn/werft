@@ -1129,7 +1129,8 @@ preconnect).
 Themes declare a field with `fields.embed(name, label, { providers })`, where `providers` is an
 optional list of allowed provider IDs (omitted: all built-in and theme-defined providers). In the
 editor, editors paste a link or embed code; werft checks the address against the allowed providers,
-accepts only `https://`, and stores `{ provider, url }`, never arbitrary HTML. `werft check`
+accepts only `https://`, and stores `{ provider, url }`, never arbitrary HTML. An invalid address
+blocks saving until it is corrected or removed. `werft check`
 validates stored embed values against the field's allowed providers and rules.
 
 ```js
