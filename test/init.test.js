@@ -160,6 +160,13 @@ test('werft init derives a default project name from the directory and rejects i
   const workflow = fs.readFileSync(path.join(dir, '.github/workflows/gate.yml'), 'utf8');
   assert.match(workflow, /--project-name neue-seite-01/);
 
+  const dash = runCli(['init', '-site'], tmp);
+  assert.equal(dash.status, 0, dash.stderr);
+  assert.ok(dash.stdout.includes('cd ./-site && npm install && npm run gate'), 'prefixes leading-dash relative directory with ./');
+  const dashOnly = runCli(['init', '-'], tmp);
+  assert.equal(dashOnly.status, 0, dashOnly.stderr);
+  assert.ok(dashOnly.stdout.includes('cd ./- && npm install && npm run gate'), 'prefixes "-" directory with ./');
+
   const badDir = path.join(tmp, 'bad');
   for (const args of [['init', badDir, '--project', 'Bad Name!'], ['init', badDir, '--project']]) {
     const failed = runCli(args, tmp);

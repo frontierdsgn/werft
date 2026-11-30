@@ -370,7 +370,8 @@ export async function initSite({ dir = '.', project }) {
 const shellArg = (value) => (/^[\w./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
 
 export function nextSteps({ dir = '.', project }) {
-  const enter = dir !== '.' ? `cd ${shellArg(dir)} && ` : '';
+  const target = dir.startsWith('-') ? `./${dir}` : dir;
+  const enter = dir !== '.' ? `cd ${shellArg(target)} && ` : '';
   return `Next steps:
   1. Install dependencies and run the gate:
      ${enter}npm install && npm run gate
@@ -380,7 +381,7 @@ export function nextSteps({ dir = '.', project }) {
   3. Start locally:
      npm run dev
      Site: http://127.0.0.1:8787/   Admin: http://127.0.0.1:8787/admin/
-  4. Cloudflare Pages deployment (see README, "Cloudflare Pages"):
+  4. Cloudflare Pages deployment (see README, "Hosting → Cloudflare Pages (default)"):
      - Create Cloudflare Pages project "${project}" (build command, output directory, Node version and branch settings as in README)
      - Set Pages secrets/variables: WERFT_SECRET (npx werft secret), WERFT_REPO, GITHUB_APP_ID + GITHUB_APP_PRIVATE_KEY (or GITHUB_TOKEN)
      - Install the werft-cms GitHub App on the repository (or configure a fine-grained token)

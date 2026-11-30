@@ -259,7 +259,8 @@ cd <dir> && npm install && npm run gate
 form), starter content (home, contact and 404 pages, form, menu and settings), the Cloudflare Pages
 function (`functions/api/werft/[[path]].js`) and `.github/workflows/gate.yml`. When run
 interactively without `--project`, it asks for the Cloudflare Pages project name; it never
-overwrites an existing file and prints the remaining manual steps.
+overwrites an existing file and prints the remaining manual steps. Deploying with Wrangler needs
+Node 22.12 or newer.
 
 werft is installed per site, from npm (the package `@frontierdsgn/werft`) or from a git tag. A
 site is a repository with a `werft.config.js`, a theme and a `content/` folder. The steps below
@@ -594,7 +595,8 @@ each save is a commit to `main` that goes live once its `gate` passed.
 5. In the site: give its `package.json` a `gate` script (its own checks; at least `werft build`, better
    [`werft check`](#checking-a-site)),
    add Wrangler with `npm install --save-dev wrangler`, and add `.github/workflows/gate.yml`
-   (replace `<project>` with the Pages project's name):
+   (replace `<project>` with the Pages project's name). A site created with `werft init` already
+   has Wrangler and `gate.yml`:
 
    ```yaml
    # The gate on every push to main and every pull request; a push to main deploys once it passed,
