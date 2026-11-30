@@ -51,8 +51,10 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
   (`.werft/users.json`, PBKDF2 password hashes), checks every change against the editor's role, and
   stores it through a storage driver. It and the drivers take a file path in one spelling only
   ([paths.js](gateway/paths.js)): relative, without empty, `.`, `..` or `.git` parts and without
-  control characters; any other path gets 422. It uses only the Fetch API and Web Crypto, so the
-  same code runs on Node and Cloudflare.
+  control characters; any other path gets 422. Updates and deletes in the file API require the
+  original file's blob SHA and return 409 if it is missing or stale. The editor's media deletes can
+  still send just the path. The gateway uses only the Fetch API and Web Crypto, so the same code
+  runs on Node and Cloudflare.
 - **Storage drivers**: [git.js](gateway/storage/git.js) commits to a local checkout;
   [github.js](gateway/storage/github.js) commits through GitHub's REST API (GraphQL for bulk reads),
   signed in as a GitHub App ([github-app.js](gateway/storage/github-app.js)) or with a token.

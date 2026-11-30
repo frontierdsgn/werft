@@ -89,6 +89,18 @@ test('serves the site and nothing beside its output directory', async () => {
   assert.equal((await fetch(`${base}/linked/secret.txt`)).status, 404, 'no way out through a symbolic link');
 });
 
+test('rejects malformed URLs with 400 and ignores a malformed Host header', async () => {
+  assert.equal((await fetch(`${base}/%ZZ`)).status, 400);
+  assert.equal((await fetch(`${base}/api/werft/%ZZ`)).status, 400);
+  const status = await new Promise((resolve, reject) => {
+    http.get(base, { headers: { host: '[' } }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on('error', reject);
+  });
+  assert.equal(status, 200);
+});
+
 test('serves the supplied output directory in production mode', async (t) => {
   const instance = await serve({ dir: root, out: 'other-build', port: 0, secret: 'x'.repeat(32), log: () => {} });
   t.after(() => instance.close());

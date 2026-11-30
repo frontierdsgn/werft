@@ -35,7 +35,9 @@ async function pages(env = {}) {
   };
   let token = null;
   token = (await call('/session', { method: 'POST', headers: json, body: JSON.stringify({ email: 'admin@test', password: 'admin-password' }) })).data.access_token;
-  const save = async (title) => (await call('/api/v1/repos/werft/site/contents', { method: 'POST', headers: json, body: JSON.stringify({ branch: 'main', message: title, files: [{ operation: 'update', path: 'content/pages/index.json', content: page(title) }] }) })).data.commit.sha;
+  const pageSHA = async () => (await call('/api/v1/repos/werft/site/git/trees/main')).data.tree
+    .find((file) => file.path === 'content/pages/index.json').sha;
+  const save = async (title) => (await call('/api/v1/repos/werft/site/contents', { method: 'POST', headers: json, body: JSON.stringify({ branch: 'main', message: title, files: [{ operation: 'update', path: 'content/pages/index.json', sha: await pageSHA(), content: page(title) }] }) })).data.commit.sha;
   const live = async (commit) => (await call(`/live${commit ? `?commit=${commit}` : ''}`)).data;
   return { hub, deployed, assets, call, save, live };
 }
@@ -200,7 +202,9 @@ test('werft serve: online once rebuilt, stopped while the build fails', async ()
     const base = `http://127.0.0.1:${server.address().port}/api/werft`;
     const { access_token: token } = await (await fetch(`${base}/session`, { method: 'POST', headers: json, body: JSON.stringify({ email: 'admin@test', password: 'admin-password' }) })).json();
     const call = async (p, body) => (await fetch(`${base}${p}`, { method: body ? 'POST' : 'GET', headers: { authorization: `token ${token}`, ...json }, body: body && JSON.stringify(body) })).json();
-    const save = async (title) => (await call('/api/v1/repos/werft/site/contents', { branch: 'main', message: title, files: [{ operation: 'update', path: 'content/pages/index.json', content: page(title) }] })).commit.sha;
+    const pageSHA = async () => (await call('/api/v1/repos/werft/site/git/trees/main')).tree
+      .find((file) => file.path === 'content/pages/index.json').sha;
+    const save = async (title) => (await call('/api/v1/repos/werft/site/contents', { branch: 'main', message: title, files: [{ operation: 'update', path: 'content/pages/index.json', sha: await pageSHA(), content: page(title) }] })).commit.sha;
     const built = JSON.parse(fs.readFileSync(path.join(root, '_site/_werft/build.json'), 'utf8'));
     assert.equal(built.commit, first, 'the build names the commit it was made from');
     assert.deepEqual(await call(`/live?commit=${first}`), { state: 'online', live: { commit: first, built_at: built.built_at }, head: first, since: built.built_at });

@@ -102,6 +102,59 @@ test('lists the site directory without the users file', async () => {
   assert.equal((await call('/raw/.werft/users.json?ref=main', { token })).status, 404);
 });
 
+test('rejects malformed requests before changing any files', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const head = (await store.storage.head('main')).sha;
+  const post = (path, body) => gateway(new Request(`${ORIGIN}/api/werft${path}`, {
+    method: 'POST', headers: { authorization: `token ${token}`, 'content-type': 'application/json' }, body,
+  }));
+  for (const path of ['/session', '/password/forgot', '/login/oauth/access_token', '/me']) {
+    assert.equal((await post(path, '{')).status, 400, path);
+  }
+  assert.equal((await post('/users', 'null')).status, 400);
+  assert.equal((await post('/submissions', '{"delete":{"length":1}}')).status, 422);
+  const create = (path, content = b64('{}')) => ({ operation: 'create', path, content });
+  const unrelated = create('content/pages/other.json');
+  for (const file of [
+    create('content/pages/new.json', '%'),
+    create('content/pages/index.json/sub.json'),
+    create('content/pages'),
+    create('content/pages/other.json/sub.json'),
+  ]) {
+    const { status } = await call('/contents', { token, method: 'POST', body: { files: [unrelated, file] } });
+    assert.equal(status, 422, file.path);
+    assert.equal(store.working(unrelated.path) ?? null, null);
+  }
+  for (const path of ['/raw/%ZZ', '/commits?limit=abc']) {
+    assert.equal((await call(path, { token })).status, 400, path);
+  }
+  assert.equal((await store.storage.head('main')).sha, head);
+});
+
+test('requires a base SHA for updates and content deletions', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const path = 'content/pages/index.json';
+  const head = (await store.storage.head('main')).sha;
+  const save = (file) => call('/contents', { token, method: 'POST', body: { files: [file] } });
+  assert.equal((await save({ operation: 'update', path, content: b64('{}') })).status, 409);
+  assert.equal((await save({ operation: 'delete', path })).status, 409);
+  assert.equal((await store.storage.head('main')).sha, head);
+});
+
+test('accepts an unchanged save', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const path = 'content/pages/index.json';
+  const { data: [file] } = await call('/file-contents', { token, method: 'POST', body: { files: [path] } });
+  const head = (await store.storage.head('main')).sha;
+  const response = await call('/contents', { token, method: 'POST', body: {
+    files: [{ operation: 'update', path, content: file.content, sha: file.sha }],
+    message: 'Save unchanged',
+  } });
+  assert.equal(response.status, 201);
+  assert.notEqual(response.data.commit.sha, head);
+  assert.equal(response.data.files[0].sha, file.sha);
+});
+
 test('commits a change, then refuses a stale one', async () => {
   const token = await signIn('admin@test', 'admin-password');
   const { data: { tree } } = await call('/git/trees/main?recursive=1', { token });
@@ -227,21 +280,27 @@ test('accepts AVIF brands and refuses HEIC or MP4 renamed as AVIF', async () => 
 test('rejects oversized media on create and update and rejects mismatched media', async () => {
   const token = await signIn('admin@test', 'admin-password');
   const path = 'assets/img/limited.pdf';
+  let sha;
   const save = (operation, text, target = path) => call('/contents', {
-    token, method: 'POST', body: { files: [{ operation, path: target, content: b64(text) }] },
+    token, method: 'POST', body: { files: [{ operation, path: target, sha, content: b64(text) }] },
   });
   const pdf = '%PDF-1.4'.padEnd(32, ' ');
   const large = await save('create', pdf + ' ');
   assert.equal(large.status, 413);
   assert.match(large.data.message, /höchstens 0,00003052 MB/);
   assert.equal(store.working(path) ?? null, null);
-  assert.equal((await save('create', pdf)).status, 201);
+  const created = await save('create', pdf);
+  assert.equal(created.status, 201);
+  sha = created.data.files[0].sha;
   assert.equal((await save('update', pdf + ' ')).status, 413);
   const mismatch = await save('update', 'This is plain text.');
   assert.equal(mismatch.status, 422);
   assert.match(mismatch.data.message, /passt nicht zur Dateiendung/);
   assert.equal((await save('create', 'This is plain text.', 'assets/img/clip.webm')).status, 422);
   assert.equal(store.working(path), pdf);
+  const files = [{ operation: 'delete', path }];
+  assert.equal((await call('/contents', { token, method: 'POST', body: { files } })).status, 201);
+  assert.equal(store.working(path) ?? null, null);
 });
 
 test('rejects an oversized save request before reading its body', async () => {

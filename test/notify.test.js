@@ -69,12 +69,17 @@ test('refuses to promote an invalid mail-only translation when deleting the orig
   const save = (files) => gateway(new Request(`${ORIGIN}/api/werft/api/v1/repos/werft/site/contents`, {
     method: 'POST', headers: { authorization: `token ${token}` }, body: JSON.stringify({ files }),
   }));
-  const remove = { operation: 'delete', path: 'content/forms/uebersetzt.json' };
+  const trees = await gateway(new Request(`${ORIGIN}/api/werft/api/v1/repos/werft/site/git/trees/main`, {
+    headers: { authorization: `token ${token}` },
+  }));
+  const { tree } = await trees.json();
+  const shaOf = (p) => tree.find((f) => f.path === p).sha;
+  const remove = { operation: 'delete', path: 'content/forms/uebersetzt.json', sha: shaOf('content/forms/uebersetzt.json') };
   const path = 'content/en/forms/uebersetzt.json';
   assert.equal((await save([remove])).status, 422);
   assert.ok(hub.fileAt('main', remove.path));
   assert.equal((await save([remove, {
-    operation: 'update', path,
+    operation: 'update', path, sha: shaOf(path),
     content: Buffer.from(JSON.stringify({ receive: true, store: false, notify: { to: 'team@example.org' } })).toString('base64'),
   }])).status, 201);
   assert.equal((await send('uebersetzt', { message: 'Nur an das Team' })).status, 201);

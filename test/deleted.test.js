@@ -42,7 +42,13 @@ test('a deleted entry is listed, restored from its last version and saved again'
   };
   token = (await call('/session', { method: 'POST', body: { email: 'admin@test', password: 'admin-password' } })).access_token;
   const text = (data) => Buffer.from(`${JSON.stringify(data, null, 2)}\n`).toString('base64');
-  const save = (files) => call(`${REPO}/contents`, { method: 'POST', body: { branch: 'main', message: 'Geändert', files } });
+  const save = async (files) => {
+    const { tree } = await call(`${REPO}/git/trees/main`);
+    for (const file of files) {
+      if (file.operation !== 'create') file.sha = tree.find((entry) => entry.path === file.path).sha;
+    }
+    return call(`${REPO}/contents`, { method: 'POST', body: { branch: 'main', message: 'Geändert', files } });
+  };
 
   await save([{ operation: 'update', path: 'content/pages/sommer.json', content: text({ title: 'Sommerfest', status: 'published', sections: [{ type: 'text', body: 'Am Fluss' }] }) }]);
   await save([{ operation: 'delete', path: 'content/pages/sommer.json' }]);

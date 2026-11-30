@@ -97,7 +97,7 @@ export async function gitStorage(siteDir) {
       }
       const paths = changes.map((c) => repoPath(c.path));
       await git(top, ['add', '--', ...paths]);
-      await git(top, ['commit', '--quiet', '-m', message, '--', ...paths], { env: who });
+      await git(top, ['commit', '--quiet', '--allow-empty', '-m', message, '--', ...paths], { env: who });
       const result = await head(branch);
       const listed = await git(top, ['ls-tree', '-z', result.sha, '--', ...paths]);
       const blobs = Object.fromEntries(listed.split('\0').filter(Boolean).map((line) => {
