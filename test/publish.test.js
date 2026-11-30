@@ -27,10 +27,31 @@ before(async () => {
   const receiver = fs.readFileSync(new URL('../adapters/php/werft-publish.php', import.meta.url), 'utf8').replace('replace-with-the-output-of-werft-secret', SECRET);
   write(web, 'werft-publish.php', receiver);
   write(web, 'foreign.html', 'not published by werft');
-  server = spawn('php', ['-S', `127.0.0.1:${PORT}`, '-t', web], { stdio: 'ignore' });
+  // Start with an existing manifest so the first read can cache it before any writes.
+  write(web, 'werft-publish-manifest.php', '<?php return [];');
+  server = spawn('php', ['-d', 'opcache.enable_cli=1', '-d', 'opcache.validate_timestamps=0', '-d', 'opcache.file_update_protection=0', '-S', `127.0.0.1:${PORT}`, '-t', web], { stdio: 'ignore' });
   for (let i = 0; i < 50; i++) { try { await fetch(URL_); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 });
 after(() => server?.kill());
+
+test('put batches and done see the latest PHP manifest with OPcache enabled', { skip: !hasPhp && 'php not installed' }, async () => {
+  const request = async (action, data = {}) => {
+    const response = await signed(JSON.stringify({ action, ...data }));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const put = (path, text) => request('put', { files: [{ path, content: Buffer.from(text).toString('base64') }] });
+  const sha = (text) => createHash('sha256').update(text).digest('hex');
+  assert.deepEqual(await request('manifest'), { files: {} });
+  await put('first.html', 'one');
+  await put('second.html', 'two');
+  const files = { 'first.html': sha('one'), 'second.html': sha('two') };
+  assert.deepEqual(await request('done', { files }), { files: 2 });
+  assert.deepEqual(await request('manifest'), { files });
+  await put('first.html', 'updated');
+  await request('delete', { paths: Object.keys(files) });
+  await request('done', { files: {} });
+});
 
 test('publishes changes and deletions, leaving other files alone', { skip: !hasPhp && 'php not installed' }, async () => {
   write(out, 'index.html', 'one');
