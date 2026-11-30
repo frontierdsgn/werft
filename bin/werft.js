@@ -134,7 +134,7 @@ const commands = {
     const dir = path.resolve(positional[0] ?? '.');
     const repo = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8' });
     if (repo.error) throw repo.error;
-    if (repo.stdout.trim() !== 'true') throw new Error('werft smoke braucht ein Git-Arbeitsverzeichnis. Führe für ein neues Projekt zuerst git init aus.');
+    if (repo.stdout.trim() !== 'true') throw new Error('werft smoke needs a Git working tree; run git init first.');
     // List the working files with the site's Git settings, including the caller's excludes.
     const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
       cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,

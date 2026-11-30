@@ -15,8 +15,9 @@ function fixture(t, { hoisted = false } = {}) {
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const site = path.join(tmp, 'site');
   const output = path.join(tmp, 'original-build');
-  const scratch = path.join(tmp, 'scratch');
-  fs.mkdirSync(scratch);
+  // Outside tmp, so a hoisted node_modules in tmp is not found by accident.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-smoke-scratch-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const put = (file, text) => {
     const dest = path.join(site, file);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -121,7 +122,7 @@ test('werft smoke explains that the site needs a Git working tree', (t) => {
   const result = spawnSync(process.execPath, [...args(werft).slice(0, -1), 'new-site'], { cwd: tmp, env, encoding: 'utf8' });
   assert.ifError(result.error);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /braucht ein Git-Arbeitsverzeichnis/);
+  assert.match(result.stderr, /needs a Git working tree/);
   assert.doesNotMatch(result.stderr, /fatal:/);
 });
 
@@ -138,7 +139,7 @@ test('werft smoke fails when the rebuild after saving a draft fails', (t) => {
   `);
   const result = site.smoke();
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Seitenaufbau nach dem Speichern des Entwurfs fehlgeschlagen:.*Cannot build after saving a draft/);
+  assert.match(result.stderr, /Rebuild after saving the draft failed:.*Cannot build after saving a draft/);
   assert.doesNotMatch(result.stdout, /Smoke check passed/);
 });
 

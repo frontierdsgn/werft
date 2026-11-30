@@ -196,7 +196,7 @@ async function smoke(source, tmp, listing, signal) {
     await closed;
   }
   signal.throwIfAborted();
-  if (buildError) throw new Error(`Seitenaufbau nach dem Speichern des Entwurfs fehlgeschlagen: ${buildError}`);
+  if (buildError) throw new Error(`Rebuild after saving the draft failed: ${buildError}`);
   console.log(`Smoke check passed (${forms.length} receiving form${forms.length === 1 ? '' : 's'}).`);
 }
 
