@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from '../lib/check.js';
-import { build, html } from '../lib/index.js';
+import { check, checkContent } from '../lib/check.js';
+import { build, fields, html } from '../lib/index.js';
 
 const cli = fileURLToPath(new URL('../bin/werft.js', import.meta.url));
 
@@ -19,6 +19,45 @@ const run = (map, options = {}) => {
   return { ...result, findings: result.findings.filter(({ rule }) => rule !== 'missing-lang' && rule !== 'heading-order') };
 };
 const rules = (result) => result.findings.map((f) => `${f.file}:${f.line}:${f.column} ${f.severity} ${f.rule}`);
+
+test('schema checks template slots and allowed sections in pages, posts and patterns', () => {
+  const text = { type: 'text' };
+  const hero = { type: 'hero' };
+  const fixed = { ...text, template_slot: 1 };
+  const postFields = [fields.string('title', 'Title')];
+  const theme = {
+    blocks: { text: {}, hero: {} },
+    templates: { article: { sections: [text, text], fixed: [1], allowed: ['text'] } },
+    patterns: { allowed: ['text'] },
+    postTypes: [
+      { name: 'news', fields: postFields, allowed: ['hero'] },
+      { name: 'notes', fields: postFields, allowed: [] },
+    ],
+  };
+  const findings = (folder, value) => checkContent({
+    site: { languages: ['de', 'en'] }, theme,
+    sources: [{ path: `content/en/${folder}/entry.json`, text: JSON.stringify({ title: 'Title', status: 'draft', ...value }) }],
+  }).map(({ field, message }) => [field, message]);
+  const disallowed = 'Dieser Abschnitt ist hier nicht erlaubt.';
+  const checkPage = (sections, template = 'article') => findings('pages', { template, sections });
+  assert.deepEqual(checkPage([text, fixed, text]), []);
+  assert.deepEqual(checkPage([text, fixed, hero]), [['sections[2].type', disallowed]]);
+  assert.deepEqual(checkPage([text, fixed, { type: 'pattern', pattern: 'reuse' }]), [['sections[2].type', disallowed]]);
+  for (const sections of [undefined, [text], [text, text], [text, { ...hero, template_slot: 1 }], [fixed, text]]) {
+    assert.match(checkPage(sections)[0][1], /feste Abschnitt an Stelle 2/);
+  }
+  assert.deepEqual(checkPage([text, fixed, fixed]), [['sections[2]', 'Hier darf kein fester Abschnitt stehen.']]);
+  assert.equal(checkPage([hero], 'missing')[0][0], 'template');
+  assert.deepEqual(findings('pages', { sections: [hero, text] }), []);
+  assert.deepEqual(findings('news', { sections: [hero] }), []);
+  assert.deepEqual(findings('news', { sections: [text] }), [['sections[0].type', disallowed]]);
+  assert.deepEqual(findings('notes', { sections: [hero] }), [['sections[0].type', disallowed]]);
+  const pattern = (sections) => checkContent({
+    site: {}, theme, sources: [{ path: 'content/patterns/reuse.json', text: JSON.stringify({ title: 'Pattern', sections }) }],
+  });
+  assert.deepEqual(pattern([text]), []);
+  assert.equal(pattern([hero])[0].message, disallowed);
+});
 
 test('a clean build has no findings', () => {
   const result = run({

@@ -38,6 +38,8 @@ evidence and cleanup.
 
 - [Edit and save a page](./edit-page.md): admin form, live preview, save → commit → rebuilt page.
   Journey `journeys/edit-page.mjs`.
+- [Page templates](./page-templates.md): create from a template, keep its fixed sections in both
+  views and check the saved page. Journey `journeys/page-templates.mjs`.
 - [Menu sub-items](./menu-sub-items.md): add and reorder sub-items, save → commit → rebuilt navigation.
   Journey `journeys/menu-sub-items.mjs`.
 - [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.

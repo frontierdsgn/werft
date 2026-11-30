@@ -4,7 +4,7 @@
 // list entries added, moved and removed once the layout is unlocked. "Formular" shows the same
 // content as large, plain forms beside a live preview (form-view.js). Changes stay in the browser
 // until "Speichern", which stores every changed file in one commit through the gateway.
-import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength } from 'werft/schema';
+import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isScheduled, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
@@ -195,9 +195,9 @@ const changedPaths = () => {
 const isDirty = () => changedPaths().length > 0 || [...uploads.values()].some((u) => !u.saved) || removed.size > 0;
 
 // ---- Schema: the field definitions the CMS uses, looked up by path ----
-function topFields(source) {
+function topFields(source, root) {
   const kind = source.split(':')[0];
-  if (kind === 'page') return collection('pages')?.fields;
+  if (kind === 'page') return collection('pages')?.fieldsFor(root ?? dataOf(source));
   if (kind === 'pattern') return collection('patterns')?.fields;
   if (kind === 'form') return collection('forms')?.fields;
   if (typeOfKind(kind) || taxonomyOfKind(kind)) return collection(FOLDERS[kind])?.fields;
@@ -205,7 +205,7 @@ function topFields(source) {
 }
 // `root`: the entry's data where the caller has it (the preview's), else it is read with dataOf().
 function schemaAt(source, path, root) {
-  let node = { widget: 'object', fields: topFields(source) ?? [], label: sourceLabel(source) };
+  let node = { widget: 'object', fields: topFields(source, root) ?? [], label: sourceLabel(source) };
   for (let i = 0; i < path.length && node; i++) {
     const key = path[i];
     if (typeof key === 'number') {
@@ -627,18 +627,24 @@ function place(node, x, y) {
 }
 
 const pageData = () => (current ? dataOf(`page:${current}`) : null);
+const pageSections = () => schemaAt(`page:${current}`, ['sections']);
+const hasSectionChoices = (field) => field?.types?.some(({ name }) =>
+  allowsSection(field, name) && (name !== 'pattern' || slugsIn('patterns').length > 0));
 
 function paintNow() {
   overlay.replaceChildren();
   const page = pageData();
   if (!model || !page) return;
+  const field = pageSections();
+  const canAdd = hasSectionChoices(field);
   if (onPage() && !page.sections?.length) {
     // The empty page gets room where its sections will be.
     const main = doc.querySelector('main') ?? doc.body;
     main.style.minHeight = '320px';
     const rect = rectOf([main]);
     const empty = box(rect, 've-empty');
-    empty.append(el('p', {}, t('page.noSections')), button(t('section.addPlus'), null, () => addSection(0), 've-primary'));
+    empty.append(el('p', {}, t('page.noSections')));
+    if (canAdd && canShiftSections(field, 0)) empty.append(button(t('section.addPlus'), null, () => addSection(0), 've-primary'));
     overlay.append(empty);
   }
   if (!onPage()) return;
@@ -652,20 +658,32 @@ function paintNow() {
     overlay.append(box(sectionRect, 've-section'));
     const label = section.type === 'pattern' ? sourceLabel(`pattern:${section.pattern}`) : (fieldText(def?.label) ?? section.type);
     const chip = el('div', { className: 've-chip' }, expired ? `${label} · ${t('status.expired')}` : label);
+    const fixed = field?.fixed?.has(index);
+    if (fixed) chip.append(` · ${t('section.fixed')}`);
     overlay.append(chip);
     place(chip, sectionRect.left + 8, sectionRect.top + 8);
     const bar = el('div', { className: 've-bar ve-section-bar' });
     if (def) bar.append(button(`✎ ${t('section.edit')}`, null, () => openSectionPanel(index), 've-tool ve-wide'));
     if (!locked) {
-      const row = el('div', { className: 've-row' },
-        button('⧉', t('duplicate'), () => sectionTo(index + 1, () => page.sections.splice(index + 1, 0, structuredClone(page.sections[index])))),
-        button('↑', t('moveUp'), () => sectionTo(index - 1, () => page.sections.splice(index - 1, 0, ...page.sections.splice(index, 1)))),
-        button('↓', t('moveDown'), () => sectionTo(index + 1, () => page.sections.splice(index + 1, 0, ...page.sections.splice(index, 1)))));
-      row.children[1].disabled = index === 0;
-      row.children[2].disabled = index === page.sections.length - 1;
-      bar.append(row, button(t('remove'), null, () => confirmDialog(t('section.removeTitle'), t('section.removeText'), t('remove'))
-        .then((ok) => ok && change(() => { page.sections.splice(index, 1); selected = null; })), 've-tool ve-wide ve-danger'));
+      const row = el('div', { className: 've-row' });
+      if (!fixed && field && canShiftSections(field, index + 1) && allowsSection(field, section.type)) {
+        row.append(button('⧉', t('duplicate'), () => sectionTo(index + 1, () => page.sections.splice(index + 1, 0, structuredClone(section)))));
+      }
+      if (!fixed && field) {
+        for (const [offset, arrow, label] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
+          const at = index + offset;
+          const move = button(arrow, label, () => sectionTo(at, () => page.sections.splice(at, 0, ...page.sections.splice(index, 1))));
+          move.disabled = at < 0 || at >= page.sections.length || field.fixed?.has(at);
+          row.append(move);
+        }
+      }
+      if (row.childElementCount) bar.append(row);
+      if (field && canShiftSections(field, index)) {
+        bar.append(button(t('remove'), null, () => confirmDialog(t('section.removeTitle'), t('section.removeText'), t('remove'))
+          .then((ok) => ok && change(() => { page.sections.splice(index, 1); selected = null; })), 've-tool ve-wide ve-danger'));
+      }
       for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
+        if (!canAdd || !canShiftSections(field, at)) continue;
         const add = button(t('section.addPlus'), null, () => addSection(at), 've-add');
         overlay.append(add);
         place(add, sectionRect.left + sectionRect.width / 2 - add.offsetWidth / 2, (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - add.offsetHeight / 2);
@@ -801,7 +819,8 @@ const formContext = (onChange, source) => ({
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: a section from the picker with examples. Other such
   // lists (none in today's schema) start with the first kind.
-  pickItem: (field) => (field.name === 'sections' ? pickSection({ patterns: field.types.some((t) => t.name === 'pattern') }) : undefined),
+  pickItem: (field, path) => (path.length === 1 && field.name === 'sections' ? pickSection(field) : undefined),
+  canPickItem: (field, path) => (path.length !== 1 || field.name !== 'sections' || hasSectionChoices(field)),
 });
 
 // ---- Side panel ----
@@ -1058,61 +1077,80 @@ function examples() {
   const found = new Map();
   for (const [path, f] of files) {
     if (!f.data?.sections || !(path.includes('/pages/') || path.includes('/patterns/'))) continue;
-    for (const s of f.data.sections) if (s.type !== 'pattern' && !found.has(s.type)) { const { unpublish_date: _, ...clean } = s; found.set(s.type, clean); }
+    for (const s of f.data.sections) if (s.type !== 'pattern' && !found.has(s.type)) {
+      const { unpublish_date: _, ...clean } = s;
+      if (f.data.template) delete clean.template_slot;
+      found.set(s.type, clean);
+    }
   }
   return found;
 }
-function sectionHTML(section) {
+function pickerHTML(entry, onlySections = false) {
   const data = content();
-  const page = { slug: current, title: '', sections: [JSON.parse(JSON.stringify(section), mediaPaths(site))] };
-  data.pages = [...data.pages.filter((p) => p.slug !== current), page];
+  const page = JSON.parse(JSON.stringify(entry), mediaPaths(site));
+  data.pages = [...data.pages.filter((p) => p.slug !== page.slug), page];
   const ctx = createContext({ site, theme, content: data, media, now: new Date(), preview: true, renderUnknownBlock }).for(page);
-  const blocks = ctx.blocks;
-  ctx.blocks = (sections) => (sections === page.sections ? raw(`<!--ve-->${blocks(sections).value}<!--/ve-->`) : blocks(sections));
+  if (onlySections) {
+    const blocks = ctx.blocks;
+    ctx.blocks = (sections) => (sections === page.sections ? raw(`<!--ve-->${blocks(sections).value}<!--/ve-->`) : blocks(sections));
+  }
   const out = new DOMParser().parseFromString(theme.renderPage(page, ctx).value, 'text/html');
   out.querySelectorAll('script').forEach((n) => n.remove());
   disarm(out);
+  const base = `<base href="${escape(new URL(langPrefix(), siteURL).href)}">`;
+  if (!onlySections) {
+    out.querySelectorAll('base, meta[http-equiv], iframe, object, embed').forEach((node) => node.remove());
+    out.head.insertAdjacentHTML('afterbegin', base);
+    return `<!doctype html>${out.documentElement.outerHTML}`;
+  }
   const body = out.body.innerHTML;
   const inner = body.slice(body.indexOf('<!--ve-->') + 9, body.indexOf('<!--/ve-->'));
   const styles = [...out.head.querySelectorAll('link[rel~="stylesheet"], style')].map((n) => n.outerHTML).join('');
-  return `<!doctype html><html lang="${escape(out.documentElement.lang)}"><head><base href="${escape(new URL(langPrefix(), siteURL).href)}">${styles}<style>html,body{overflow:hidden;pointer-events:none}</style></head><body class="${escape(out.body.className)}"><main>${inner}</main></body></html>`;
+  return `<!doctype html><html lang="${escape(out.documentElement.lang)}"><head>${base}${styles}<style>html,body{overflow:hidden;pointer-events:none}</style></head><body class="${escape(out.body.className)}"><main>${inner}</main></body></html>`;
 }
 function addSection(at) {
-  pickSection().then((section) => section && sectionTo(at, () => (pageData().sections ??= []).splice(at, 0, section)));
+  pickSection(pageSections()).then((section) => section && sectionTo(at, () => (pageData().sections ??= []).splice(at, 0, section)));
 }
-// Resolves with a new section chosen from the theme's blocks (and the patterns), or null.
-function pickSection({ patterns: withPatterns = true } = {}) {
+function pickCards(title, hint, cards) {
   const dialog = $('#ve-sections');
   const grid = dialog.querySelector('.ve-section-grid');
-  const found = examples();
-  let resolve;
-  const picked = new Promise((r) => { resolve = r; });
-  const insert = (section) => {
-    resolve(section);
-    dialog.close();
-  };
-  dialog.addEventListener('close', () => resolve(null), { once: true });
-  const card = (label, section, note) => {
-    const b = button('', label, () => insert(structuredClone(section)), 've-section-card');
+  dialog.querySelector('h2').textContent = title;
+  Object.assign(dialog.querySelector('.ve-hint'), { textContent: hint, hidden: !hint });
+  let choice = null;
+  const picked = new Promise((resolve) => dialog.addEventListener('close', () => resolve(choice), { once: true }));
+  grid.replaceChildren(...cards.map(({ label, note, value, preview }, index) => {
+    const b = button('', fieldText(label), () => { choice = value; dialog.close(); }, 've-section-card');
     const thumb = el('div', { className: 've-thumb-frame' });
     let html = '';
-    try { html = sectionHTML(section); } catch { /* a section without content cannot be shown */ }
+    try { html = preview?.(); } catch { /* the theme can require content missing from a preview */ }
     if (html) thumb.append(Object.assign(document.createElement('iframe'), { sandbox: '', srcdoc: html, tabIndex: -1, loading: 'lazy', title: '' }));
-    else thumb.append(el('span', {}, t('section.empty')));
-    b.append(thumb, el('strong', {}, label), note ? el('small', {}, note) : null);
+    else if (hint) thumb.append(el('span', {}, t('section.empty')));
+    const description = note && el('small', { id: `ve-card-note-${index}` }, fieldText(note));
+    if (description) b.setAttribute('aria-describedby', description.id);
+    b.append(thumb, el('strong', {}, fieldText(label)));
+    if (description) b.append(description);
     return b;
-  };
-  const cards = Object.entries(theme.blocks).map(([type, block]) => {
-    const example = found.get(type);
-    const fields = topFields('page:')?.find((f) => f.name === 'sections')?.types?.find((t) => t.name === type)?.fields ?? block.fields ?? [];
-    return card(block.label ?? type, example ?? { type, ...emptyValue({ widget: 'object', fields }) }, example ? t('section.withExample') : null);
-  });
-  const patterns = withPatterns ? slugsIn('patterns').map((slug) => card(t('section.pattern', { title: titleOf('patterns', slug) }), { type: 'pattern', pattern: slug }, t('section.patternNote'))) : [];
-  grid.replaceChildren(...cards, ...patterns);
+  }));
   dialog.querySelector('.ve-cancel').onclick = () => dialog.close();
   dialog.showModal();
   for (const thumb of grid.querySelectorAll('.ve-thumb-frame')) thumb.style.setProperty('--ve-scale', thumb.clientWidth / 1200);
   return picked;
+}
+
+// Resolves with a new section chosen from the allowed blocks or patterns, or null.
+function pickSection(field) {
+  const found = examples();
+  const card = (label, value, note) => ({
+    label, value, note, preview: () => pickerHTML({ slug: current, title: '', sections: [value] }, true),
+  });
+  const cards = field.types.filter(({ name }) => name !== 'pattern' && allowsSection(field, name)).map(({ name: type, label, fields }) => {
+    const example = found.get(type);
+    return card(label ?? type, structuredClone(example ?? { type, ...emptyValue({ widget: 'object', fields }) }), example ? t('section.withExample') : null);
+  });
+  if (field.types.some(({ name }) => name === 'pattern') && allowsSection(field, 'pattern')) {
+    cards.push(...slugsIn('patterns').map((slug) => card(t('section.pattern', { title: titleOf('patterns', slug) }), { type: 'pattern', pattern: slug }, t('section.patternNote'))));
+  }
+  return pickCards(t('sections.add'), t('sections.pickHint'), cards);
 }
 
 // ---- Dialogs ----
@@ -1305,7 +1343,7 @@ async function save() {
   for (const path of changed) {
     const f = files.get(path);
     if (!f || f.data === null) continue;
-    const resolved = resolveSchema(path);
+    const resolved = resolveSchema(path, f.data);
     if (!resolved?.fields) continue;
     const meta = sourceOfPath(path);
     toValidate.push({
@@ -1916,11 +1954,30 @@ const taken = (folder, slug) => (folder === 'pages' && languages.length ? langua
 const unique = (folder, slug) => { let s = slug; for (let n = 2; taken(folder, s); n++) s = `${slug}-${n}`; return s; };
 
 async function newPage() {
+  const templates = Object.entries(theme.templates ?? {});
+  let template = '';
+  if (templates.length) {
+    template = await pickCards(t('page.pickTemplate'), '', [
+      { label: t('page.blank'), value: '' },
+      ...templates.map(([id, { label = id, description, sections = [] }]) => ({
+        label, note: description, value: id,
+        preview: () => pickerHTML({ slug: unique('pages', slugify(fieldText(label))), title: fieldText(label), template: id, sections }),
+      })),
+    ]);
+    if (template === null) return;
+  }
   const title = await promptDialog(t('page.newTitle'), t('page.titleLabel'));
   if (!title) return;
   const slug = unique('pages', slugify(title));
   startEditing();
-  change(() => { files.set(fileOf(`page:${slug}`), { sha: null, saved: null, data: { title, status: 'draft', sections: [] } }); });
+  const data = { title, status: 'draft', sections: [] };
+  if (template) {
+    const definition = theme.templates[template];
+    data.template = template;
+    data.sections = structuredClone(definition.sections ?? []);
+    for (const index of definition.fixed ?? []) if (data.sections[index]) data.sections[index].template_slot = index;
+  }
+  change(() => { files.set(fileOf(`page:${slug}`), { sha: null, saved: null, data }); });
   openPage(slug);
 }
 

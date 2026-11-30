@@ -4,7 +4,7 @@
 import { markdown, isExpired } from 'werft';
 import { focusOf } from 'werft/images';
 import { allowedProviders, parseEmbed, providersOf, resolveEmbed } from 'werft/embeds';
-import { validateField, visibleLength, fieldLimits } from 'werft/schema';
+import { validateField, visibleLength, fieldLimits, canShiftSections } from 'werft/schema';
 import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
@@ -520,6 +520,7 @@ function listControl(field, holder, ctx, path) {
     }
     listMeta.hidden = listMsg.hidden && listCount.hidden;
     box.classList.toggle('ve-invalid', errors.length > 0);
+    add.hidden = ctx.canPickItem?.(field, path) === false || !canShiftSections(field, list.length);
     add.disabled = hasMaxItems && list.length >= field.maxItems;
   };
   const draw = () => {
@@ -528,6 +529,7 @@ function listControl(field, holder, ctx, path) {
       const { kind, text } = label(item, i);
       const type = typeOf(item);
       const unknown = typed && !type;
+      const fixed = field.fixed?.has(i);
       const isSectionExpired = (entry) => typed && field.name === 'sections' && (isExpired(entry) || (entry?.type === 'pattern' && !!ctx.isPatternExpired?.(entry.pattern)));
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));
       const badge = typed && field.name === 'sections' ? el('span', { className: 've-badge', hidden: !isSectionExpired(item) }, t('status.expired')) : null;
@@ -545,19 +547,20 @@ function listControl(field, holder, ctx, path) {
         return b;
       };
       const tools = el('span', { className: 've-list-tools' },
-        unknown ? tool('⧉', t('duplicate'), () => {
+        unknown && !fixed && field.allowed === undefined && canShiftSections(field, i + 1) ? tool('⧉', t('duplicate'), () => {
           for (let j = list.length; j > i + 1; j--) swapOpen(j, j - 1);
           list.splice(i + 1, 0, structuredClone(item));
         }, { disabled: hasMaxItems && list.length >= field.maxItems }) : null,
-        tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 }),
-        tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 }),
-        tool('✕', t('remove'), async () => {
+        !fixed && tool('↑', t('moveUp'), () => { swapOpen(i, i - 1); list.splice(i - 1, 0, ...list.splice(i, 1)); }, { disabled: i === 0 || field.fixed?.has(i - 1) }),
+        !fixed && tool('↓', t('moveDown'), () => { swapOpen(i, i + 1); list.splice(i + 1, 0, ...list.splice(i, 1)); }, { disabled: i === list.length - 1 || field.fixed?.has(i + 1) }),
+        canShiftSections(field, i) && tool('✕', t('remove'), async () => {
           if (ctx.confirmRemove && !(await ctx.confirmRemove(`${kind ? `${kind}: ` : ''}${text}`))) return false;
           for (let j = i; j < list.length - 1; j++) swapOpen(j, j + 1);
           openItems.delete(key(list.length - 1));
           list.splice(i, 1);
         }, { danger: true }));
-      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, tools));
+      const fixedBadge = fixed && el('span', { className: 've-badge' }, t('section.fixed'));
+      const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, fixedBadge, tools));
       details.dataset.path = key(i);
       details.addEventListener('toggle', () => openItems[details.open ? 'add' : 'delete'](key(i)));
       const retitle = () => {
@@ -582,10 +585,11 @@ function listControl(field, holder, ctx, path) {
     updateListMeta(false);
   };
   add.addEventListener('click', async () => {
+    if (add.hidden) return;
     if (hasMaxItems && (holder[field.name]?.length ?? 0) >= field.maxItems) return;
     let item;
     if (typed) {
-      const picking = ctx.pickItem?.(field);
+      const picking = ctx.pickItem?.(field, path);
       item = picking ? await picking : { [field.typeKey ?? 'type']: field.types[0].name, ...emptyValue({ widget: 'object', fields: field.types[0].fields }) };
       if (!item) return;
     } else item = single ? (emptyValue(single) ?? '') : emptyValue({ widget: 'object', fields: field.fields });
