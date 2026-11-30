@@ -1,7 +1,7 @@
 // Feature phone-editing (#119): verifies editing on a 390x844 phone viewport with touch emulation
-// (Chromium, plus WebKit when installed), and repeats a 1440x900 desktop verification to prove
-// nothing changes or is lost on desktop.
-//   node journeys/phone-editing.mjs <run-dir>
+// (Chromium and WebKit), and repeats a 1440x900 desktop verification to prove nothing changes or is
+// lost on desktop.
+//   node journeys/phone-editing.mjs [--engine chromium|webkit|all] <run-dir>
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -9,84 +9,79 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { expect } from './lib.mjs';
 
-const runDir = process.argv[2];
-if (!runDir) throw new Error('usage: node phone-editing.mjs <run-dir>');
+const args = process.argv.slice(2);
+let engineArg = 'all';
+const positional = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--engine' && args[i + 1]) { engineArg = args[++i]; }
+  else positional.push(args[i]);
+}
+const runDir = positional[0];
+if (!runDir || !['all', 'chromium', 'webkit'].includes(engineArg)) {
+  throw new Error('usage: node phone-editing.mjs [--engine chromium|webkit|all] <run-dir>');
+}
 const run = JSON.parse(fs.readFileSync(path.join(runDir, 'run.json'), 'utf8'));
 const require = createRequire(path.join(runDir, 'pw', 'package.json'));
 const { chromium, webkit } = require('playwright-core');
 const which = (name) => { try { return execFileSync('which', [name], { encoding: 'utf8' }).trim(); } catch { return null; } };
-const git = (...args) => execFileSync('git', ['-C', run.site, ...args], { encoding: 'utf8' });
+const git = (...a) => execFileSync('git', ['-C', run.site, ...a], { encoding: 'utf8' });
 
 // Minimal valid 1x1 PNG buffers (red and blue) for existing image and camera upload verification.
 const PNG_A = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
 const PNG_B = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64');
+const LONG_UNBROKEN_TITLE = 'SehrLangerUnunterbrochenerSeitentitelOhneLeerzeichenZumTestenDesLinkDialogsAufDemHandy';
 
 const evidenceDir = path.join(run.evidence, 'phone-editing');
 fs.mkdirSync(evidenceDir, { recursive: true });
 const wait = { timeout: 15000 };
 
-// Extend the disposable fixture with an image block, a post type, and organization opening hours.
+// Surgically extend the disposable fixture without removing anything other journeys rely on
+// (keeps `menus: { main: 'Hauptmenü' },`, `</main></body>`, and all existing blocks intact).
 async function prepareFixture() {
   const themePath = path.join(run.site, 'theme/index.js');
   const existing = await fsp.readFile(themePath, 'utf8');
-  if (existing.includes('fields.organization')) return;
+  if (existing.includes('/* phone-editing */')) return;
   await fsp.mkdir(path.join(run.site, 'content/aktuelles'), { recursive: true });
   await fsp.writeFile(path.join(run.site, 'assets/img/karte.png'), PNG_A);
-  await fsp.writeFile(themePath, `import { fields } from 'werft';
-const { string, markdown, relation, picture, date, organization } = fields;
-const menuList = (items, ctx) => ctx.html\`<ul>\${items.map((item) => ctx.html\`<li><a href="\${ctx.url(item.url)}">\${item.label}</a>\${item.items?.length ? menuList(item.items, ctx) : ''}</li>\`)}</ul>\`;
-export default {
-  staticDir: 'theme/static',
-  formFields: [string('title', 'Titel'), string('button', 'Text der Schaltfläche')],
-  settingsFields: [organization()],
-  postType: {
-    name: 'aktuelles',
-    label: 'Aktuelles',
-    singular: 'Beitrag',
-    date: 'date',
-    fields: [string('title', 'Titel'), date('date', 'Datum'), markdown('body', 'Text')],
-  },
-  blocks: {
-    text: { label: 'Text', fields: [string('heading', 'Überschrift'), markdown('body', 'Text')], render: (s, ctx) => ctx.html\`<section class="text"><h2>\${s.heading}</h2>\${ctx.md(s.body)}</section>\` },
-    hero: { label: 'Bild', fields: [picture('image', 'Bild')], render: (s, ctx) => ctx.html\`<section class="hero">\${s.image?.src ? ctx.img(s.image) : ''}</section>\` },
-    download: {
-      label: 'Download', fields: [fields.file('file', 'Dokument', { accept: '.pdf' })],
-      render: (s, ctx) => {
-        const file = ctx.file(s.file);
-        return file ? ctx.html\`<section><a href="\${file.src}" download>\${file.title}</a></section>\` : ctx.html\`\`;
-      },
-    },
-    form: {
-      label: 'Formular', fields: [relation('form', 'Formular', 'forms')],
-      render: (s, ctx) => {
-        const form = ctx.form(s.form);
-        if (!form) return ctx.html\`\`;
-        return ctx.html\`<form method="post" action="/api/werft/forms/\${s.form}" aria-label="\${form.title}"><label>E-Mail <input name="email" type="email" required></label><label>Nachricht <textarea name="nachricht"></textarea></label><input name="_gotcha" tabindex="-1" autocomplete="off" hidden><input name="_redirect" type="hidden" value="/danke/"><button>\${form.button ?? 'Senden'}</button></form>\`;
-      },
-    },
-  },
-  renderPage: (page, ctx) => {
-    const org = ctx.organization();
-    const hours = org?.hours?.map((h) => \`\${h.from}\${h.to ? \`–\${h.to}\` : ''}: \${h.opens}–\${h.closes}\`).join(', ') ?? '';
-    return ctx.html\`<!doctype html><html lang="de"><head>\${ctx.head()}<link rel="stylesheet" href="\${ctx.url('style.css')}"></head><body><nav>\${menuList(ctx.menu('main').items, ctx)}</nav><main><h1>\${page.title}</h1>\${ctx.blocks(page.sections)}</main>\${hours ? ctx.html\`<footer>\${hours}</footer>\` : ''}</body></html>\`;
-  },
-  menus: { main: 'Hauptmenü' },
-};
-`);
-  await fsp.writeFile(path.join(run.site, 'content/pages/index.json'), JSON.stringify({
-    title: 'Start',
+  let next = existing;
+  if (!next.includes("fields.organization")) {
+    next = next.replace(
+      "  formFields: [",
+      "  /* phone-editing */\n  settingsFields: [fields.organization()],\n  postType: { name: 'aktuelles', label: 'Aktuelles', singular: 'Beitrag', date: 'date', fields: [string('title', 'Titel'), fields.date('date', 'Datum'), markdown('body', 'Text')] },\n  formFields: [",
+    );
+  }
+  next = next.replace(
+    "text: { label: 'Text', fields: [string('heading', 'Überschrift'), markdown('body', 'Text')],",
+    "text: { label: 'Text', fields: [string('heading', 'Überschrift', { maxLength: 80 }), markdown('body', 'Text')],",
+  );
+  next = next.replace(
+    "  blocks: {\n",
+    "  blocks: {\n    hero: { label: 'Bild', fields: [fields.picture('image', 'Bild')], render: (s, ctx) => ctx.html`<section class=\"hero\">${s.image?.src ? ctx.img(s.image) : ''}</section>` },\n",
+  );
+  // Render organization hours inside <main> while keeping `</main></body>` verbatim for other journeys.
+  next = next.replace(
+    "${ctx.blocks(page.sections)}</main>",
+    "${ctx.blocks(page.sections)}${ctx.organization()?.hours?.length ? ctx.html`<section class=\"hours\">${ctx.organization().hours.map((h) => `${h.from}${h.to ? `–${h.to}` : ''}: ${h.opens}–${h.closes}`).join(', ')}</section>` : ''}</main>",
+  );
+  await fsp.writeFile(themePath, next);
+
+  const indexPath = path.join(run.site, 'content/pages/index.json');
+  const indexData = JSON.parse(await fsp.readFile(indexPath, 'utf8'));
+  if (!indexData.sections.some((s) => s.type === 'hero')) {
+    indexData.sections.push({ type: 'hero', image: { src: 'assets/img/karte.png', alt: 'Tageskarte' } });
+    await fsp.writeFile(indexPath, `${JSON.stringify(indexData, null, 2)}\n`);
+  }
+  await fsp.writeFile(path.join(run.site, 'content/pages/langer-titel.json'), `${JSON.stringify({
+    title: LONG_UNBROKEN_TITLE,
     status: 'published',
-    sections: [
-      { type: 'text', heading: 'Willkommen', body: 'Das ist die **Startseite**.' },
-      { type: 'hero', image: { src: 'assets/img/karte.png', alt: 'Tageskarte' } },
-    ],
-  }, null, 2) + '\n');
-  await fsp.writeFile(path.join(run.site, 'content/aktuelles/erster-beitrag.json'), JSON.stringify({
+    sections: [],
+  }, null, 2)}\n`);
+  await fsp.writeFile(path.join(run.site, 'content/aktuelles/erster-beitrag.json'), `${JSON.stringify({
     title: 'Erster Beitrag',
     status: 'published',
     date: '2026-11-01',
     body: 'Hallo Welt.',
-  }, null, 2) + '\n');
+  }, null, 2)}\n`);
   const siteSettingsPath = path.join(run.site, 'content/settings/site.json');
   const siteSettings = JSON.parse(await fsp.readFile(siteSettingsPath, 'utf8'));
   siteSettings.organization = {
@@ -94,10 +89,9 @@ export default {
     hours: [{ from: 'Mo', to: 'Fr', opens: '09:00', closes: '18:00' }],
     special_hours: [],
   };
-  await fsp.writeFile(siteSettingsPath, JSON.stringify(siteSettings, null, 2) + '\n');
+  await fsp.writeFile(siteSettingsPath, `${JSON.stringify(siteSettings, null, 2)}\n`);
   git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'add', '-A');
-  git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-q', '-m', 'Add image, posts and opening hours for phone verification');
-  // Wait for werft dev to rebuild with the new theme/content.
+  git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-q', '-m', 'Extend fixture for phone verification');
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
     const html = await (await fetch(`${run.url}/`)).text();
@@ -106,13 +100,14 @@ export default {
   }
 }
 
-async function measureScreen(page, label, { checkTouchTargets = false } = {}) {
-  const m = await page.evaluate((doTouch) => {
+async function measureScreen(page, label, { checkTouchTargets = false, extraSelectors = [] } = {}) {
+  const m = await page.evaluate(({ doTouch, extra }) => {
     const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
-    const containers = ['#ve-side', '#ve-form', '#ve-top', '#ve-visual-desktop']
+    const selectors = ['#ve-side', '#ve-form', '#ve-top', '#ve-visual-desktop', ...extra];
+    const containers = selectors
       .map((sel) => document.querySelector(sel))
       .filter((el) => el && el.offsetParent !== null)
-      .map((el) => ({ id: el.id, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, overflow: el.scrollWidth - el.clientWidth }));
+      .map((el) => ({ id: el.id || el.className, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, overflow: el.scrollWidth - el.clientWidth }));
     let smallTargets = [];
     if (doTouch) {
       const els = [...document.querySelectorAll('button, a[href], summary, label.ve-upload, input:not([type=file]):not([type=checkbox]):not([type=radio]), select, textarea')];
@@ -132,17 +127,26 @@ async function measureScreen(page, label, { checkTouchTargets = false } = {}) {
         }
       }
     }
+    const top = document.querySelector('#ve-top');
+    const topVisible = top && top.offsetParent !== null;
     return {
       innerWidth: window.innerWidth,
       scrollWidth: document.documentElement.scrollWidth,
+      scrollY: window.scrollY,
+      appScrollTop: document.querySelector('#ve-app')?.scrollTop ?? 0,
+      topY: topVisible ? Math.round(top.getBoundingClientRect().y) : null,
       docOverflow,
       containers,
       smallTargets,
     };
-  }, checkTouchTargets);
+  }, { doTouch: checkTouchTargets, extra: extraSelectors });
   expect(m.scrollWidth <= m.innerWidth, `${label}: horizontal scroll (${m.scrollWidth} > ${m.innerWidth})`);
+  if (checkTouchTargets && !label.endsWith('/signin')) {
+    expect(m.scrollY === 0 && m.appScrollTop === 0, `${label}: outer scroll shifted (scrollY=${m.scrollY}, appScrollTop=${m.appScrollTop})`);
+    expect(m.topY === null || m.topY === 0, `${label}: #ve-top shifted off top (y=${m.topY})`);
+  }
   for (const c of m.containers) {
-    expect(c.scrollWidth <= c.clientWidth + 1, `${label}: #${c.id} overflows (${c.scrollWidth} > ${c.clientWidth})`);
+    expect(c.scrollWidth <= c.clientWidth + 1, `${label}: ${c.id} overflows (${c.scrollWidth} > ${c.clientWidth})`);
   }
   if (checkTouchTargets) {
     expect(m.smallTargets.length === 0, `${label}: touch targets below 44px: ${JSON.stringify(m.smallTargets)}`);
@@ -170,6 +174,9 @@ async function runPhoneSuite(engineName, browser) {
   const measurements = [];
   const taps = {};
   let stepNo = 0;
+  let tapCount = 0;
+  const resetTaps = () => { tapCount = 0; };
+  const tap = async (locator) => { tapCount++; await locator.tap(); };
   const snap = async (name, opts) => {
     const file = `${String(++stepNo).padStart(2, '0')}-${name}`;
     const m = await measureScreen(page, `${engineName}/${name}`, opts);
@@ -206,22 +213,43 @@ async function runPhoneSuite(engineName, browser) {
     expect(await page.locator('#ve-main').isHidden(), `${engineName}: #ve-main should be hidden on start list`);
     await snap('start-list', { checkTouchTargets: true });
 
-    // Task 1: Change a text on a page (<= 2 taps from start)
-    // Tap 1: Start page; Tap 2: Text section
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).tap();
+    // Task 1: Change a text on a page (counted taps from start until editable textbox is visible)
+    resetTaps();
+    await tap(page.getByRole('navigation').getByRole('button', { name: /^Start/ }));
     await page.getByRole('heading', { name: 'Start', level: 1 }).waitFor(wait);
     expect(await page.locator('#ve-side').isHidden(), `${engineName}: #ve-side should be hidden while editing`);
     await snap('page-form', { checkTouchTargets: true });
 
-    await page.getByRole('group', { name: 'Abschnitte' }).locator('summary').filter({ hasText: 'Text' }).first().tap();
+    await tap(page.getByRole('group', { name: 'Abschnitte' }).locator('summary').filter({ hasText: 'Text' }).first());
     const headingInput = page.getByRole('textbox', { name: 'Überschrift' });
     await headingInput.waitFor({ state: 'visible', timeout: 10000 });
-    taps.changeText = 2;
+    taps.changeText = tapCount;
+    expect(taps.changeText <= 2, `${engineName}: changeText took ${taps.changeText} taps (expected <= 2)`);
+
+    // Blocked save (field limit > 80 chars) must keep the toolbar visible at y=0 (no document scroll)
+    await headingInput.fill('X'.repeat(90));
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
+    await page.getByRole('status').filter({ hasText: 'Nicht gespeichert' }).waitFor(wait);
+    const topBoxAfterBlocked = await page.locator('#ve-top').boundingBox();
+    const docScrollAfterBlocked = await page.evaluate(() => ({ scrollY: window.scrollY, appScrollTop: document.querySelector('#ve-app').scrollTop }));
+    expect(Math.round(topBoxAfterBlocked.y) === 0 && docScrollAfterBlocked.scrollY === 0 && docScrollAfterBlocked.appScrollTop === 0,
+      `${engineName}: blocked save shifted toolbar: top.y=${topBoxAfterBlocked.y}, scroll=${JSON.stringify(docScrollAfterBlocked)}`);
+
     const newHeading = `Tagesgericht ${stamp}`;
     await headingInput.fill(newHeading);
     await snap('page-text-edited', { checkTouchTargets: true });
 
-    // Check Preview behind "Vorschau" button
+    // Link dialog with a long unbroken page title must not scroll sideways at 390 px
+    const rich = page.locator('#ve-form .ve-rich').first();
+    await rich.click();
+    await page.locator('#ve-form .ve-format button', { hasText: 'Link' }).first().tap();
+    await page.locator('#ve-link[open]').waitFor(wait);
+    await page.locator('#ve-link .ve-link-target', { hasText: LONG_UNBROKEN_TITLE }).waitFor(wait);
+    await snap('link-dialog-long-title', { checkTouchTargets: true, extraSelectors: ['#ve-link', '#ve-link .ve-link-list'] });
+    await page.locator('#ve-link header button').tap();
+    await page.locator('#ve-link[open]').waitFor({ state: 'hidden', timeout: 10000 });
+
+    // Preview behind "Vorschau" button
     await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Vorschau' }).tap();
     await page.locator('#ve-stage').waitFor({ state: 'visible', timeout: 10000 });
     await page.frameLocator('#ve-frame').getByRole('heading', { name: newHeading }).waitFor(wait);
@@ -231,34 +259,43 @@ async function runPhoneSuite(engineName, browser) {
     await saveAndWait();
     expect(JSON.parse(git('show', 'HEAD:content/pages/index.json')).sections[0].heading === newHeading, `${engineName}: heading not saved`);
 
-    // Task 3: Replace an image (from start: Tap 1 Start, Tap 2 Bild section -> Bild ändern + camera capture)
+    // Task 3: Replace an image on a page (counted taps from start until editable camera upload control is visible)
     await backToList();
-    await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).tap();
-    await page.getByRole('group', { name: 'Abschnitte' }).locator('summary').filter({ hasText: 'Bild' }).first().tap();
-    const changeImgBtn = page.getByRole('button', { name: 'Bild ändern' });
-    await changeImgBtn.waitFor({ state: 'visible', timeout: 10000 });
-    taps.replaceImageOnPage = 2;
-    await changeImgBtn.tap();
-    await page.locator('#ve-media[open]').waitFor(wait);
-    const cameraInput = page.locator('#ve-media .ve-camera input[type="file"]');
-    expect(await page.locator('#ve-media .ve-camera').isVisible(), `${engineName}: camera upload button should be visible on phone`);
-    expect(await cameraInput.getAttribute('capture') === 'environment', `${engineName}: capture="environment" missing`);
-    expect(await cameraInput.getAttribute('accept') === 'image/*', `${engineName}: accept="image/*" missing`);
-    await snap('media-dialog-camera', { checkTouchTargets: true });
+    resetTaps();
+    await tap(page.getByRole('navigation').getByRole('button', { name: /^Start/ }));
+    await tap(page.getByRole('group', { name: 'Abschnitte' }).locator('summary').filter({ hasText: 'Bild' }).first());
+    const directCamera = page.getByRole('group', { name: 'Abschnitte' }).locator('.ve-image-field .ve-camera').first();
+    const directCameraInput = directCamera.locator('input[type="file"]');
+    await directCamera.waitFor({ state: 'visible', timeout: 10000 });
+    taps.replaceImageOnPage = tapCount;
+    expect(taps.replaceImageOnPage <= 2, `${engineName}: replaceImageOnPage took ${taps.replaceImageOnPage} taps (expected <= 2)`);
+    expect(await directCameraInput.getAttribute('capture') === 'environment', `${engineName}: direct field capture="environment" missing`);
+    expect(await directCameraInput.getAttribute('accept') === 'image/*', `${engineName}: direct field accept="image/*" missing`);
     const photoPath = path.join(dir, `foto-${stamp}.png`);
     await fsp.writeFile(photoPath, PNG_B);
-    await cameraInput.setInputFiles(photoPath);
-    await page.locator('#ve-media[open]').waitFor({ state: 'hidden', timeout: 10000 });
+    await directCameraInput.setInputFiles(photoPath);
     await saveAndWait();
     const savedIndex = JSON.parse(git('show', 'HEAD:content/pages/index.json'));
     expect(savedIndex.sections[1].image.src.includes(`foto-${stamp}`), `${engineName}: camera photo not saved in page: ${savedIndex.sections[1].image.src}`);
 
-    // Task 2: Add a post (from start: Tap 1 Aktuelles summary, Tap 2 + Beitrag anlegen)
+    // Also verify the image picker dialog offers both gallery upload and camera capture
+    await page.getByRole('button', { name: 'Bild ändern' }).tap();
+    await page.locator('#ve-media[open]').waitFor(wait);
+    expect(await page.locator('#ve-media .ve-camera').isVisible(), `${engineName}: modal camera upload button should be visible`);
+    expect(await page.locator('#ve-media .ve-camera input[type="file"]').getAttribute('capture') === 'environment', `${engineName}: modal capture="environment" missing`);
+    await snap('media-dialog-camera', { checkTouchTargets: true });
+    await page.locator('#ve-media .ve-cancel').tap();
+    await page.locator('#ve-media[open]').waitFor({ state: 'hidden', timeout: 10000 });
+
+    // Task 2: Add a post (counted taps from start until title prompt input is visible)
     await backToList();
-    await page.getByRole('navigation').locator('summary').filter({ hasText: /^Aktuelles/ }).tap();
-    await page.getByRole('navigation').getByRole('button', { name: '+ Beitrag anlegen' }).tap();
+    resetTaps();
+    await tap(page.getByRole('navigation').locator('summary').filter({ hasText: /^Aktuelles/ }));
+    await tap(page.getByRole('navigation').getByRole('button', { name: '+ Beitrag anlegen' }));
     await page.locator('#ve-prompt[open]').waitFor(wait);
-    taps.addPost = 2;
+    await page.locator('#ve-prompt input').waitFor({ state: 'visible', timeout: 10000 });
+    taps.addPost = tapCount;
+    expect(taps.addPost <= 2, `${engineName}: addPost took ${taps.addPost} taps (expected <= 2)`);
     await snap('new-post-dialog', { checkTouchTargets: true });
     const postTitle = `Sonderaktion ${stamp}`;
     await page.locator('#ve-prompt input').fill(postTitle);
@@ -269,17 +306,17 @@ async function runPhoneSuite(engineName, browser) {
     const slug = postTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     expect(JSON.parse(git('show', `HEAD:content/aktuelles/${slug}.json`)).title === postTitle, `${engineName}: new post not saved`);
 
-    // Task 4: Change opening hours (from start: Tap 1 Website-Einstellungen, Tap 2 Firma, Adresse und Öffnungszeiten)
+    // Task 4: Change opening hours (counted taps from start until editable hours input is visible)
     await backToList();
-    await page.getByRole('navigation').getByRole('button', { name: /^Website-Einstellungen/ }).tap();
+    resetTaps();
+    await tap(page.getByRole('navigation').getByRole('button', { name: /^Website-Einstellungen/ }));
     await page.getByRole('heading', { name: 'Website-Einstellungen', level: 1 }).waitFor(wait);
-    await page.locator('#ve-form summary').filter({ hasText: 'Firma, Adresse und Öffnungszeiten' }).tap();
+    await tap(page.locator('#ve-form summary').filter({ hasText: 'Firma, Adresse und Öffnungszeiten' }));
     const hoursGroup = page.getByRole('group', { name: 'Öffnungszeiten', exact: true });
-    await hoursGroup.waitFor({ state: 'visible', timeout: 10000 });
-    taps.changeOpeningHours = 2;
-    await snap('opening-hours-section', { checkTouchTargets: true });
-    await hoursGroup.locator('summary').first().tap();
     const closesInput = hoursGroup.getByLabel('Schließt um').first();
+    await closesInput.waitFor({ state: 'visible', timeout: 10000 });
+    taps.changeOpeningHours = tapCount;
+    expect(taps.changeOpeningHours <= 2, `${engineName}: changeOpeningHours took ${taps.changeOpeningHours} taps (expected <= 2)`);
     const newCloses = engineName === 'webkit' ? '19:30' : '19:00';
     await closesInput.fill(newCloses);
     await snap('opening-hours-edited', { checkTouchTargets: true });
@@ -287,20 +324,36 @@ async function runPhoneSuite(engineName, browser) {
     const savedSettings = JSON.parse(git('show', 'HEAD:content/settings/site.json'));
     expect(savedSettings.organization.hours[0].closes === newCloses, `${engineName}: opening hours not saved`);
 
-    // On-page view ("Auf der Seite") stays desktop-only and says so in plain German
+    // On-page view ("Auf der Seite") stays desktop-only; returning to Inhalte hides settings gears
+    // and routes adding a post to the form view (never opening the desktop side panel).
     await backToList();
     await page.getByRole('button', { name: 'Auf der Seite' }).tap();
     await page.locator('#ve-visual-desktop').waitFor({ state: 'visible', timeout: 10000 });
     const noticeText = await page.locator('#ve-visual-desktop').textContent();
     expect(noticeText.includes('größeren Bildschirmen') && noticeText.includes('Formular'), `${engineName}: missing desktop-only message`);
     await snap('visual-desktop-only', { checkTouchTargets: true });
-    await page.getByRole('button', { name: 'Im Formular bearbeiten' }).tap();
-    await page.locator('#ve-form').waitFor({ state: 'visible', timeout: 10000 });
 
-    // Also check "Bilder und Dateien" (media library) on phone
     await backToList();
-    await page.getByRole('navigation').getByRole('button', { name: /^Bilder und Dateien/ }).tap();
+    expect(await page.locator('#ve-pages .ve-icon').count() === 0, `${engineName}: desktop settings gears should stay hidden on phone`);
+    const postsSummary = page.getByRole('navigation').locator('summary').filter({ hasText: /^Aktuelles/ });
+    if (!(await postsSummary.locator('..').evaluate((d) => d.open))) await postsSummary.tap();
+    await page.getByRole('navigation').getByRole('button', { name: '+ Beitrag anlegen' }).tap();
+    await page.locator('#ve-prompt[open]').waitFor(wait);
+    const postFromVisual = `Aus-Ansicht ${stamp}`;
+    await page.locator('#ve-prompt input').fill(postFromVisual);
+    await page.locator('#ve-prompt button[value="ok"]').tap();
+    await page.getByRole('heading', { name: postFromVisual, level: 1 }).waitFor(wait);
+    expect(await page.locator('#ve-panel').isHidden(), `${engineName}: desktop side panel opened on phone after creating post from visual view`);
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: /Rückgängig/ }).tap();
+
+    // Also verify "Bilder und Dateien" (media library) reaches Ersetzen / Foto aufnehmen in 1 tap
+    await backToList();
+    resetTaps();
+    await tap(page.getByRole('navigation').getByRole('button', { name: /^Bilder und Dateien/ }));
     await page.getByRole('heading', { name: 'Bilder und Dateien', level: 1 }).waitFor(wait);
+    await page.locator('#ve-form .ve-library .ve-upload').first().waitFor({ state: 'visible', timeout: 10000 });
+    taps.replaceImageInLibrary = tapCount;
+    expect(taps.replaceImageInLibrary <= 2, `${engineName}: replaceImageInLibrary took ${taps.replaceImageInLibrary} taps`);
     expect(await page.locator('#ve-form .ve-camera input[capture="environment"]').count() === 1, `${engineName}: media library missing camera upload`);
     await snap('media-library', { checkTouchTargets: true });
 
@@ -328,7 +381,6 @@ async function runDesktopCheck(browser) {
     await page.getByRole('button', { name: 'Anmelden' }).click();
     await page.locator('#ve-app:not([hidden])').waitFor(wait);
 
-    // Desktop starts with sidebar (248px), form, and live preview side by side.
     const sideBox = await page.locator('#ve-side').boundingBox();
     expect(Math.round(sideBox.width) === 248, `desktop sidebar width expected 248, got ${sideBox.width}`);
     expect(await page.locator('#ve-form').isVisible(), 'desktop form should be visible');
@@ -338,8 +390,18 @@ async function runDesktopCheck(browser) {
     const mForm = await measureScreen(page, 'desktop-1440/form');
     await page.screenshot({ path: path.join(dir, '01-desktop-form.png') });
 
-    // Image picker on desktop does NOT show phone camera button.
+    // Resizing across 700 px preserves the user's desktop preview toggle.
+    await page.getByRole('button', { name: 'Vorschau ausblenden' }).click();
+    expect(await page.locator('#ve-stage').isHidden(), 'desktop preview should hide on toggle');
+    await page.setViewportSize({ width: 500, height: 844 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(await page.locator('#ve-stage').isHidden(), 'desktop hidden preview should stay hidden after crossing 700 px');
+    await page.getByRole('button', { name: 'Vorschau zeigen' }).click();
+    expect(await page.locator('#ve-stage').isVisible(), 'desktop preview should show again');
+
+    // Image field and picker on desktop hide phone camera buttons.
     await page.getByRole('group', { name: 'Abschnitte' }).locator('summary').filter({ hasText: 'Bild' }).first().click();
+    expect(await page.getByRole('group', { name: 'Abschnitte' }).locator('.ve-camera').first().isHidden(), 'desktop image field should hide camera button');
     await page.getByRole('button', { name: 'Bild ändern' }).click();
     await page.locator('#ve-media[open]').waitFor(wait);
     expect(await page.locator('#ve-media .ve-camera').isHidden(), 'desktop media dialog should hide camera button');
@@ -362,33 +424,51 @@ async function runDesktopCheck(browser) {
 }
 
 await prepareFixture();
-const summary = { run: run.id, rev: run.rev, url: run.url, chromium: null, webkit: null, desktop: null };
+const summaryPath = path.join(evidenceDir, 'summary.json');
+const existingSummary = fs.existsSync(summaryPath) ? JSON.parse(fs.readFileSync(summaryPath, 'utf8')) : {};
+const summary = { ...existingSummary, run: run.id, rev: run.rev, url: run.url };
 
-const executablePath = process.env.WERFT_VERIFY_CHROMIUM ?? which('chromium') ?? which('google-chrome') ?? undefined;
-const chromiumBrowser = await chromium.launch({ executablePath, headless: true });
-try {
-  summary.chromium = await runPhoneSuite('chromium', chromiumBrowser);
-  summary.desktop = await runDesktopCheck(chromiumBrowser);
-} finally {
-  await chromiumBrowser.close();
-}
-
-// Try WebKit as the Safari stand-in if Playwright's WebKit binary is installed on this machine.
-try {
-  const webkitBrowser = await webkit.launch({ headless: true });
+if (engineArg === 'all' || engineArg === 'chromium') {
+  const executablePath = process.env.WERFT_VERIFY_CHROMIUM ?? which('chromium') ?? which('google-chrome') ?? undefined;
+  let chromiumBrowser;
   try {
-    summary.webkit = await runPhoneSuite('webkit', webkitBrowser);
-  } finally {
-    await webkitBrowser.close();
+    chromiumBrowser = await chromium.launch({ executablePath, headless: true });
+  } catch (error) {
+    summary.chromium = { ok: false, skipped: true, reason: String(error.message ?? error).split('\n')[0] };
+    process.exitCode = 3;
   }
-} catch (error) {
-  summary.webkit = { ok: false, skipped: true, reason: String(error.message ?? error).split('\n')[0] };
+  if (chromiumBrowser) {
+    try {
+      summary.chromium = await runPhoneSuite('chromium', chromiumBrowser);
+      summary.desktop = await runDesktopCheck(chromiumBrowser);
+    } finally {
+      await chromiumBrowser.close();
+    }
+  }
 }
 
-fs.writeFileSync(path.join(evidenceDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
+if (engineArg === 'all' || engineArg === 'webkit') {
+  let webkitBrowser;
+  try {
+    webkitBrowser = await webkit.launch({ headless: true });
+  } catch (error) {
+    // Missing WebKit binary/libraries -> exit 3 (not verified); never catch suite assertion failures.
+    summary.webkit = { ok: false, skipped: true, reason: String(error.message ?? error).split('\n')[0] };
+    process.exitCode = 3;
+  }
+  if (webkitBrowser) {
+    try {
+      summary.webkit = await runPhoneSuite('webkit', webkitBrowser);
+    } finally {
+      await webkitBrowser.close();
+    }
+  }
+}
+
+fs.writeFileSync(summaryPath, `${JSON.stringify(summary, null, 2)}\n`);
 console.log(JSON.stringify({
   evidence: evidenceDir,
-  chromium: { ok: summary.chromium.ok, taps: summary.chromium.taps, screensChecked: summary.chromium.screensChecked },
-  webkit: summary.webkit.skipped ? { skipped: true, reason: summary.webkit.reason } : { ok: summary.webkit.ok, taps: summary.webkit.taps, screensChecked: summary.webkit.screensChecked },
-  desktop: { ok: summary.desktop.ok, sidebarWidth: summary.desktop.sidebarWidth },
+  ...(summary.chromium && { chromium: summary.chromium.skipped ? { skipped: true, reason: summary.chromium.reason } : { ok: summary.chromium.ok, taps: summary.chromium.taps, screensChecked: summary.chromium.screensChecked } }),
+  ...(summary.webkit && { webkit: summary.webkit.skipped ? { skipped: true, reason: summary.webkit.reason } : { ok: summary.webkit.ok, taps: summary.webkit.taps, screensChecked: summary.webkit.screensChecked } }),
+  ...(summary.desktop && { desktop: { ok: summary.desktop.ok, sidebarWidth: summary.desktop.sidebarWidth } }),
 }, null, 2));

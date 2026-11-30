@@ -1,7 +1,7 @@
-// Phone layout decisions shared by the editor (admin/editor.js) and tested in Node:
-// below PHONE_BREAKPOINT pixels the sidebar is a full-screen list, the form view is a single
-// column with the preview behind a button, the on-page view stays desktop-only, and image pickers
-// offer the camera.
+// Phone layout decisions shared by the editor (admin/editor.js, admin/visual-form.js) and tested
+// in Node: below PHONE_BREAKPOINT pixels the sidebar is a full-screen list, the form view is a
+// single column with the preview behind a button, the on-page view stays desktop-only, and image
+// fields and pickers offer the camera.
 
 export const PHONE_BREAKPOINT = 700;
 
@@ -13,10 +13,12 @@ export const isPhoneViewport = (width) => Number(width) <= PHONE_BREAKPOINT;
 export function initialPhoneState({ width, hashOpen = null, hashView = null, savedView = null }) {
   const phone = isPhoneViewport(width);
   if (!phone) {
+    const showPreview = Number(width) >= 1200;
     return {
       view: ['visual', 'form'].includes(hashView) ? hashView : savedView === 'visual' ? 'visual' : 'form',
       phoneScreen: 'edit',
-      showPreview: Number(width) >= 1200,
+      showPreview,
+      desktopPreview: showPreview,
     };
   }
   const view = hashView === 'visual' ? 'visual' : 'form';
@@ -24,7 +26,14 @@ export function initialPhoneState({ width, hashOpen = null, hashView = null, sav
     view,
     phoneScreen: hashOpen || view === 'visual' ? 'edit' : 'list',
     showPreview: false,
+    desktopPreview: null,
   };
+}
+
+// Preserves the desktop preview toggle when resizing across the phone breakpoint.
+export function transitionViewport({ toPhone, width, showPreview, desktopPreview }) {
+  if (toPhone) return { showPreview: false, desktopPreview: showPreview };
+  return { showPreview: desktopPreview ?? (Number(width) >= 1200), desktopPreview };
 }
 
 // Dimensions for the live preview frame: 1200px scaled to fit beside the form on desktop,
@@ -40,3 +49,10 @@ export const desktopOnlyVisual = ({ phone, view }) => Boolean(phone && view === 
 
 export const cameraUploadAvailable = ({ image, canMedia, accept }) =>
   Boolean(image && canMedia && Array.isArray(accept) && accept.length > 0);
+
+// On a phone, non-typed lists inside a collapsed group (such as opening hours inside organization
+// details) open their first entries so tapping the group reaches editable inputs in two taps.
+export function autoOpenListCount({ phone, inCollapsed, typed, count }) {
+  if (!phone || !inCollapsed || typed || !(count > 0)) return 0;
+  return count <= 3 ? count : 1;
+}

@@ -26,7 +26,7 @@ import { chooseLink } from './link-dialog.js';
 import { entryTargets, NEW_WINDOW, isWebLink } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from './limits.js';
-import { PHONE_BREAKPOINT, initialPhoneState, previewMetrics, desktopOnlyVisual, cameraUploadAvailable } from './phone.js';
+import { PHONE_BREAKPOINT, initialPhoneState, transitionViewport, previewMetrics, desktopOnlyVisual, cameraUploadAvailable } from './phone.js';
 
 const REPO = '/api/v1/repos/werft/site';
 const { site, theme, base } = await loadSite();
@@ -269,6 +269,7 @@ let view = initial.view;
 let phoneScreen = initial.phoneScreen;
 let selection = pageSource();
 let showPreview = initial.showPreview;
+let desktopPreview = initial.desktopPreview;
 let editing = false;
 let locked = true;
 let device = 'desktop';
@@ -827,6 +828,19 @@ const isPatternExpired = (slug) => {
 // source: the entry the form edits, for the link dialog.
 const formContext = (onChange, source) => ({
   onChange, pickImage, pickFile, pickLink: (current, options) => pickLink(current, { ...options, source }), mediaURL, isPatternExpired, embeds: theme.embeds,
+  phone: isPhone(),
+  uploadImage: can('media') ? async (file, current) => {
+    const accept = mediaAccept('image/*');
+    try {
+      if (!accept.some((suffix) => file.name.toLowerCase().endsWith(suffix))) throw new Error(t('upload.type'));
+      const { path, note } = await upload(file);
+      if (note) toast(note, false, true);
+      return current && !current.startsWith('/') ? path : `${base}${path}`;
+    } catch (error) {
+      toast(t('images.uploadFailed', { message: error.message }), true);
+      return null;
+    }
+  } : null,
   suggest: (field) => (field.name === 'url' ? slugsIn('pages').map((slug) => ({ value: `${slug}.html`, label: titleOf('pages', slug) })) : []),
   choices: (name) => slugsIn(name).map((slug) => ({ label: titleOf(name, slug), value: slug })),
   // A new entry of a list with several kinds: a section from the picker with examples. Other such
@@ -1334,7 +1348,7 @@ function drawBar() {
   const right = el('div', { className: 've-top-right' });
   if (view === 'form') {
     if (hasPreview()) {
-      const toggle = button(showPreview ? t('preview.hide') : t('preview.show'), null, () => { showPreview = !showPreview; layout(); drawBar(); }, `ve-tool${showPreview ? ' ve-on' : ''}`);
+      const toggle = button(showPreview ? t('preview.hide') : t('preview.show'), null, () => { showPreview = !showPreview; desktopPreview = showPreview; layout(); drawBar(); }, `ve-tool${showPreview ? ' ve-on' : ''}`);
       toggle.setAttribute('aria-pressed', String(showPreview));
       right.append(toggle);
     }
@@ -1639,8 +1653,12 @@ $('#ve-stage').addEventListener('mouseleave', () => { hover = {}; paint(); });
 // ---- Sidebar: everything that can be opened, the same in both views ----
 function openPage(slug) {
   current = slug;
+  if (isPhone()) {
+    phoneScreen = 'edit';
+    showPreview = false;
+    if (view === 'visual') return setView('form', `page:${slug}`);
+  }
   if (view === 'form') selection = `page:${slug}`;
-  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
   selected = null;
   closePanel();
   win.scrollTo(0, 0);
@@ -1716,12 +1734,10 @@ function updatePreviewScale() {
 }
 new ResizeObserver(updatePreviewScale).observe(stage);
 phoneQuery.addEventListener('change', () => {
-  if (isPhone()) {
-    showPreview = false;
-    closePanel();
-  } else {
-    showPreview = innerWidth >= 1200;
-  }
+  const next = transitionViewport({ toPhone: isPhone(), width: innerWidth, showPreview, desktopPreview });
+  showPreview = next.showPreview;
+  desktopPreview = next.desktopPreview;
+  if (isPhone()) closePanel();
   layout();
   drawBar();
   drawPages();
@@ -1773,7 +1789,7 @@ function drawPages() {
     if (sub || edited) openButton.append(el('small', {}, sub, edited ? el('b', { className: 've-edited' }, `${sub ? ' · ' : ''}${t('changed')}`) : null));
     if (isCurrent) openButton.setAttribute('aria-current', 'page');
     row.append(openButton);
-    if (onSettings && view === 'visual') row.append(button('⚙', t('settingsOf', { name: label }), onSettings, 've-icon'));
+    if (onSettings && view === 'visual' && !isPhone()) row.append(button('⚙', t('settingsOf', { name: label }), onSettings, 've-icon'));
     return row;
   };
   const group = (title, ...children) => el('section', { className: 've-group' }, el('h2', {}, title), ...children);
@@ -2103,7 +2119,7 @@ async function newEntry(kind) {
 
 function openPost(slug, type = postTypes[0].name) {
   const source = `${postKind(type)}:${slug}`;
-  if (view === 'form') { open(source); return; }
+  if (view === 'form' || isPhone()) { open(source); return; }
   const postType = typeOfKind(postKind(type));
   // The page that lists the posts stays in view beside the post's details.
   const listing = postType.previewPage;
