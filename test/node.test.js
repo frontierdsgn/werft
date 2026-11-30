@@ -155,7 +155,7 @@ test('scheduled builds run on IPv6 and wildcard binds', async (t) => {
     write(file, JSON.stringify({ title: slug, status: 'published', publish_date: new Date(publish).toISOString() }));
     git('add', file);
     git('-c', 'user.name=T', '-c', 'user.email=t@test', 'commit', '--quiet', '-m', slug);
-    const instance = await serve({ dir: root, out: slug, port: 0, host, tickMinutes: 0.001, secret: 'x'.repeat(32), log: () => {} });
+    const instance = await serve({ dir: root, out: slug, port: 0, host, tickMinutes: 0.005, secret: 'x'.repeat(32), log: () => {} });
     try {
       const url = `http://${loopback}:${instance.server.address().port}/${slug}/`;
       assert.equal(new URL(instance.url).hostname, host.includes(':') ? `[${host}]` : host);
