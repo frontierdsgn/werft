@@ -141,6 +141,20 @@ test('requires a base SHA for updates and content deletions', async () => {
   assert.equal((await store.storage.head('main')).sha, head);
 });
 
+test('allows a source path only on updates and requires its current SHA', async () => {
+  const token = await signIn('admin@test', 'admin-password');
+  const from_path = 'content/pages/index.json';
+  const path = 'content/pages/renamed.json';
+  const { data: [source] } = await call('/file-contents', { token, method: 'POST', body: { files: [from_path] } });
+  const save = (file) => call('/contents', { token, method: 'POST', body: { files: [{ path, from_path, content: source.content, ...file }] } });
+  for (const operation of ['create', 'delete']) assert.equal((await save({ operation })).status, 422);
+  assert.equal((await save({ operation: 'update', from_path: 'missing.json' })).status, 404);
+  assert.equal((await save({ operation: 'update' })).status, 409);
+  assert.equal((await save({ operation: 'update', sha: 'stale' })).status, 409);
+  assert.equal(store.working(from_path), Buffer.from(source.content, 'base64').toString());
+  assert.equal(store.working(path) ?? null, null);
+});
+
 test('accepts an unchanged save', async () => {
   const token = await signIn('admin@test', 'admin-password');
   const path = 'content/pages/index.json';

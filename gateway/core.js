@@ -476,18 +476,19 @@ export function createGateway(options) {
       const data = file.operation === 'delete' ? null : fromBase64(content);
       if (file.operation !== 'delete' && data === null) return error(422, `Die Dateidaten für „${path}“ sind ungültig.`);
       if (media && data.byteLength > maxMedia) return tooLarge();
-      const source = file.from_path && file.from_path !== path ? file.from_path : path;
+      if (file.from_path !== undefined && file.operation !== 'update') return error(422, t('unknownAction'));
+      const source = file.from_path === undefined ? path : file.from_path;
       if (!validPath(source)) return invalidPath(t, source);
       if (!visible(source)) return error(403, t('denied.private'));
       // Each path once per save, so no change can slip past the checks of another.
       for (const p of new Set([source, path])) { if (touched.has(p)) return error(422, `${p} appears twice.`); touched.add(p); }
       const existing = blobOf(source);
-      // A new file, or a renamed one, must not replace a file that is already there.
-      if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
       if (file.operation !== 'create') {
         if (!existing) return error(404, `${source} does not exist.`);
         if (file.sha && file.sha !== existing.sha) return error(409, t('conflict.save'));
       }
+      // A new file, or a renamed one, must not replace a file that is already there.
+      if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
       // Who added a post and whether it was published only matter to authors and contributors, and
       // each costs a storage request.
       const ownPostsOnly = ['author', 'contributor'].includes(user.role) && file.operation !== 'create' && classify(source, site) === 'post';
