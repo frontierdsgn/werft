@@ -39,14 +39,37 @@ async function copySite(source, dir, listing, signal) {
 }
 
 async function linkDependencies(source, dir) {
-  const modules = path.join(source, 'node_modules');
-  const entries = await fs.readdir(modules).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
   const local = path.join(dir, 'node_modules');
   await fs.mkdir(local);
-  // The build may write an image cache, so only link the dependencies into the copy.
-  for (const name of entries.filter((name) => name !== '.cache')) {
-    const target = path.join(modules, name);
-    await fs.symlink(target, path.join(local, name), (await fs.stat(target)).isDirectory() ? 'junction' : 'file');
+  const linked = new Set();
+  const missing = (error) => { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error; };
+  const names = async (folder) => (await fs.readdir(folder).catch(missing)) ?? [];
+
+  async function link(target, name) {
+    if (linked.has(name)) return;
+    const stat = await fs.stat(target).catch(missing);
+    if (!stat) return;
+    await fs.mkdir(path.dirname(path.join(local, name)), { recursive: true });
+    await fs.symlink(target, path.join(local, name), stat.isDirectory() ? 'junction' : 'file');
+    linked.add(name);
+  }
+
+  // Mirror the dependency search from the site to the filesystem root, nearest package first.
+  // Keep the build's writable image cache in the copy.
+  for (let folder = source; ; folder = path.dirname(folder)) {
+    if (path.basename(folder) !== 'node_modules') {
+      const modules = path.join(folder, 'node_modules');
+      for (const name of await names(modules)) {
+        if (name === '.cache') continue;
+        const target = path.join(modules, name);
+        if (name.startsWith('@')) {
+          for (const pkg of await names(target)) await link(path.join(target, pkg), path.join(name, pkg));
+        } else {
+          await link(target, name);
+        }
+      }
+    }
+    if (folder === path.dirname(folder)) break;
   }
 }
 
@@ -94,14 +117,14 @@ async function smoke(source, tmp, listing, signal) {
   const contentDir = site.contentDir ?? site.content ?? 'content';
   const forms = await receivingForms(dir, files, contentDir, siteLanguages(site));
   signal.throwIfAborted();
-  let startError;
+  let buildError;
   const dev = await serve({
     dir, port: 0, secret, dev: true, mail: 'log', out: path.join(tmp, 'build'),
-    log: (line) => { if (line.startsWith('Build failed:')) startError = line; },
+    log: (line) => { if (line.startsWith('Build failed:')) buildError = line; },
   });
   try {
     signal.throwIfAborted();
-    if (startError) throw new Error(`Start dev: ${startError}`);
+    if (buildError) throw new Error(`Start dev: ${buildError}`);
     let token;
     async function request(step, route, status, body) {
       const headers = { accept: 'application/json', 'accept-language': 'en' };
@@ -167,12 +190,14 @@ async function smoke(source, tmp, listing, signal) {
       }
       console.log(`${step}: OK`);
     }
-    console.log(`Smoke check passed (${forms.length} receiving form${forms.length === 1 ? '' : 's'}).`);
   } finally {
     const closed = dev.close();
     if (signal.aborted) dev.server.closeAllConnections();
     await closed;
   }
+  signal.throwIfAborted();
+  if (buildError) throw new Error(`Rebuild after saving the draft failed: ${buildError}`);
+  console.log(`Smoke check passed (${forms.length} receiving form${forms.length === 1 ? '' : 's'}).`);
 }
 
 const abort = new AbortController();

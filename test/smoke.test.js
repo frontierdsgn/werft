@@ -10,13 +10,14 @@ import { fileURLToPath } from 'node:url';
 
 const werft = fileURLToPath(new URL('..', import.meta.url));
 
-function fixture(t) {
+function fixture(t, { hoisted = false } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-smoke-test-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const site = path.join(tmp, 'site');
   const output = path.join(tmp, 'original-build');
-  const scratch = path.join(tmp, 'scratch');
-  fs.mkdirSync(scratch);
+  // Outside tmp, so a hoisted node_modules in tmp is not found by accident.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-smoke-scratch-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const put = (file, text) => {
     const dest = path.join(site, file);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -41,12 +42,13 @@ function fixture(t) {
   put('data/en/forms/external.json', '{"receive":true}');
   put('data/en/forms/only-english.json', '{"receive":true,"store":false,"notify":{"to":"team@example.test"}}');
   put('.werft/users.json', '{"users":[]}');
-  fs.mkdirSync(path.join(site, 'node_modules/.cache'), { recursive: true });
-  fs.symlinkSync(werft, path.join(site, 'node_modules/werft'), 'junction');
-  fs.writeFileSync(path.join(site, 'node_modules/.cache/keep'), 'unchanged');
+  const deps = path.join(hoisted ? tmp : site, 'node_modules');
+  fs.mkdirSync(path.join(deps, '.cache'), { recursive: true });
+  fs.symlinkSync(werft, path.join(deps, 'werft'), 'junction');
+  fs.writeFileSync(path.join(deps, '.cache/keep'), 'unchanged');
   fs.mkdirSync(output);
   fs.writeFileSync(path.join(output, 'keep'), 'unchanged');
-  git('init', '--quiet', '-b', 'main');
+  execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: hoisted ? tmp : site, env: gitEnv });
   git('add', '.');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--quiet', '-m', 'Fixture');
 
@@ -63,7 +65,7 @@ function fixture(t) {
     assert.equal(git('status', '--porcelain'), status);
     assert.equal(fs.readFileSync(path.join(site, '.werft/users.json'), 'utf8'), '{"users":[]}');
     assert.deepEqual(fs.readdirSync(output), ['keep']);
-    assert.deepEqual(fs.readdirSync(path.join(site, 'node_modules/.cache')), ['keep']);
+    assert.deepEqual(fs.readdirSync(path.join(deps, '.cache')), ['keep']);
     assert.deepEqual(fs.readdirSync(scratch), []);
     return result;
   }
@@ -87,7 +89,7 @@ function fixture(t) {
     return smoke(patchGateway(`if (path === ${JSON.stringify(route)}) return error(${status}, ${JSON.stringify(message)});`));
   }
 
-  return { put, smoke, refuse, patchGateway, tmp, scratch, env, args };
+  return { put, smoke, refuse, patchGateway, tmp, scratch, env, args, deps };
 }
 
 test('werft smoke signs in, saves a draft and posts every receiving form on a temporary copy', (t) => {
@@ -100,6 +102,45 @@ test('werft smoke signs in, saves a draft and posts every receiving form on a te
   for (const slug of ['contact', 'only-english', 'uncommitted']) assert.match(result.stdout, new RegExp(`Submit form ${slug}: OK`));
   assert.doesNotMatch(result.stdout, /Submit form external/);
   assert.match(result.stdout, /Smoke check passed \(3 receiving forms\)/);
+});
+
+test('werft smoke skips dangling dependency links', (t) => {
+  const site = fixture(t);
+  fs.symlinkSync(path.join(site.deps, 'missing'), path.join(site.deps, 'dangling'), 'junction');
+  const result = site.smoke();
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('werft smoke uses dependencies hoisted above the site directory', (t) => {
+  const result = fixture(t, { hoisted: true }).smoke();
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('werft smoke explains that the site needs a Git working tree', (t) => {
+  const { tmp, env, args } = fixture(t);
+  fs.mkdirSync(path.join(tmp, 'new-site'));
+  const result = spawnSync(process.execPath, [...args(werft).slice(0, -1), 'new-site'], { cwd: tmp, env, encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /needs a Git working tree/);
+  assert.doesNotMatch(result.stderr, /fatal:/);
+});
+
+test('werft smoke fails when the rebuild after saving a draft fails', (t) => {
+  const site = fixture(t);
+  site.put('theme/index.js', `
+    import { readdirSync } from 'node:fs';
+    export default { renderPage: (page, ctx) => {
+      if (readdirSync('data/pages').some((name) => name.startsWith('werft-smoke-'))) {
+        throw new Error('Cannot build after saving a draft');
+      }
+      return ctx.html\`<h1>\${page.title}</h1>\`;
+    } };
+  `);
+  const result = site.smoke();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Rebuild after saving the draft failed:.*Cannot build after saving a draft/);
+  assert.doesNotMatch(result.stdout, /Smoke check passed/);
 });
 
 test('werft smoke reports the gateway answer when sign-in fails', (t) => {
