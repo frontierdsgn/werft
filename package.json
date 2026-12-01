@@ -1,5 +1,5 @@
 {
-  "name": "@frontierdsgn/werft",
+  "name": "@phaseonebig/werft",
   "version": "0.6.0",
   "description": "Git-based, host-independent CMS: static build, theme API, editor and auth gateway.",
   "type": "module",

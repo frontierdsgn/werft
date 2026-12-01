@@ -1,7 +1,7 @@
 # release-please keeps a release pull request open from the Conventional Commits on main: the next
 # version in package.json, package-lock.json and README.md, and CHANGELOG.md. Merging it tags
 # vX.Y.Z and creates the GitHub Release; the job `npm` then publishes that tag to npm as
-# @frontierdsgn/werft with trusted publishing (OIDC, with provenance; no npm token is stored).
+# @phaseonebig/werft with trusted publishing (OIDC, with provenance; no npm token is stored).
 # A branch release/vX.Y made from the newest tag gets its own release pull request, for a patch
 # release while main holds breaking changes.
 # It signs in as a GitHub App, because a pull request opened with GITHUB_TOKEN gets no gate run.
