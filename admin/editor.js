@@ -773,7 +773,7 @@ doc.addEventListener('keydown', (event) => {
     if (section) {
       selected = sectionOf(target);
       hover = {};
-      formHandle?.reveal(['sections', selected]);
+      formHandle?.reveal(['sections', selected], { only: true });
     }
     if (image) {
       openImage(target);
@@ -866,12 +866,12 @@ doc.addEventListener('click', (event) => {
   if (isPhone()) {
     // "Vorschau" on a phone: a tapped section opens in "Inhalt".
     event.preventDefault();
-    if (index != null && onEntry) { showPreview = false; selected = index; layout(); drawBar(); formHandle?.reveal(['sections', index]); }
+    if (index != null && onEntry) { showPreview = false; selected = index; layout(); drawBar(); formHandle?.reveal(['sections', index], { only: true }); }
     return;
   }
   if (!inlineOn()) return;
   // A click within a section selects it and opens its fields in the panel.
-  if (index != null && structureOn() && selected !== index) { selected = index; formHandle?.reveal(['sections', index]); }
+  if (index != null && structureOn() && selected !== index) { selected = index; formHandle?.reveal(['sections', index], { only: true }); }
   const image = node.closest?.('[data-werft-image]');
   const field = fieldOf(node);
   const part = node.closest?.('[data-werft-part]');
@@ -884,7 +884,7 @@ doc.addEventListener('click', (event) => {
     paint();
     return;
   }
-  if (index != null && structureOn()) formHandle?.reveal(['sections', index]);
+  if (index != null && structureOn()) formHandle?.reveal(['sections', index], { only: true });
   else if (index == null) selected = null;
   paint();
 }, true);
@@ -1040,7 +1040,7 @@ function paintNow() {
     };
     const bar = el('div', { className: 've-bar ve-section-bar', role: 'toolbar', ariaLabel: t('section') });
     const compact = sectionRect.width * frameScale < 500;
-    if (def) bar.append(tool('✎', t('section.edit'), () => formHandle?.reveal(['sections', index]), { wide: !compact }));
+    if (def) bar.append(tool('✎', t('section.edit'), () => editSection(index), { wide: !compact }));
     if (!fixed && field) {
       for (const [offset, glyph, words] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
         const at = index + offset;
@@ -1304,6 +1304,12 @@ function openPanel(title, source, path, { fields, extra } = {}) {
   panel.hidden = false;
   panel.querySelector('input, textarea, select')?.focus();
 }
+// "Abschnitt bearbeiten": the section's fields at the top of the panel, the only section open
+// there, with the keyboard on it; a text's or an image's own panel, which covers them, closes.
+function editSection(index) {
+  if (!panel.hidden) closePanel();
+  formHandle?.reveal(['sections', index], { only: true, focus: true });
+}
 // Removes a section of the page after asking; the message offers to take it back.
 async function removeSection(index) {
   if (!(await confirmDialog(t('section.removeTitle'), t('section.removeText'), t('remove')))) return;
@@ -1497,7 +1503,7 @@ function pickMedia(current, { accept, image = false }) {
 function sectionTo(index, fn) {
   change(fn);
   selected = index;
-  formHandle?.reveal(['sections', index]);
+  formHandle?.reveal(['sections', index], { only: true });
   const top = documentRect(model.sections.get(index) ?? [])?.top;
   if (top != null && (top < 0 || top > win.innerHeight - 80)) win.scrollBy({ top: top - 40, behavior: 'smooth' });
   paint();
