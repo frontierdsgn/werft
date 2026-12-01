@@ -31,6 +31,8 @@ import { t, locale, intlLocale, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from './limits.js';
 import { PHONE_BREAKPOINT, initialPhoneState, frameMetrics, cameraUploadAvailable, resolveImageTarget } from './phone.js';
 import { saveState, changeCount, newSince, cutToLength } from './changes.js';
+import { entryChanges, describeChanges, markedTargets, formMarks } from './unsaved.js';
+import { changeList, showCompare, markForm } from './change-view.js';
 
 const REPO = '/api/v1/repos/werft/site';
 const { site, theme, base } = await loadSite();
@@ -447,7 +449,7 @@ const overlayStyle = doc.createElement('style');
 overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;color-scheme:dark;
   --ve-surface:#2a2e34;--ve-hover:#343940;--ve-ink:#eceef1;--ve-muted:#a4abb5;--ve-line-strong:#4a505a;
   --ve-accent:#8fb0ff;--ve-accent-dark:#a9c2ff;--ve-accent-ink:#0f1626;--ve-warn:#f0b860;--ve-warn-soft:#3d3017;--ve-danger:#ff8a73;
-  --ve-mark:#3d6fff;--ve-mark-soft:rgba(61,111,255,.08);
+  --ve-mark:#3d6fff;--ve-mark-soft:rgba(61,111,255,.08);--ve-changed:#e08600;
   --ve-sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--ve-radius-s:8px;--ve-control:36px;
   --ve-shadow:0 8px 28px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.04)}
   #ve-overlay{position:relative;width:0;height:0;overflow:visible;pointer-events:none;font:14px/1.4 var(--ve-sans);color:var(--ve-ink);-webkit-font-smoothing:antialiased}
@@ -466,6 +468,7 @@ overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!
   .ve-active.ve-invalid{outline-color:#d92d20}
   .ve-active.ve-warning{outline-color:#b7791f}
   .ve-image{outline:calc(2 * var(--ve-px,1px)) solid var(--ve-mark);outline-offset:calc(-2 * var(--ve-px,1px));background:var(--ve-mark-soft)}
+  .ve-changed{background:var(--ve-changed);box-shadow:0 0 0 calc(1 * var(--ve-px,1px)) rgba(255,255,255,.9)}
   .ve-chip,.ve-bar,.ve-add{transform-origin:0 0;transform:scale(var(--ve-inv-scale,1))}
   .ve-tool,.ve-primary,.ve-add{cursor:pointer;border-radius:var(--ve-radius-s);font-weight:600;font-size:14px;text-decoration:none;white-space:nowrap;box-sizing:border-box}
   .ve-tool{border:1px solid var(--ve-line-strong);background:var(--ve-surface);padding:6px 12px;min-height:var(--ve-control);color:var(--ve-ink);display:inline-flex;align-items:center;justify-content:center;gap:6px}
@@ -477,6 +480,7 @@ overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!
   .ve-chip{background:var(--ve-mark);color:#fff;font-size:12px;font-weight:650;padding:3px 8px;border-radius:4px;pointer-events:none;white-space:nowrap}
   .ve-chip-soft{background:#fff;color:var(--ve-mark);border:1px solid var(--ve-mark)}
   .ve-image-chip{background:rgba(23,25,29,.88)}
+  .ve-changed-chip{background:#7a4100}
   .ve-bar{display:flex;align-items:center;gap:2px;background:var(--ve-surface);border:1px solid var(--ve-line-strong);border-radius:var(--ve-radius-s);padding:4px;box-shadow:var(--ve-shadow)}
   .ve-bar .ve-tool{border-color:transparent;background:none;min-height:30px;padding:3px 8px;font-size:13px}
   .ve-bar .ve-tool:hover:not(:disabled){background:var(--ve-hover)}
@@ -981,6 +985,7 @@ function paintNow() {
   const inv = 1 / frameScale;
   const field = pageSections();
   const canAdd = hasSectionChoices(field);
+  paintMarks(inv);
   if (structureOn() && !page.sections?.length) {
     // The empty page gets room where its sections will be.
     const main = doc.querySelector('main') ?? doc.body;
@@ -1191,6 +1196,26 @@ function ownerOf(source, path) {
   const def = schemaAt(source, at);
   if (!def?.fields?.length) return null;
   return { source, path: at, label: fieldText(def.label) ?? t('section'), title: fieldText(def.label) ?? sourceLabel(source) };
+}
+
+// Unsaved changes on the page (markChanges): a bar beside each changed place, and "geändert" beside
+// the innermost one under the pointer (above it where the page has no margin).
+function paintMarks(inv) {
+  let pointed = null;
+  for (const mark of changeMarks) {
+    const rect = rectOf(mark.els);
+    if (!rect) continue;
+    if (mark.pinned) hasPinnedOverlay = true;
+    overlay.append(box({ left: Math.max(0, rect.left - 6 * inv), top: rect.top, width: 3 * inv, height: rect.height }, 've-changed'));
+    const hovered = mark.section !== undefined ? hover.section === mark.section : mark.els.some((node) => node === hover.field || node === hover.image || node === hover.item?.el);
+    if (hovered && !(pointed && pointed.mark.path.length > mark.path.length)) pointed = { mark, rect };
+  }
+  if (!pointed) return;
+  const { rect } = pointed;
+  const chip = el('div', { className: 've-chip ve-changed-chip' }, t('changed'));
+  overlay.append(chip);
+  const x = rect.left - 10 * inv - chip.offsetWidth * inv;
+  place(chip, x >= 4 * inv ? x : rect.left, x >= 4 * inv ? rect.top : rect.top - (chip.offsetHeight + 4) * inv);
 }
 
 // What a form needs from the editor (see buildForm).
@@ -1701,21 +1726,98 @@ function languageOf(source) {
   return isPost(source) && postDir(lang, typeOf(source).name) === `${contentDir}/${typeOf(source).name}` ? defaultLang : lang;
 }
 
-// What "Speichern" stores, named for people: each changed entry (with its language), each new and
-// each deleted file.
+// What "Speichern" stores, named for people: each changed entry (with its language and what changed
+// in it), each new and each deleted file. source and lang: where the entry opens.
 function pendingChanges() {
   const items = [];
   for (const path of changedPaths()) {
     const f = files.get(path);
     const data = f.data ?? JSON.parse(f.saved ?? 'null') ?? {};
-    const source = sourceOfPath(path)?.source;
+    const meta = sourceOfPath(path);
+    const source = meta?.source;
     const title = entryTitle(path, data) ?? slugOf(path);
     const kind = source?.includes(':') ? describe(source)?.kind : null;
-    items.push({ path, text: `${kind ? `${kind} „${title}“` : title}${f.data === null ? ` (${t('changes.deleted')})` : ''}` });
+    const isNew = f.saved === null && !copies.has(path) && !!kind;
+    items.push({ path, source, lang: meta?.lang, canOpen: !!source && f.data !== null, changes: fieldChanges(path, meta),
+      text: `${kind ? `${kind} „${title}“` : title}${f.data === null ? ` (${t('changes.deleted')})` : isNew ? ` (${t('changes.new')})` : ''}` });
   }
-  for (const [path] of pendingUploads()) items.push({ path, text: `${isImage(path) ? t('image') : t('file')} „${path.split('/').pop()}“ (${t('changes.new')})` });
-  for (const path of removed) items.push({ path, text: `${isImage(path) ? t('image') : t('file')} „${path.split('/').pop()}“ (${t('changes.deleted')})` });
+  const file = (path, state) => ({ path, source: 'media', canOpen: can('media'), text: `${isImage(path) ? t('image') : t('file')} „${path.split('/').pop()}“ (${state})` });
+  for (const [path] of pendingUploads()) items.push(file(path, t('changes.new')));
+  for (const path of removed) items.push(file(path, t('changes.deleted')));
   return items;
+}
+
+// What changed in an entry since its last save, in words (unsaved.js), worked out once per change
+// of the entry. A new entry has nothing to compare with; a language's own settings and menus start
+// from none.
+const changeCache = new Map(); // path → { base, now, changes }
+function fieldChanges(path, meta) {
+  const f = files.get(path);
+  const base = f.saved ?? copies.get(path) ?? (meta && !meta.source.includes(':') ? '{}' : null);
+  if (!meta || base === null || f.data === null) return null;
+  const now = canon(f.data);
+  const known = changeCache.get(path);
+  if (known?.base === base && known.now === now) return known.changes;
+  const before = JSON.parse(base);
+  const changes = describeChanges(entryChanges(before, f.data), { fields: (root) => topFields(meta.source, root), before, after: f.data });
+  changeCache.set(path, { base, now, changes });
+  return changes;
+}
+
+// The places of the open page that differ from the saved state, marked by paint() (worked out
+// here, on each change, not on each paint), and those of the entry in the panel.
+let changeMarks = []; // [{ source, path, els, section, pinned }]
+let panelMarks = null;
+function markChanges(entries) {
+  const bySource = new Map(entries.filter((e) => e.changes?.length && e.path === fileOf(e.source)).map((e) => [e.source, e.changes]));
+  if (!bySource.size) changeCache.clear();
+  panelMarks = bySource.has(selection) ? formMarks(bySource.get(selection)) : null;
+  markForm($('#ve-form'), panelMarks);
+  const next = [];
+  if (model && bySource.size) {
+    const targets = [];
+    for (const [id, entries] of model.fields) {
+      const text = model.texts.get(id);
+      if (text) targets.push({ source: text.source, path: text.path, els: entries.flatMap((e) => e.parts ?? [e.el]) });
+    }
+    for (const [id, els] of model.images) if (model.imageList[id]) targets.push({ source: model.imageList[id].source, path: model.imageList[id].path, els });
+    for (const item of model.items.values()) targets.push({ source: item.source, path: item.path, els: [item.el] });
+    if (selection === `page:${current}`) for (const [section, els] of model.sections) targets.push({ source: selection, path: ['sections', section], els, section });
+    for (const [source, changes] of bySource) {
+      const own = targets.filter((target) => target.source === source);
+      for (const i of markedTargets(own, changes)) next.push({ ...own[i], pinned: own[i].els.some((node) => node?.isConnected && isPinned(node)) });
+    }
+  }
+  if (changeMarks.length || next.length) paint();
+  changeMarks = next;
+}
+
+// Opens an entry from the list of changes, at the changed place when one is given: its field in
+// the panel, its section and text on the page.
+function showChange(entry, change) {
+  changesOpen = false;
+  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
+  if (languages.length && entry.lang && entry.lang !== lang && entry.source !== 'redirects') switchLanguage(entry.lang, entry.source);
+  else if (selection !== entry.source) open(entry.source);
+  else { layout(); drawBar(); }
+  if (!change) return;
+  const at = change.kind === 'removed' ? change.path.slice(0, -1) : change.path;
+  if (at[0] === 'sections' && typeof at[1] === 'number') app.showSection(at[1]);
+  const mark = changeMarks.filter((m) => m.source === entry.source && JSON.stringify(m.path) === JSON.stringify(at.slice(0, m.path.length)))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  mark?.els.find((node) => node?.isConnected)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  for (let n = at.length; n > 0; n--) {
+    const path = at.slice(0, n);
+    if (formHandle?.revealField?.(path)) break;
+    if (typeof path.at(-1) === 'number' && [...document.querySelectorAll('#ve-form [data-path]')].some((node) => node.dataset.path === JSON.stringify(path))) { formHandle.reveal(path); break; }
+  }
+}
+
+// "Vorher / Nachher" of an entry; closed, "Änderungen" has the focus again.
+function compareChanges(entry) {
+  changesOpen = false;
+  drawBar();
+  showCompare($('#ve-compare'), entry, { show: showChange, mediaURL, onClose: () => $('#ve-top .ve-pill')?.focus() });
 }
 
 const initials = (name) => String(name).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
@@ -1733,6 +1835,7 @@ function drawBar() {
   const changes = dirty ? pendingChanges() : [];
   const count = changeCount(changes, dirty);
   if (!count) changesOpen = false;
+  markChanges(changes);
 
   const stateName = saveState({ saving: !!saving, dirty, live });
   const state = el('span', { className: `ve-state ve-state-${stateName}` });
@@ -1811,7 +1914,7 @@ function drawBar() {
   avatar.title = `${me.name ?? me.email} · ${t('account')}`;
   const right = el('div', { className: 've-top-right' }, dock, saveArea, help, avatar);
   const pop = changesOpen && count ? el('div', { id: 've-changes', className: 've-changes', role: 'region', ariaLabel: t('changes.title') },
-    el('h3', {}, t('changes.title')), el('ul', {}, ...changes.map((c) => el('li', {}, c.text))), el('p', { className: 've-hint' }, t('changes.hint')),
+    el('h3', {}, t('changes.title')), changeList(changes, { show: showChange, compare: compareChanges }), el('p', { className: 've-hint' }, t('changes.hint')),
     el('div', { className: 've-actions-row' }, button(t('changes.discard'), null, discardAll, 've-tool ve-danger'))) : null;
   bar.replaceChildren(left, center, right, ...(pop ? [pop] : []));
 
@@ -2232,6 +2335,7 @@ function drawForm() {
   const show = Object.hasOwn(pages, selection) ? pages[selection] : formView;
   formHandle = show(app, main);
   if (hasCanvas() && canEditEntry(selection) && !firstRunSeen()) main.querySelector('.ve-form-head')?.after(firstRunCard());
+  markForm(main, panelMarks);
   main.scrollTop = scroll;
   formShows = selection;
   layout();
