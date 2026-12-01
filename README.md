@@ -116,7 +116,13 @@ language).
   first; the message after it offers "Rückgängig". A card with three steps greets the first visit
   until "Verstanden" (remembered in the browser).
 - **Saving**: a pill counts the unsaved changes ("2 Änderungen") and lists them, with "Alle
-  Änderungen verwerfen …"; "Speichern (2)" (Ctrl+S) writes every changed file and upload in one
+  Änderungen verwerfen …". Each entry in the list opens it, and below it the changed places are
+  named with the fields' labels ("Abschnitte › 2. Text › Überschrift", "Hinzugefügt: …",
+  "Entfernt: …", "Verschoben: …") and lead there; "Vorher / Nachher" shows the old and the new value
+  of each, removed words struck through and new ones underlined. New and deleted entries are listed
+  without details. Until the save, changed texts, list entries and sections carry a bar on the page,
+  "geändert" under the pointer; changed fields a bar in the panel; changed pages a dot in the
+  sidebar. "Speichern (2)" (Ctrl+S) writes every changed file and upload in one
   commit, then the state beside it goes "Wird gespeichert …", "Wird veröffentlicht …", "Online seit
   14:32", and the message names the entries (see [Whether a save is online](#whether-a-save-is-online)).
   If someone else saves the same entry first, reload to see the new version. The editor offers

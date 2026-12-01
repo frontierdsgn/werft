@@ -24,10 +24,9 @@ function align(a, b) {
 
 const escapeHTML = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
-// Line diff (longest common subsequence); content files are small. Returns [kind, line] pairs,
-// kind ' ', '-' (only in a) or '+' (only in b).
-export function lineDiff(a, b) {
-  const x = a.split('\n'), y = b.split('\n');
+// Diff of two lists (longest common subsequence); content files are small. Returns [kind, item]
+// pairs, kind ' ', '-' (only in x) or '+' (only in y).
+export function sequenceDiff(x, y) {
   const m = x.length, n = y.length;
   const table = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
   for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) table[i][j] = x[i] === y[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
@@ -40,6 +39,9 @@ export function lineDiff(a, b) {
   }
   return out;
 }
+
+// Line diff of two texts.
+export const lineDiff = (a, b) => sequenceDiff(a.split('\n'), b.split('\n'));
 
 // The changes from text a to text b, compared by content when both are JSON.
 export function versionDiff(a, b) {
