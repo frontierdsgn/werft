@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/frontierdsgn/werft/compare/v0.9.0...v0.10.0) (2026-12-01)
+
+
+### Features
+
+* **editor:** say what changed before saving and mark it ([#243](https://github.com/frontierdsgn/werft/issues/243)) ([a197cfa](https://github.com/frontierdsgn/werft/commit/a197cfabb5977f24d42570576bf2fe3a0d1b9498))
+
 ## [0.9.0](https://github.com/frontierdsgn/werft/compare/v0.8.0...v0.9.0) (2026-12-01)
 
 
