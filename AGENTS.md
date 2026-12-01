@@ -13,6 +13,8 @@
 
 <rules>
 
+- Before you change werft, read `README.md`: it is the contract every site builds on.
+- Before you merge a change to a sensitive path or to security code, get an independent review recorded on the pull request against its head commit; a later push needs a new one.
 - Never run `npm run update-sites`: it opens and merges pull requests in the sites' repositories, which deploys them.
 - Make every change useful to any werft site. Never name a particular site, client, domain, text or design in werft.
 - What differs between sites comes from the site's content, its theme or `werft.config.js`; werft gains only the general mechanism. A site's look and own blocks stay in its theme.
