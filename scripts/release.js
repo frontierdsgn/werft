@@ -4,7 +4,7 @@
 //
 //   npm run update-sites -- [vx.y.z] [--dry-run] [--accept-changes] [--repo owner/name]
 //     Moves every site in the frontierdsgn organization (a repository whose package.json depends on
-//     werft as github:frontierdsgn/werft#<tag> or as npm:@frontierdsgn/werft@<version>) to the given
+//     werft as github:frontierdsgn/werft#<tag> or as npm:@phaseonebig/werft@<version>) to the given
 //     or the newest tag, keeping the site's form: npm install of the tag or version, one commit
 //     with package.json and package-lock.json on the branch build/werft-<tag>, and a pull request
 //     to the site's default branch. The new werft's smoke check and the site's `npm run gate`
@@ -28,7 +28,8 @@ import { parseArgs } from 'node:util';
 const ORG = 'frontierdsgn';
 const WERFT = `${ORG}/werft`;
 const GIT_SPEC = `github:${WERFT}#`;
-const NPM_SPEC = `npm:@${ORG}/werft@`;
+// The npm scope differs from the GitHub organization that holds the sites.
+const NPM_SPEC = 'npm:@phaseonebig/werft@';
 const usage = 'Usage: npm run update-sites -- [vx.y.z] [--dry-run] [--accept-changes] [--repo owner/name]';
 
 // Output is shown only when a command fails.
@@ -50,7 +51,7 @@ const latestTag = (exec) => exec('git', ['ls-remote', '--tags', '--refs', '--sor
 // The site's `werft` dependency: the tag it is on, the spec of the same form for another tag, and
 // the npm install arguments for it. An npm version keeps its range operator (`^0.7.0` becomes
 // `^0.7.1`); npm installs exactly the tag's version, since a range could install a newer one.
-// Named, so npm keeps the dependency `werft` (the package itself is @frontierdsgn/werft).
+// Named, so npm keeps the dependency `werft` (the package itself is @phaseonebig/werft).
 function werftDependency(spec) {
   if (spec.startsWith(GIT_SPEC)) {
     return { from: spec.slice(GIT_SPEC.length), to: (tag) => `${GIT_SPEC}${tag}`, install: (tag) => [`werft@${GIT_SPEC}${tag}`] };

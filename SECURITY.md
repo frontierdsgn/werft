@@ -13,7 +13,7 @@ release the fix, publish the advisory and credit you unless you prefer otherwise
 
 Only the latest minor release (the newest `v0.y.z` tag) receives security fixes. A fix ships as a
 patch release of that minor (`v0.y.z+1`) without unrelated breaking changes, even when `main`
-already holds some. It is a GitHub release, an npm version of `@frontierdsgn/werft` and, for a
+already holds some. It is a GitHub release, an npm version of `@phaseonebig/werft` and, for a
 vulnerability, a published security advisory that names the npm package and the patched version.
 
 ## How a fix reaches your site
@@ -22,9 +22,9 @@ The maintainers move the sites in the frontierdsgn organization. Any other site 
 itself:
 
 - Depend on the npm package under the name `werft`, as in the README's
-  [Install](README.md#install): `"werft": "npm:@frontierdsgn/werft@^0.y.z"`. That range takes the
+  [Install](README.md#install): `"werft": "npm:@phaseonebig/werft@^0.y.z"`. That range takes the
   patch releases of the minor; `npm audit` reports advisories for the alias, and
-  `npm install werft@npm:@frontierdsgn/werft@^0.y.z` moves the site to a fix.
+  `npm install werft@npm:@phaseonebig/werft@^0.y.z` moves the site to a fix.
 - Let Dependabot or Renovate open the update, with werft excluded from any cooldown or minimum
   release age, so the fix arrives the day it is released and never as an older version. Dependabot
   (`.github/dependabot.yml`):
@@ -38,18 +38,18 @@ itself:
         interval: daily
       cooldown:
         default-days: 7
-        exclude: ["werft", "@frontierdsgn/werft"]
+        exclude: ["werft", "@phaseonebig/werft"]
   ```
 
   Renovate (`renovate.json`):
 
   ```json
-  { "packageRules": [{ "matchPackageNames": ["werft", "@frontierdsgn/werft"], "minimumReleaseAge": "0 days" }] }
+  { "packageRules": [{ "matchPackageNames": ["werft", "@phaseonebig/werft"], "minimumReleaseAge": "0 days" }] }
   ```
 
   Whether Dependabot and Renovate read the `npm:` alias for version updates and alerts has not been
   tested with werft. Check it on GitHub under Insights → Dependency graph: the alias should be
-  listed as `@frontierdsgn/werft`.
+  listed as `@phaseonebig/werft`.
 - Watch the releases: on [github.com/frontierdsgn/werft](https://github.com/frontierdsgn/werft),
   Watch → Custom → Releases. Published advisories are listed under
   [Security advisories](https://github.com/frontierdsgn/werft/security/advisories).

@@ -286,7 +286,7 @@ in German.
 Start a new site from a working skeleton:
 
 ```sh
-npx @frontierdsgn/werft init [dir] [--project <name>]
+npx @phaseonebig/werft init [dir] [--project <name>]
 cd <dir> && npm install && npm run gate
 ```
 
@@ -298,7 +298,7 @@ interactively without `--project`, it asks for the Cloudflare Pages project name
 overwrites an existing file and prints the remaining manual steps. Deploying with Wrangler needs
 Node 22.12 or newer.
 
-werft is installed per site, from npm (the package `@frontierdsgn/werft`) or from a git tag. A
+werft is installed per site, from npm (the package `@phaseonebig/werft`) or from a git tag. A
 site is a repository with a `werft.config.js`, a theme and a `content/` folder. The steps below
 show every part.
 
@@ -307,7 +307,7 @@ show every part.
    <!-- x-release-please-start-version -->
    ```json
    { "type": "module", "scripts": { "build": "werft build", "dev": "werft dev" },
-     "dependencies": { "werft": "npm:@frontierdsgn/werft@^0.6.0" } }
+     "dependencies": { "werft": "npm:@phaseonebig/werft@^0.6.0" } }
    ```
    or from the git tag: `"werft": "github:frontierdsgn/werft#v0.6.0"`.
    <!-- x-release-please-end -->
@@ -315,10 +315,10 @@ show every part.
    breaking change. A new werft version is a new tag and npm version (see
    [Releasing](#releasing)); sites in the frontierdsgn organization are moved to it with
    `npm run update-sites`. Any other site moves with
-   `npm install werft@npm:@frontierdsgn/werft@^X.Y.Z` or
+   `npm install werft@npm:@phaseonebig/werft@^X.Y.Z` or
    `npm install werft@github:frontierdsgn/werft#vX.Y.Z`, which updates `package.json` and
    `package-lock.json`. Keep the `werft@`: without it npm adds a second dependency
-   `@frontierdsgn/werft`, and a plain `npm install` keeps the git commit in the lockfile. How
+   `@phaseonebig/werft`, and a plain `npm install` keeps the git commit in the lockfile. How
    security fixes reach a site, with a Dependabot or Renovate configuration:
    [SECURITY.md](SECURITY.md). To try an unreleased werft in a site, depend on a local checkout with
    `"werft": "file:../werft"` and add `install-links=true` to the site's `.npmrc`: npm then
@@ -510,7 +510,7 @@ show every part.
 ## Usage
 
 ```sh
-npx @frontierdsgn/werft init [dir] [--project <name>]
+npx @phaseonebig/werft init [dir] [--project <name>]
                                # write a working site skeleton without overwriting files
 npx werft build [dir]          # build into the site's output directory
 npx werft check [dir] [--strict]
@@ -1832,7 +1832,7 @@ variable the workflow does nothing.
 #### Publishing to npm
 
 The job `npm` in [release.yml](.github/workflows/release.yml) publishes each release from its tag
-to npm as `@frontierdsgn/werft`, with npm trusted publishing: npm accepts the workflow's GitHub
+to npm as `@phaseonebig/werft`, with npm trusted publishing: npm accepts the workflow's GitHub
 OIDC token instead of an npm token, and the package carries a provenance statement that links it
 to the workflow run. The job runs only after release-please created a release in that run, only in
 `frontierdsgn/werft` (not on forks; pull requests do not start release.yml), and only while the
@@ -1841,12 +1841,12 @@ tag and the GitHub release stay.
 
 Setup, once, by the owner:
 
-1. On npmjs.com, create the organization `frontierdsgn` (it owns the scope `@frontierdsgn`).
+1. On npmjs.com, create the organization `phaseonebig` (it owns the scope `@phaseonebig`).
 2. npm offers trusted publishing only for an existing package: publish the first release named
-   `@frontierdsgn/werft` by hand, from a clean checkout of its tag, signed in with `npm login`:
+   `@phaseonebig/werft` by hand, from a clean checkout of its tag, signed in with `npm login`:
    `git switch --detach vX.Y.Z && npm publish`. This one version has no provenance.
 3. Shortly before merging the next release pull request: on npmjs.com, package
-   `@frontierdsgn/werft` → Settings → Trusted publishing → GitHub Actions: organization or user
+   `@phaseonebig/werft` → Settings → Trusted publishing → GitHub Actions: organization or user
    `frontierdsgn`, repository `werft`, workflow filename `release.yml`, environment `npm`, and
    under "Allowed actions" enable `npm publish` (the workflow publishes directly; new
    configurations allow only `npm stage publish`, and npm would refuse the job's publish). npm
@@ -1879,7 +1879,7 @@ from `main` as usual. Otherwise:
    release (`v0.6.1`), creates its GitHub release and publishes it to npm, as from `main`.
 4. Land the same fix on `main` with its own pull request, so the next minor holds it.
 5. For a vulnerability, publish the repository security advisory with the affected package
-   (ecosystem npm, package `@frontierdsgn/werft`), the affected versions and the patched version,
+   (ecosystem npm, package `@phaseonebig/werft`), the affected versions and the patched version,
    so that Dependabot alerts and `npm audit` report it. Then move the sites:
    `npm run update-sites -- v0.6.1`.
 
@@ -1893,7 +1893,7 @@ npm run update-sites -- --repo owner/name --accept-changes # accept changes for 
 
 By default the script considers every repository in the frontierdsgn organization whose root
 `package.json` has the dependency `werft` as `github:frontierdsgn/werft#vX.Y.Z` or as
-`npm:@frontierdsgn/werft@X.Y.Z` (also with `^` or `~`); it keeps that form when it moves the site.
+`npm:@phaseonebig/werft@X.Y.Z` (also with `^` or `~`); it keeps that form when it moves the site.
 Use `--repo owner/name` to select one.
 An update opens a pull request to the site's default branch with one commit touching
 `package.json` and `package-lock.json` on the branch `build/werft-vX.Y.Z`, titled
