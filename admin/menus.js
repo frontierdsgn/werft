@@ -48,9 +48,11 @@ export function insertAt(items = []) {
 // are named from the language's folder, { name: "kontakt.html" (as the content names a page),
 // address: "kontakt/", file: "kontakt/index.html" }. "kontakt.html" becomes "neu.html", "kontakt/"
 // "neu/", "/kontakt/" "/neu/", "./kontakt.html" "./neu.html"; anything else the content's name.
+// The address and the file come first: a page's address can end in its name ("tagen/preise.html"
+// with werft 0.6's addresses).
 export function sameForm(example, from, to) {
   const path = String(example ?? '').trim().split(/[?#]/)[0];
-  for (const kind of ['name', 'file', 'address']) {
+  for (const kind of ['address', 'file', 'name']) {
     const tail = from?.[kind];
     if (!tail || !path.endsWith(tail)) continue;
     const head = path.slice(0, -tail.length);
@@ -61,13 +63,15 @@ export function sameForm(example, from, to) {
 
 // A new page as an item of a menu: { at, item }. at: where it goes (insertAt); item: the label and
 // the address in the form of the last item before it that leads to a page other than the home
-// page, else as the content names a page. pageOf(url): the slug of the page an address leads to,
-// or null; formsOf(slug): how a page is named (see sameForm).
+// page, if that address leads to the new page, else as the content names a page. pageOf(url): the
+// slug of the page an address leads to, or null, already knowing the new page; formsOf(slug): how
+// a page is named (see sameForm).
 export function menuEntry(items, { slug, label, pageOf, formsOf }) {
   const list = Array.isArray(items) ? items : [];
   const at = insertAt(list);
   const pageAt = (item) => (typeof item?.url === 'string' ? pageOf(item.url) : null);
   const example = list.slice(0, at).findLast((item) => { const page = pageAt(item); return page && page !== 'index'; });
-  const url = example ? sameForm(example.url, formsOf(pageAt(example)), formsOf(slug)) : formsOf(slug).name;
+  const like = example && sameForm(example.url, formsOf(pageAt(example)), formsOf(slug));
+  const url = like && pageOf(like) === slug ? like : formsOf(slug).name;
   return { at, item: { label, url } };
 }

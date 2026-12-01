@@ -101,14 +101,19 @@ test('a new page goes after the last link into the site, in the form of the item
   assert.equal(sameForm('salon/index.html', forms('salon'), forms('neu')), 'neu/index.html');
   assert.equal(sameForm('/tagen/preise/', { name: 'preise.html', address: 'tagen/preise/', file: 'tagen/preise/index.html' }, forms('neu')), '/neu/');
   assert.equal(sameForm('grossalon/', forms('salon'), forms('neu')), 'neu.html');
+  // werft 0.6's addresses: a page's address ends in its name.
+  const html = (slug, address = `${slug}.html`) => ({ name: `${slug}.html`, address, file: address });
+  assert.equal(sameForm('tagen/preise.html', html('preise', 'tagen/preise.html'), html('neu')), 'neu.html');
 
-  const pageOf = (url) => ({ 'index.html': 'index', './': 'index', 'salon.html': 'salon', 'salon/': 'salon', '/salon/': 'salon', '/kontakt/': 'kontakt' })[url] ?? null;
+  const pageOf = (url) => ({ 'index.html': 'index', './': 'index', 'salon.html': 'salon', 'salon/': 'salon', '/salon/': 'salon', '/kontakt/': 'kontakt', 'neu.html': 'neu', '/neu/': 'neu' })[url] ?? null;
   const entry = (items) => menuEntry(items, { slug: 'neu', label: 'Neu', pageOf, formsOf: forms });
   const external = { label: 'Eiswerder ↗', url: 'https://example.org/' };
   assert.deepEqual(entry([{ label: 'Start', url: 'index.html' }, { label: 'Salon', url: 'salon.html' }, external]), { at: 2, item: { label: 'Neu', url: 'neu.html' } });
   assert.deepEqual(entry([{ label: 'Start', url: './' }, { label: 'Salon', url: '/salon/' }, { label: 'Kontakt', url: '/kontakt/' }, external]), { at: 3, item: { label: 'Neu', url: '/neu/' } });
   assert.deepEqual(entry([{ label: 'Start', url: './' }, { label: 'Anfrage', url: '#anfrage' }]), { at: 2, item: { label: 'Neu', url: 'neu.html' } });
   assert.deepEqual(entry([]), { at: 0, item: { label: 'Neu', url: 'neu.html' } });
+  // An address in the example's form that does not lead to the new page is not used.
+  assert.deepEqual(entry([{ label: 'Salon', url: 'salon/' }]), { at: 1, item: { label: 'Neu', url: 'neu.html' } });
   assert.deepEqual(entry(undefined), { at: 0, item: { label: 'Neu', url: 'neu.html' } });
 });
 
@@ -155,4 +160,33 @@ test('ctx.menu() of another language follows its fallback to the default languag
   const ctx = createContext({ site: { languages: ['de', 'en'] }, theme: {}, content, lang: 'en' });
   // The English salon is a draft, but the link leads to the German one, as does the imprint's.
   assert.deepEqual(ctx.menu('main').items.map((i) => i.label), ['Salon', 'Impressum']);
+});
+
+// A new page added to a menu as the editor does it (admin/editor.js addToMenu): the addresses
+// already know the page, read from the language's folder.
+function addedItem({ site = {}, content, items, slug, lang }) {
+  const addresses = siteAddresses({ site, content, preview: true });
+  const prefix = lang && lang !== site.languages?.[0] ? `${lang}/` : '';
+  const pageOf = (url) => addresses.pageOf(url, `${prefix}index.html`)?.slug ?? null;
+  const local = (path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
+  const formsOf = (s) => { const at = addresses.page(s, lang); return { name: pageFile(s), address: local(at.url), file: local(at.file) }; };
+  const { item } = menuEntry(items, { slug, label: 'Neu', pageOf, formsOf });
+  return { url: item.url, leadsTo: pageOf(item.url) };
+}
+
+test('a new page in a menu gets an address that leads to it', () => {
+  // werft 0.6's addresses, after an item for a page below another.
+  const pages = [published('index'), published('tagen'), published('preise', { parent: 'tagen' }), published('neu', { status: 'draft' })];
+  assert.deepEqual(addedItem({ site: { urls: 'html' }, content: site(pages), items: [{ label: 'Preise', url: 'tagen/preise.html' }], slug: 'neu' }), { url: 'neu.html', leadsTo: 'neu' });
+  assert.deepEqual(addedItem({ site: { urls: 'html' }, content: site(pages), items: [{ label: 'Tagen', url: 'tagen.html' }], slug: 'neu' }), { url: 'neu.html', leadsTo: 'neu' });
+  assert.deepEqual(addedItem({ content: site(pages), items: [{ label: 'Preise', url: '/tagen/preise/' }], slug: 'neu' }), { url: '/neu/', leadsTo: 'neu' });
+  // A language's own new page after an item it takes from the default language (/salon/ is the
+  // German page): /neu/ would name a German page that is not there.
+  const content = site([published('index'), published('salon')], { languages: { en: site([published('index'), published('neu', { status: 'draft' })]) } });
+  const languages = { languages: ['de', 'en'] };
+  assert.deepEqual(addedItem({ site: languages, content, items: [{ label: 'Salon', url: '/salon/' }], slug: 'neu', lang: 'en' }), { url: 'neu.html', leadsTo: 'neu' });
+  assert.deepEqual(addedItem({ site: languages, content, items: [{ label: 'Salon', url: 'salon/' }], slug: 'neu', lang: 'en' }), { url: 'neu.html', leadsTo: 'neu' });
+  // The language's own items keep their form.
+  const own = site([published('index'), published('salon')], { languages: { en: site([published('index'), published('salon'), published('neu', { status: 'draft' })]) } });
+  assert.deepEqual(addedItem({ site: languages, content: own, items: [{ label: 'Salon', url: '/en/salon/' }], slug: 'neu', lang: 'en' }), { url: '/en/neu/', leadsTo: 'neu' });
 });

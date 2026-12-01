@@ -2484,7 +2484,7 @@ function firstMenu() {
 }
 // Adds a page of the editor's language to the end of the first menu's links into the site, named
 // `label`, with its address in the form the menu's other items use (admin/menus.js). Part of the
-// caller's change.
+// caller's change, after the page is added: the addresses must know it.
 function addToMenu(slug, label) {
   const location = firstMenu();
   if (!location) return;
