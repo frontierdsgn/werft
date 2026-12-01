@@ -241,12 +241,18 @@ kbd{font:11px/1 ui-monospace,monospace;color:var(--ve-muted);border:1px solid va
 .ve-form-page .ve-list-item[open]>summary{border-bottom:1px solid var(--ve-line);margin-bottom:0}
 .ve-form-page .ve-list-item>.ve-form,.ve-form-page .ve-list-item>.ve-hint{padding:12px 12px 14px}
 .ve-form-page .ve-list-item.ve-flash{animation:ve-flash 1.6s ease-out}
+.ve-form-page .ve-list-item.ve-flash>summary{animation:ve-flash-head 1.6s ease-out}
+@media (prefers-reduced-motion:reduce){
+  .ve-form-page .ve-list-item.ve-flash{animation:none;box-shadow:0 0 0 3px var(--ve-accent)}
+  .ve-form-page .ve-list-item.ve-flash>summary{animation:none;background:var(--ve-accent-soft)}
+}
 /* Unsaved changes in the panel: a bar beside changed fields, "geändert" on entries holding one */
 .ve-form-page [data-field-path].ve-changed{box-shadow:-10px 0 0 -7px var(--ve-warn)}
 .ve-form-page .ve-list-item.ve-changed{box-shadow:inset 3px 0 0 var(--ve-warn)}
 .ve-form-page .ve-list-item.ve-changed.ve-selected{box-shadow:inset 3px 0 0 var(--ve-warn),0 0 0 1px var(--ve-accent)}
 .ve-changed-badge{color:var(--ve-warn);background:var(--ve-warn-soft);padding:1px 8px;flex:none}
 @keyframes ve-flash{0%,30%{box-shadow:0 0 0 4px rgba(143,176,255,.5)}100%{box-shadow:0 0 0 0 rgba(143,176,255,0)}}
+@keyframes ve-flash-head{0%,40%{background:var(--ve-accent-soft)}}
 .ve-list-item>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;position:relative}
 .ve-list-item>summary::-webkit-details-marker{display:none}
 .ve-list-item>summary::before{content:"▸";color:var(--ve-muted);font-size:13px;transition:transform .15s;flex:none}

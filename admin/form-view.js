@@ -3,7 +3,7 @@
 // image library, submissions, users, the account). Changes go into the editor's unsaved changes
 // like those made on the page; "Speichern" stores both.
 import { isImage, mediaAccept } from 'werft/media';
-import { buildForm, revealField } from './visual-form.js';
+import { buildForm, revealField, revealItem } from './visual-form.js';
 import { versionDiff, diffHTML } from './diff.js';
 import { setupTwoFactor, recoveryCodes } from './two-factor.js';
 import { t, locale, intlLocale, fieldText, LOCALES, browserLocale } from './i18n.js';
@@ -165,16 +165,18 @@ export function formView(app, root) {
   if (actions.length) page.append(card(null, null, el('div', { className: 've-actions-row' }, ...actions)));
   root.replaceChildren(page);
 
+  let flashed = null;
   return {
-    // Opens and shows a list entry, e.g. the section clicked on the page.
-    reveal(path) {
-      const item = page.querySelector(`[data-path='${JSON.stringify(path)}']`);
+    // Opens a list entry, e.g. the section clicked on the page, at the top of the panel and lights
+    // it up briefly. options: { only, focus } of revealItem.
+    reveal(path, options) {
+      const item = revealItem(root, path, openByEntry.get(source), options);
       if (!item) return;
-      item.open = true;
-      item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       item.classList.remove('ve-flash');
       void item.offsetWidth;
       item.classList.add('ve-flash');
+      clearTimeout(flashed);
+      flashed = setTimeout(() => item.classList.remove('ve-flash'), 1600);
     },
     // Marks the section selected on the page (null: none).
     select(index) {

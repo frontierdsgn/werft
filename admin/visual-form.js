@@ -77,6 +77,33 @@ export function revealField(root, fieldPath, openItems, { block } = {}) {
   return true;
 }
 
+// Opens the list entry at `path` (its <details>, and any collapsed one around it) and scrolls
+// `scroller`, the panel, so the entry starts at its top. Only the panel moves: scrollIntoView would
+// also scroll the boxes around it, the editor's frame among them. `only` closes the other entries
+// of the same list; `focus` puts the keyboard on the entry's summary. Returns the entry, or null.
+export function revealItem(scroller, path, openItems, { only = false, focus = false } = {}) {
+  const key = JSON.stringify(path);
+  const item = [...scroller.querySelectorAll('details[data-path]')].find((n) => n.dataset.path === key);
+  if (!item) return null;
+  if (only) {
+    for (const other of item.parentElement.children) {
+      if (other === item || other.localName !== 'details' || !other.open) continue;
+      other.open = false;
+      openItems?.delete(other.dataset.path);
+    }
+  }
+  for (let node = item; node && node !== scroller; node = node.parentElement) {
+    if (node.localName !== 'details') continue;
+    node.open = true;
+    if (node.dataset.path) openItems?.add(node.dataset.path);
+  }
+  const top = scroller.scrollTop + item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  scroller.scrollTo({ top: Math.max(0, top), behavior: still ? 'auto' : 'smooth' });
+  if (focus) item.querySelector(':scope > summary')?.focus({ preventScroll: true });
+  return item;
+}
+
 function dateInputValue(value, dateOnly) {
   if (typeof value !== 'string' || !value.trim()) return '';
   if (dateOnly) return value.trim().slice(0, 10);

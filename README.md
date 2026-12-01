@@ -99,13 +99,15 @@ language).
   language being edited, and media files by name, ignoring case and accents; Enter opens the first
   match and clears the search. Escape clears a search, then closes the drawer. An address opened
   in the same tab switches to that entry and language after confirmation if there are unsaved changes.
-- **The page**: a click on a section selects it and opens its fields in the panel; its tool bar
-  ("Abschnitt bearbeiten", "Nach oben", "Nach unten", "Duplizieren", "Entfernen", the words as
-  tooltips) and "+ Abschnitt" on both edges change the layout, which follows the theme (no free
-  positioning or resizing). A click on a text edits it in place, with a small bar naming the field
-  ("Fertig" ends it; rich text also gets bold, italic, links, headings and lists); a field's
-  maximum length holds there too, and an emptied text keeps its place with the field's name. A
-  click on an image opens the image picker with upload; texts that cannot be edited in place (a
+- **The page**: a click on a section selects it and opens its fields at the top of the panel, the
+  only section open there, lit up briefly; its tool bar ("Abschnitt bearbeiten", "Nach oben",
+  "Nach unten", "Duplizieren", "Entfernen", the words as tooltips) and "+ Abschnitt" on both edges
+  change the layout, which follows the theme (no free positioning or resizing). "Abschnitt
+  bearbeiten" does the same, closes an image's or a text's own panel over the fields and puts the
+  keyboard on the section in the panel. A click on a text edits it in place, with a small bar
+  naming the field ("Fertig" ends it; rich text also gets bold, italic, links, headings and
+  lists); a field's maximum length holds there too, and an emptied text keeps its place with the
+  field's name. A click on an image opens the image picker with upload; texts that cannot be edited in place (a
   link address, a value the theme turns into a class or an anchor) open in the panel. A link to
   another page of the site opens that page (Ctrl+click on a link that is also a text to edit).
   "Desktop" draws the page 1200 px wide, scaled down to the room; "Mobil" at 390 px.
