@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/frontierdsgn/werft/compare/v0.7.0...v0.8.0) (2026-12-01)
+
+
+### Features
+
+* **admin:** show the password on the sign-in form ([#239](https://github.com/frontierdsgn/werft/issues/239)) ([789cfa2](https://github.com/frontierdsgn/werft/commit/789cfa2a8ab2fe772ee87eb83018622ff81f48b8))
+
+
+### Bug Fixes
+
+* **admin:** keep a list entry's toolbar open while the pointer moves to it ([#241](https://github.com/frontierdsgn/werft/issues/241)) ([51621e9](https://github.com/frontierdsgn/werft/commit/51621e9d6aeff1fcd25773f1e0cbe2cb624fae73))
+
 ## [0.7.0](https://github.com/frontierdsgn/werft/compare/v0.6.0...v0.7.0) (2026-12-01)
 
 
