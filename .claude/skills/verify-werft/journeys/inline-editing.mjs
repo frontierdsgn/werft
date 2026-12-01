@@ -13,7 +13,7 @@ import { journey, expect, sidebar } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'inline-editing');
 const stamp = Date.now().toString(36);
-const heading = `Willkommen ${stamp}`;
+const heading = `Willkommen ${stamp}'s`;
 const paste = (field, text) => field.evaluate((node, value) => {
   const { DataTransfer, ClipboardEvent } = node.ownerDocument.defaultView;
   const clipboardData = new DataTransfer();
@@ -93,7 +93,7 @@ try {
   await j.step('paste a multiline heading, then save while it is still focused', async (page) => {
     const field = frame.locator('h2[data-werft-field]').first();
     await page.keyboard.press('Control+A');
-    await paste(field, `Willkommen\r\n${stamp}`);
+    await paste(field, `Willkommen\r\n${stamp}'s`);
     expect(await field.innerText() === heading, 'the pasted heading must be a single line with a space');
     await page.waitForFunction((h) => document.querySelector('#ve-form [data-field-path=\'["sections",0,"heading"]\'] input')?.value === h, heading, wait);
     const before = Number(j.git('rev-list', '--count', 'HEAD').trim());
@@ -105,7 +105,7 @@ try {
     expect(file.sections[0].heading === heading, `stored heading ${file.sections[0].heading}`);
     const html = await (await fetch(`${j.run.url}/`)).text();
     j.record('public-index.html', html);
-    expect(html.includes(`<h2>${heading}</h2>`), 'the public page lacks the heading');
+    expect(html.includes(`<h2>${heading.replace("'", '&#39;')}</h2>`), 'the public page lacks the heading');
   });
   await j.step('undo after typing in the still-focused field returns to the saved heading', async (page) => {
     const field = frame.getByRole('heading', { name: heading, exact: true });
