@@ -121,7 +121,7 @@ try {
   await j.step('a link on the page opens the page it leads to (Strg+click on a link that is also a text to edit)', async (page) => {
     const link = page.frameLocator('#ve-frame').getByRole('navigation').getByRole('link', { name: 'Kontakt' });
     await link.click();
-    await page.locator('#ve-overlay .ve-field-bar').getByText('Strg+Klick öffnet die Seite').waitFor(wait);
+    await page.frameLocator('#ve-frame').locator('#ve-overlay .ve-field-bar').getByText('Strg+Klick öffnet die Seite').waitFor(wait);
     await page.keyboard.press('Escape');
     await link.click({ modifiers: ['Control'] });
     await page.getByRole('heading', { name: /^Kontakt/, level: 1 }).waitFor(wait);

@@ -488,7 +488,7 @@ async function runDesktopCheck(browser) {
     // Escape the section shows its tools.
     await page.frameLocator('#ve-frame').locator('[data-werft-section="0"]').first().click({ position: { x: 4, y: 4 } });
     await page.keyboard.press('Escape');
-    await page.locator('.ve-section-bar').waitFor(wait);
+    await page.frameLocator('#ve-frame').locator('#ve-overlay .ve-section-bar').waitFor(wait);
     const mVisual = await measureScreen(page, 'desktop-1440/page');
     await page.screenshot({ path: path.join(dir, '03-desktop-section.png') });
 

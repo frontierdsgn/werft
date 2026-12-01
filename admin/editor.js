@@ -14,7 +14,7 @@ import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile,
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
-import { pageRenderer, editableOn, mapDocument, viewportRect, getAt, setAt, textOf, unmark } from './visual-map.js';
+import { pageRenderer, editableOn, mapDocument, documentRect, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
 import { toMarkdown, trimRichText, formatBar, editableAsRich, restoreLinks } from './visual-rich.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
@@ -428,18 +428,87 @@ frameStyle.textContent = `html.ve-editing [data-werft-field][contenteditable]{cu
   html.ve-editing [data-werft-field]:is(:empty,[data-ve-empty]){min-width:6em;min-height:1lh}
   html.ve-editing span[data-werft-field]:is(:empty,[data-ve-empty]),html.ve-editing a[data-werft-field]:is(:empty,[data-ve-empty]){display:inline-block}
   html.ve-editing [data-werft-field]:is(:empty,[data-ve-empty])::before{content:attr(data-ve-placeholder);opacity:.5;font-style:italic;pointer-events:none}
-  html.ve-editing [data-ve-outline]{outline:calc(2 * var(--ve-outline-px)) solid #3d6fff!important;outline-offset:calc(-2 * var(--ve-outline-px))!important}
-  html.ve-editing [data-ve-outline~="section-hover"]{outline-style:dashed!important}
-  html.ve-editing [data-ve-outline~="item"]{outline-style:dashed!important;outline-offset:calc(2 * var(--ve-outline-px))!important}
-  html.ve-editing [data-ve-outline~="field"]{outline:var(--ve-outline-px) solid rgba(61,111,255,.6)!important;outline-offset:calc(3 * var(--ve-outline-px))!important}
-  html.ve-editing [data-ve-outline~="active"],html.ve-editing [data-ve-outline~="invalid"]{outline-offset:calc(3 * var(--ve-outline-px))!important}
-  html.ve-editing [data-ve-outline~="warning"]{outline-color:#b7791f!important}
-  html.ve-editing [data-ve-outline~="invalid"]{outline-color:#d92d20!important}
   html.ve-editing :is([data-werft-image],[data-werft-section]):focus-visible{outline:3px solid #2563eb!important;outline-offset:3px!important}
   .ve-preview-note,.ve-unknown-section{margin:0;padding:10px 16px;background:#1f1c19;color:#fff;font:600 15px/1.4 system-ui,sans-serif}
   .ve-preview-note{position:sticky;top:0;z-index:1000}
   [data-werft-focus]{outline:4px solid #2563eb!important;outline-offset:4px}`;
 for (const node of [baseEl, frameStyle]) node.dataset.ve = '';
+
+// One overlay layer inside the preview document (Shadow DOM host on <html>, sibling of <body>):
+// outlines, chips, toolbars and "+ Abschnitt" live in document coordinates, so the compositor
+// scrolls them with the page without script repositioning, isolated from theme CSS and never part
+// of saved content.
+const overlayHost = doc.createElement('div');
+overlayHost.id = 've-overlay-host';
+overlayHost.dataset.ve = '';
+const overlayShadow = overlayHost.attachShadow({ mode: 'open' });
+const overlayStyle = doc.createElement('style');
+overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;color-scheme:dark;
+  --ve-surface:#2a2e34;--ve-hover:#343940;--ve-ink:#eceef1;--ve-muted:#a4abb5;--ve-line-strong:#4a505a;
+  --ve-accent:#8fb0ff;--ve-accent-dark:#a9c2ff;--ve-accent-ink:#0f1626;--ve-warn:#f0b860;--ve-warn-soft:#3d3017;--ve-danger:#ff8a73;
+  --ve-mark:#3d6fff;--ve-mark-soft:rgba(61,111,255,.08);
+  --ve-sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--ve-radius-s:8px;--ve-control:36px;
+  --ve-shadow:0 8px 28px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.04)}
+  #ve-overlay{position:relative;width:0;height:0;overflow:visible;pointer-events:none;font:14px/1.4 var(--ve-sans);color:var(--ve-ink);-webkit-font-smoothing:antialiased}
+  #ve-overlay>*{position:absolute;box-sizing:border-box}
+  #ve-overlay button,#ve-overlay .ve-bar{pointer-events:auto}
+  button{font:inherit;color:inherit;margin:0}
+  :focus-visible{outline:2px solid var(--ve-accent);outline-offset:2px}
+  .ve-box{border-radius:calc(2 * var(--ve-px,1px));pointer-events:none}
+  .ve-section{outline:calc(2 * var(--ve-px,1px)) solid var(--ve-mark);outline-offset:calc(-2 * var(--ve-px,1px))}
+  .ve-section.ve-hover{outline:calc(1.5 * var(--ve-px,1px)) dashed var(--ve-mark);outline-offset:calc(-1.5 * var(--ve-px,1px))}
+  .ve-item{outline:calc(1 * var(--ve-px,1px)) dashed var(--ve-mark);outline-offset:calc(2 * var(--ve-px,1px))}
+  .ve-item.ve-invalid{outline-color:#d92d20}
+  .ve-field{outline:calc(1 * var(--ve-px,1px)) solid rgba(61,111,255,.6);outline-offset:calc(3 * var(--ve-px,1px))}
+  .ve-field-invalid{outline:calc(2 * var(--ve-px,1px)) solid #d92d20;outline-offset:calc(3 * var(--ve-px,1px));background:rgba(217,45,32,.05)}
+  .ve-active{outline:calc(2 * var(--ve-px,1px)) solid var(--ve-mark);outline-offset:calc(3 * var(--ve-px,1px))}
+  .ve-active.ve-invalid{outline-color:#d92d20}
+  .ve-active.ve-warning{outline-color:#b7791f}
+  .ve-image{outline:calc(2 * var(--ve-px,1px)) solid var(--ve-mark);outline-offset:calc(-2 * var(--ve-px,1px));background:var(--ve-mark-soft)}
+  .ve-chip,.ve-bar,.ve-add{transform-origin:0 0;transform:scale(var(--ve-inv-scale,1))}
+  .ve-tool,.ve-primary,.ve-add{cursor:pointer;border-radius:var(--ve-radius-s);font-weight:600;font-size:14px;text-decoration:none;white-space:nowrap;box-sizing:border-box}
+  .ve-tool{border:1px solid var(--ve-line-strong);background:var(--ve-surface);padding:6px 12px;min-height:var(--ve-control);color:var(--ve-ink);display:inline-flex;align-items:center;justify-content:center;gap:6px}
+  .ve-tool:hover:not(:disabled){background:var(--ve-hover)}
+  .ve-tool:disabled{opacity:.4;cursor:default}
+  .ve-primary{border:1px solid var(--ve-accent);background:var(--ve-accent);color:var(--ve-accent-ink);padding:6px 16px;min-height:var(--ve-control);display:inline-flex;align-items:center;justify-content:center}
+  .ve-primary:hover:not(:disabled){background:var(--ve-accent-dark);border-color:var(--ve-accent-dark)}
+  .ve-danger{color:var(--ve-danger)}
+  .ve-chip{background:var(--ve-mark);color:#fff;font-size:12px;font-weight:650;padding:3px 8px;border-radius:4px;pointer-events:none;white-space:nowrap}
+  .ve-chip-soft{background:#fff;color:var(--ve-mark);border:1px solid var(--ve-mark)}
+  .ve-image-chip{background:rgba(23,25,29,.88)}
+  .ve-bar{display:flex;align-items:center;gap:2px;background:var(--ve-surface);border:1px solid var(--ve-line-strong);border-radius:var(--ve-radius-s);padding:4px;box-shadow:var(--ve-shadow)}
+  .ve-bar .ve-tool{border-color:transparent;background:none;min-height:30px;padding:3px 8px;font-size:13px}
+  .ve-bar .ve-tool:hover:not(:disabled){background:var(--ve-hover)}
+  .ve-section-bar .ve-tool span[aria-hidden]{font-size:15px;line-height:1}
+  .ve-wide-tool{gap:5px}
+  .ve-field-bar{max-width:min(720px,calc(var(--ve-stage-w,720px) - 8px));flex-wrap:wrap}
+  .ve-field-bar .ve-format{border-left:1px solid var(--ve-line-strong);padding-left:4px}
+  .ve-field-bar .ve-format button{border-color:transparent;background:none}
+  .ve-field-bar .ve-done{color:var(--ve-accent)}
+  .ve-field-label{font-size:12px;font-weight:650;color:var(--ve-muted);padding:0 6px}
+  .ve-field-limit{font-size:12px;font-weight:650;color:var(--ve-muted);padding:0 6px;border-left:1px solid var(--ve-line-strong);font-variant-numeric:tabular-nums}
+  .ve-item-bar .ve-field-limit{border-left:0;border-right:1px solid var(--ve-line-strong)}
+  .ve-field-limit.ve-limit-error{color:var(--ve-danger)}
+  .ve-field-limit.ve-limit-warning{color:var(--ve-warn)}
+  .ve-note{display:block;font-size:12px;color:var(--ve-warn);background:var(--ve-warn-soft);border-radius:6px;padding:4px 8px;margin:0}
+  .ve-format{display:flex;flex-wrap:wrap;gap:3px}
+  .ve-format button{border:1px solid var(--ve-line-strong);background:var(--ve-surface);border-radius:6px;padding:3px 8px;min-height:30px;cursor:pointer;font-size:12.5px;font-weight:500}
+  .ve-format button:hover{background:var(--ve-hover)}
+  .ve-format .ve-fmt-bold{font-weight:800}.ve-format .ve-fmt-italic{font-style:italic}
+  .ve-add{border:0;background:var(--ve-mark);color:#fff;padding:5px 12px 5px 10px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.3);z-index:2;font-size:13px}
+  .ve-add:hover{background:#2552d9}
+  .ve-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:auto;color:#5a5f68;outline:calc(2 * var(--ve-px,1px)) dashed #c9cdd4;outline-offset:calc(-16 * var(--ve-px,1px))}
+  .ve-empty-inner{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;transform:scale(var(--ve-inv-scale,1))}
+  .ve-empty-inner p{margin:0}
+  .ve-item-bar .ve-tool{font-size:16px;line-height:1;padding:4px 8px}`;
+const overlay = doc.createElement('div');
+overlay.id = 've-overlay';
+overlay.addEventListener('click', (event) => event.stopPropagation());
+overlayShadow.append(overlayStyle, overlay);
+doc.documentElement.append(overlayHost);
+const isOverlayEvent = (event) => event.target === overlayHost || event.composedPath?.().includes(overlayHost);
+const bodyResizeObserver = new ResizeObserver(() => paint());
+doc.addEventListener('load', () => paint(), true);
 
 const PLAIN = (() => { const d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; })();
 const mediaURL = (value) => {
@@ -550,6 +619,10 @@ function draw() {
   if (!frameStyle.isConnected) doc.head.append(frameStyle);
   doc.documentElement.lang = parsed.documentElement.lang;
   doc.body.replaceWith(doc.importNode(parsed.body, true));
+  if (!overlayHost.isConnected || doc.documentElement.lastElementChild !== overlayHost) doc.documentElement.append(overlayHost);
+  bodyResizeObserver.disconnect();
+  bodyResizeObserver.observe(doc.body);
+  doc.fonts?.ready.then(() => paint());
   model = { ...mapDocument(doc, result), texts: new Map(result.texts.map((t) => [t.id, t])), imageList: result.images };
   win.scrollTo(0, scroll);
   // A post marked on its listing page comes into view when it is first shown, not on every change.
@@ -629,6 +702,7 @@ function setText(text, value, except) {
 }
 
 doc.addEventListener('focusin', (event) => {
+  if (isOverlayEvent(event)) return;
   const node = fieldOf(event.target);
   if (!inlineOn() || !node?.isContentEditable) return;
   // Back in the text it was editing (after the link dialog), the editor keeps how it edits it.
@@ -639,6 +713,7 @@ doc.addEventListener('focusin', (event) => {
   paint();
 });
 doc.addEventListener('input', (event) => {
+  if (isOverlayEvent(event)) return;
   const node = fieldOf(event.target);
   if (!active || node !== active.el) return;
   if (!active.started) { checkpoint(); active.started = true; }
@@ -679,6 +754,11 @@ function syncFormSoon() {
   syncTimer = setTimeout(() => { if (hasCanvas()) drawForm(); }, 250);
 }
 doc.addEventListener('keydown', (event) => {
+  if (isOverlayEvent(event)) {
+    if (event.key === 'Escape' && closeEditorLayer()) event.preventDefault();
+    else shortcuts(event, false);
+    return;
+  }
   const target = event.target;
   const image = target.matches?.('[data-werft-image]');
   const section = structureOn() && target.matches?.('[data-werft-section]');
@@ -706,7 +786,7 @@ doc.addEventListener('keydown', (event) => {
   shortcuts(event, !!node && !(active?.el === node && active.savedWhileFocused));
 });
 doc.addEventListener('paste', (event) => {
-  if (!active || !event.clipboardData) return;
+  if (isOverlayEvent(event) || !active || !event.clipboardData) return;
   event.preventDefault();
   const text = event.clipboardData.getData('text/plain');
   const multiline = active.mode === 'rich' || schemaAt(active.source, active.path)?.widget === 'text';
@@ -735,17 +815,27 @@ function updateHover(node) {
 }
 doc.addEventListener('mousemove', (event) => {
   previewPointer = [event.clientX, event.clientY];
+  if (isOverlayEvent(event)) return;
   if (updateHover(event.target)) paint();
 });
 frame.addEventListener('mouseleave', () => {
   previewPointer = undefined;
   if (updateHover(null)) paint();
 });
-// The outer window's animation callbacks can run before the iframe dispatches scroll.
-doc.addEventListener('scroll', paintOnScroll, { capture: true, passive: true });
+// Overlays live in document coordinates and scroll with the compositor. On scroll, only re-hit-test
+// a stationary pointer so hover moves to the new element beneath it (or refresh if an active or
+// hovered target is inside a sticky/fixed ancestor).
+doc.addEventListener('scroll', () => {
+  if (!inlineOn()) return;
+  const hit = previewPointer
+    ? doc.elementsFromPoint(...previewPointer).find((node) => node !== overlayHost) ?? null
+    : null;
+  if ((previewPointer && updateHover(hit)) || hasPinnedOverlay) paint();
+}, { capture: true, passive: true });
 win.addEventListener('resize', () => paint());
 doc.addEventListener('submit', (event) => event.preventDefault(), true);
 doc.addEventListener('click', (event) => {
+  if (isOverlayEvent(event)) return;
   const node = event.target;
   // Nothing on the page leads away or sends anything in the editor; a link to another page of the
   // site opens it here: a link that is not a text to edit at once, any link with Strg (⌘).
@@ -821,50 +911,45 @@ function fitFrame() {
   const metrics = frameMetrics({ width: canvas.clientWidth, height: canvas.clientHeight, mobile: device === 'mobile', phone: isPhone() });
   if (!metrics) return;
   frameScale = metrics.scale;
-  doc.documentElement.style.setProperty('--ve-outline-px', `${1 / frameScale}px`);
+  overlayHost.style.setProperty('--ve-px', `${1 / frameScale}px`);
+  overlayHost.style.setProperty('--ve-inv-scale', `${1 / frameScale}`);
+  overlayHost.style.setProperty('--ve-stage-w', `${canvas.clientWidth}px`);
   Object.assign(frame.style, { width: `${metrics.width}px`, height: `${metrics.height}px`, transform: metrics.scale === 1 ? '' : `scale(${metrics.scale})` });
   paint();
 }
 new ResizeObserver(fitFrame).observe(canvas);
 
-// ---- Overlay: outlines and tool bars over the page frame ----
-const overlay = $('#ve-overlay');
+// ---- Overlay: outlines and tool bars inside the preview document ----
 let paintFrame = null;
+let hasPinnedOverlay = false;
 function paint() {
   if (paintFrame !== null) return;
   paintFrame = requestAnimationFrame(() => { paintFrame = null; paintNow(); });
 }
-function paintOnScroll() {
-  if (!inlineOn()) return;
-  updateHover(previewPointer ? doc.elementFromPoint(...previewPointer) : null);
-  if (paintFrame !== null) cancelAnimationFrame(paintFrame);
-  paintFrame = null;
-  paintNow();
+function isPinned(node) {
+  for (let current = node; current && current !== doc.documentElement; current = current.parentElement) {
+    const position = win.getComputedStyle(current).position;
+    if (position === 'fixed' || position === 'sticky') return true;
+  }
+  return false;
 }
-function rectOf(els, { scaled = true } = {}) {
-  return viewportRect(els, scaled ? frameScale : 1);
+function rectOf(els) {
+  return documentRect(els, overlayHost.getBoundingClientRect());
 }
 function box(rect, className) {
-  const node = el('div', { className });
+  const node = el('div', { className: `ve-box ${className}` });
   Object.assign(node.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
   return node;
 }
-function place(node, x, y) {
-  node.style.left = `${Math.max(4, Math.min(x, overlay.clientWidth - node.offsetWidth - 4))}px`;
-  node.style.top = `${Math.max(4, Math.min(y, overlay.clientHeight - node.offsetHeight - 4))}px`;
-}
-
-function visibleHoverRect(elements) {
-  const rect = rectOf(elements);
-  return rect && rect.left < overlay.clientWidth && rect.left + rect.width > 0
-    && rect.top < overlay.clientHeight && rect.top + rect.height > 0 ? rect : null;
-}
-
-function hoverChip(className, text, x, y) {
-  if (x < 0 || y < 0 || x >= overlay.clientWidth || y >= overlay.clientHeight) return;
-  const chip = el('div', { className }, text);
-  Object.assign(chip.style, { left: `${x}px`, top: `${y}px` });
-  overlay.append(chip);
+function place(node, x, y, { clampBottom = true } = {}) {
+  const inv = 1 / frameScale;
+  const pad = 4 * inv;
+  const docW = doc.documentElement.clientWidth;
+  const docH = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0, win.innerHeight);
+  const w = node.offsetWidth * inv;
+  const h = node.offsetHeight * inv;
+  node.style.left = `${Math.max(pad, Math.min(x, Math.max(pad, docW - w - pad)))}px`;
+  node.style.top = `${Math.max(pad, clampBottom ? Math.min(y, Math.max(pad, docH - h - pad)) : y)}px`;
 }
 
 const pageData = () => (current ? dataOf(`page:${current}`) : null);
@@ -872,28 +957,13 @@ const pageSections = () => schemaAt(`page:${current}`, ['sections']);
 const hasSectionChoices = (field) => field?.types?.some(({ name }) =>
   allowsSection(field, name) && (name !== 'pattern' || slugsIn('patterns').length > 0));
 
-// Draw on the marked nodes so their outlines scroll with the theme even on compositor-only frames.
-let outlined = new Map();
 function paintNow() {
-  const next = new Map();
-  paintControls((elements, state) => {
-    for (const element of elements) {
-      next.set(element, next.has(element) ? `${next.get(element)} ${state}` : state);
-    }
-  });
-  for (const element of outlined.keys()) {
-    if (!next.has(element)) element.removeAttribute('data-ve-outline');
-  }
-  for (const [element, state] of next) {
-    if (outlined.get(element) !== state) element.setAttribute('data-ve-outline', state);
-  }
-  outlined = next;
-}
-function paintControls(outline) {
   overlay.replaceChildren();
+  hasPinnedOverlay = false;
   formHandle?.select?.(structureOn() ? selected : null);
   const page = pageData();
   if (!model || !page || !inlineOn()) return;
+  const inv = 1 / frameScale;
   const field = pageSections();
   const canAdd = hasSectionChoices(field);
   if (structureOn() && !page.sections?.length) {
@@ -901,10 +971,14 @@ function paintControls(outline) {
     const main = doc.querySelector('main') ?? doc.body;
     main.style.minHeight = '320px';
     const rect = rectOf([main]);
-    const empty = box(rect, 've-empty');
-    empty.append(el('p', {}, t('page.noSections')));
-    if (canAdd) empty.append(button(t('section.addPlus'), null, () => addSection(0), 've-primary'));
-    overlay.append(empty);
+    if (rect) {
+      const empty = el('div', { className: 've-empty' });
+      Object.assign(empty.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+      const inner = el('div', { className: 've-empty-inner' }, el('p', {}, t('page.noSections')));
+      if (canAdd) inner.append(button(t('section.addPlus'), null, () => addSection(0), 've-primary'));
+      empty.append(inner);
+      overlay.append(empty);
+    }
   }
 
   const sectionLabel = (index) => {
@@ -917,24 +991,26 @@ function paintControls(outline) {
   // The section under the pointer, outlined and named.
   const hoverSection = structureOn() && hover.section != null && hover.section !== selected
     ? model.sections.get(hover.section) ?? [] : [];
-  const hovered = visibleHoverRect(hoverSection);
+  const hovered = rectOf(hoverSection);
   if (hovered && page.sections[hover.section]) {
-    outline(hoverSection, 'section-hover');
-    hoverChip('ve-chip ve-chip-soft', sectionLabel(hover.section), hovered.left + 8, hovered.top + 8);
+    overlay.append(box(hovered, 've-section ve-hover'));
+    const chip = el('div', { className: 've-chip ve-chip-soft' }, sectionLabel(hover.section));
+    overlay.append(chip);
+    place(chip, hovered.left + 8 * inv, hovered.top + 8 * inv);
   }
   // The selected section: its name, its tools (words in their tooltips) and "+ Abschnitt" on both
   // edges; while one of its texts is edited, only its outline (the text's bar is enough).
   const index = structureOn() && selected != null && page.sections[selected] ? selected : null;
   const selectedSection = index != null ? model.sections.get(index) ?? [] : [];
   const sectionRect = rectOf(selectedSection);
-  if (sectionRect) outline(selectedSection, 'section');
+  if (sectionRect) overlay.append(box(sectionRect, 've-section'));
   if (sectionRect && !active) {
     const section = page.sections[index];
     const def = schemaAt(`page:${current}`, ['sections', index]);
     const fixed = isFixedSection(field, section);
     const chip = el('div', { className: 've-chip' }, sectionLabel(index));
     overlay.append(chip);
-    place(chip, sectionRect.left + 8, sectionRect.top + 8);
+    place(chip, sectionRect.left + 8 * inv, sectionRect.top + 8 * inv);
     const tool = (glyph, words, fn, { disabled = false, danger = false, wide = false } = {}) => {
       const b = button('', words, fn, `ve-tool${danger ? ' ve-danger' : ''}${wide ? ' ve-wide-tool' : ''}`);
       b.append(el('span', { ariaHidden: 'true' }, glyph));
@@ -943,7 +1019,7 @@ function paintControls(outline) {
       return b;
     };
     const bar = el('div', { className: 've-bar ve-section-bar', role: 'toolbar', ariaLabel: t('section') });
-    const compact = sectionRect.width < 500;
+    const compact = sectionRect.width * frameScale < 500;
     if (def) bar.append(tool('✎', t('section.edit'), () => formHandle?.reveal(['sections', index]), { wide: !compact }));
     if (!fixed && field) {
       for (const [offset, glyph, words] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
@@ -961,28 +1037,34 @@ function paintControls(outline) {
       bar.append(tool('🗑', t('remove'), () => removeSection(index), { danger: true }));
     }
     overlay.append(bar);
-    const top = compact ? sectionRect.top - bar.offsetHeight - 22 : sectionRect.top + 10;
-    place(bar, sectionRect.left + sectionRect.width - bar.offsetWidth - 10,
-      top < 0 && compact ? sectionRect.top + sectionRect.height + 22 : Math.max(top, 10));
+    const barW = bar.offsetWidth * inv;
+    const barH = bar.offsetHeight * inv;
+    const top = compact ? sectionRect.top - barH - 22 * inv : sectionRect.top + 10 * inv;
+    const below = top < 4 * inv && compact;
+    place(bar, sectionRect.left + sectionRect.width - barW - 10 * inv,
+      below ? sectionRect.top + sectionRect.height + 22 * inv : Math.max(top, 10 * inv),
+      { clampBottom: !below });
     for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
       if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
       const add = Object.assign(button(`+ ${t('section')}`, null, () => addSection(at), 've-add'), { title: t('section.addHere') });
       overlay.append(add);
-      place(add, sectionRect.left + sectionRect.width / 2 - add.offsetWidth / 2, (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - add.offsetHeight / 2);
+      place(add, sectionRect.left + sectionRect.width / 2 - (add.offsetWidth * inv) / 2,
+        (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - (add.offsetHeight * inv) / 2);
     }
   }
 
   // A list entry, when the layout may be changed.
   const item = hover.item;
   if (item?.el.isConnected) {
-    const rect = visibleHoverRect([item.el]);
+    const rect = rectOf([item.el]);
     const list = getAt(dataOf(item.source), item.path.slice(0, -1));
     const listDef = schemaAt(item.source, item.path.slice(0, -1));
     const i = item.path.at(-1);
     if (rect && Array.isArray(list)) {
+      if (isPinned(item.el)) hasPinnedOverlay = true;
       const status = listStatus(list.length, listDef);
       const { errors } = fieldIssues(list, listDef, validateField, { includeEmpty: true });
-      outline([item.el], errors.length ? 'item invalid' : 'item');
+      overlay.append(box(rect, errors.length ? 've-item ve-invalid' : 've-item'));
       const up = button('↑', t('item.moveUp'), () => change(() => list.splice(i - 1, 0, ...list.splice(i, 1))));
       const down = button('↓', t('item.moveDown'), () => change(() => list.splice(i + 1, 0, ...list.splice(i, 1))));
       const dup = button('⧉', t('item.duplicate'), () => change(() => list.splice(i + 1, 0, structuredClone(list[i]))));
@@ -995,7 +1077,7 @@ function paintControls(outline) {
           : errors.length ? el('span', { className: 've-field-limit ve-limit-error' }, errors[0].message) : null,
         up, down, dup, del);
       overlay.append(bar);
-      place(bar, rect.left + rect.width - bar.offsetWidth, rect.top - bar.offsetHeight - 4);
+      place(bar, rect.left + rect.width - bar.offsetWidth * inv, rect.top - (bar.offsetHeight + 4) * inv);
     }
   }
 
@@ -1010,7 +1092,8 @@ function paintControls(outline) {
       invalidLists.set(key, fieldIssues(list, listDef, validateField, { includeEmpty: validatedPaths.has(fileOf(entry.source)) }).errors.length > 0);
     }
     if (!invalidLists.get(key)) continue;
-    outline([entry.el], 'invalid');
+    const rect = rectOf([entry.el]);
+    if (rect) overlay.append(box(rect, 've-field-invalid'));
   }
 
   for (const [id, entries] of model.fields) {
@@ -1022,31 +1105,40 @@ function paintControls(outline) {
     if (!errors.length) continue;
     for (const entry of entries) {
       if (!entry.el?.isConnected || entry.el === active?.el) continue;
-      outline([entry.el], 'invalid');
+      const rect = rectOf([entry.el]);
+      if (rect) overlay.append(box(rect, 've-field-invalid'));
     }
   }
 
   if (hover.image && hover.image !== active?.el) {
-    const rect = visibleHoverRect([hover.image]);
+    const rect = rectOf([hover.image]);
     if (rect) {
-      outline([hover.image], 'image');
-      hoverChip('ve-chip ve-image-chip', t('image.clickToChange'), rect.left + 8, rect.top + rect.height - 34);
+      if (isPinned(hover.image)) hasPinnedOverlay = true;
+      overlay.append(box(rect, 've-image'));
+      const tag = el('div', { className: 've-chip ve-image-chip' }, t('image.clickToChange'));
+      overlay.append(tag);
+      place(tag, rect.left + 8 * inv, rect.top + rect.height - 34 * inv);
     }
   }
   if (hover.field && hover.field !== active?.el) {
     const part = hover.field.dataset.werftPart;
     const elements = part !== undefined ? [...doc.querySelectorAll(`[data-werft-part="${part}"]`)] : [hover.field];
-    if (visibleHoverRect(elements)) outline(elements, 'field');
+    const rect = rectOf(elements);
+    if (rect) {
+      if (isPinned(hover.field)) hasPinnedOverlay = true;
+      overlay.append(box(rect, 've-field'));
+    }
   }
   if (active?.el.isConnected) {
     const rect = rectOf([active.el]);
     if (rect) {
+      if (isPinned(active.el)) hasPinnedOverlay = true;
       const def = schemaAt(active.source, active.path);
       const value = getAt(dataOf(active.source), active.path);
       const counter = lengthStatus(value, def, visibleLength);
       const { errors, warnings } = fieldIssues(value, def, validateField, { includeEmpty: active.started || validatedPaths.has(fileOf(active.source)) });
-      const state = errors.length ? 'active invalid' : (warnings.length || counter?.state === 'warning') ? 'active warning' : 'active';
-      outline([active.el], state);
+      const stateClass = errors.length ? ' ve-invalid' : (warnings.length || counter?.state === 'warning') ? ' ve-warning' : '';
+      overlay.append(box(rect, `ve-active${stateClass}`));
       const owner = ownerOf(active.source, active.path);
       // A text of a part within a section (a link, an entry) is named with that part.
       const inPart = owner && owner.path.length > (/^(page|pattern):/.test(active.source) ? 2 : 0);
@@ -1068,7 +1160,9 @@ function paintControls(outline) {
       done.addEventListener('mousedown', (event) => event.preventDefault());
       bar.append(done);
       overlay.append(bar);
-      place(bar, rect.left, rect.top - bar.offsetHeight - 6 < 0 ? rect.top + rect.height + 6 : rect.top - bar.offsetHeight - 6);
+      const barH = bar.offsetHeight * inv;
+      const above = rect.top - barH - 6 * inv;
+      place(bar, rect.left, above < 4 * inv ? rect.top + rect.height + 6 * inv : above);
     }
   }
 }
@@ -1362,7 +1456,7 @@ function sectionTo(index, fn) {
   change(fn);
   selected = index;
   formHandle?.reveal(['sections', index]);
-  const top = rectOf(model.sections.get(index) ?? [], { scaled: false })?.top;
+  const top = documentRect(model.sections.get(index) ?? [])?.top;
   if (top != null && (top < 0 || top > win.innerHeight - 80)) win.scrollBy({ top: top - 40, behavior: 'smooth' });
   paint();
 }
@@ -2672,7 +2766,7 @@ const app = {
   showSection(index) {
     if (!structureOn()) return;
     selected = index;
-    const rect = rectOf(model.sections.get(index) ?? [], { scaled: false });
+    const rect = documentRect(model.sections.get(index) ?? []);
     if (rect && (rect.top < 0 || rect.top > win.innerHeight - 80)) win.scrollBy({ top: rect.top - 40, behavior: 'smooth' });
     paint();
   },

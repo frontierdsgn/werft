@@ -26,18 +26,19 @@ export const unmark = (text) => text.replace(ALL, '');
 const STRUCTURE = new Set(['type', 'template', 'pattern', 'status', 'publish_date', 'unpublish_date', 'form', 'id', 'slug', 'focus', 'provider']);
 const IMAGE = /\.(jpe?g|png|gif|webp|svg|avif)$/i;
 
-// A section may span several elements. Their live viewport rectangles already include scrolling.
-export function viewportRect(elements, scale) {
+// A section may span several elements. Subtracting the overlay host's viewport rectangle gives
+// coordinates in the preview document, independent of scroll position and frame scaling.
+export function documentRect(elements, origin = { left: 0, top: 0 }) {
   const rects = elements.filter((node) => node?.isConnected)
     .map((node) => node.getBoundingClientRect()).filter((rect) => rect.width || rect.height);
   if (!rects.length) return null;
   const left = Math.min(...rects.map((rect) => rect.left));
   const top = Math.min(...rects.map((rect) => rect.top));
   return {
-    left: left * scale,
-    top: top * scale,
-    width: (Math.max(...rects.map((rect) => rect.right)) - left) * scale,
-    height: (Math.max(...rects.map((rect) => rect.bottom)) - top) * scale,
+    left: left - origin.left,
+    top: top - origin.top,
+    width: Math.max(...rects.map((rect) => rect.right)) - left,
+    height: Math.max(...rects.map((rect) => rect.bottom)) - top,
   };
 }
 

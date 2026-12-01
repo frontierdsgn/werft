@@ -17,8 +17,9 @@ commit, the public page shows it), and discards the rest with "Alle Änderungen 
 commit).
 
 - **Handles.** The text in the frame: `frameLocator('#ve-frame').getByRole('heading', …)` with
-  `isContentEditable`; the bar `#ve-overlay .ve-field-bar` (`.ve-field-label`, its buttons); the
-  section `#ve-overlay .ve-section`, in the panel `details[data-path='["sections",0]'].ve-selected`;
+  `isContentEditable`; inside `#ve-frame`'s shadow overlay `#ve-overlay`: the bar `.ve-field-bar`
+  (`.ve-field-label`, its buttons) and the section outline `.ve-section`; in the panel
+  `details[data-path='["sections",0]'].ve-selected`;
   the panel's counter `[data-field-path='["sections",0,"heading"]'] .ve-field-count`; the placeholder
   `getComputedStyle(el, '::before').content`.
 - **Proof.** `plain-bar.json`, `limit.json`, `index.json`, `public-index.html`, `rich-bar.json`,

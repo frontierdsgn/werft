@@ -7,7 +7,7 @@ import { html } from '../lib/index.js';
 // The admin imports `werft`, which its import map points at the copied lib/; here it is lib/.
 const lib = new URL('../lib/index.js', import.meta.url).href;
 registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
-const { pageRenderer, editableOn, textOf, unmark, viewportRect } = await import('../admin/visual-map.js');
+const { pageRenderer, editableOn, textOf, unmark, documentRect } = await import('../admin/visual-map.js');
 
 const theme = {
   blocks: {
@@ -115,17 +115,23 @@ test('textOf keeps breaks between lines from contenteditable paste', () => {
     'First\n\nlast');
 });
 
-test('overlay geometry scales fresh viewport positions for flowing and pinned elements', () => {
+test('documentRect maps elements to document coordinates independent of scroll', () => {
   const element = (left, top, width, height) => ({
     isConnected: true,
     getBoundingClientRect() { return { left, top, width, height, right: left + width, bottom: top + height }; },
   });
-  let flowing = element(20, 120, 400, 180);
-  const pinned = element(10, 0, 360, 40);
+  const first = element(20, 120, 400, 180);
+  const second = element(10, 300, 360, 40);
   const hidden = element(0, -500, 0, 0);
   const detached = { isConnected: false };
-  assert.deepEqual(viewportRect([flowing, pinned, hidden, detached], 0.5), { left: 5, top: 0, width: 205, height: 150 });
-  flowing = element(20, -40, 400, 180);
-  assert.deepEqual(viewportRect([flowing, pinned], 0.5), { left: 5, top: -20, width: 205, height: 90 });
-  assert.equal(viewportRect([hidden, detached], 1), null);
+  // At scrollY = 0, overlay host is at (0, 0).
+  assert.deepEqual(documentRect([first, second, hidden, detached], { left: 0, top: 0 }), { left: 10, top: 120, width: 410, height: 220 });
+  // After scrolling down 250 px, both the elements and the overlay host shift by -250 px; the document rect is unchanged.
+  assert.deepEqual(
+    documentRect([element(20, 120 - 250, 400, 180), element(10, 300 - 250, 360, 40)], { left: 0, top: -250 }),
+    { left: 10, top: 120, width: 410, height: 220 },
+  );
+  // Without an origin, returns viewport coordinates.
+  assert.deepEqual(documentRect([first]), { left: 20, top: 120, width: 400, height: 180 });
+  assert.equal(documentRect([hidden, detached], { left: 0, top: 0 }), null);
 });

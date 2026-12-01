@@ -192,7 +192,7 @@ try {
     await page.keyboard.type('A');
     await page.keyboard.press('Backspace');
     await frame.getByRole('main').getByRole('link', { name: 'Kontakt' }).click();
-    await page.locator('#ve-overlay').getByRole('button', { name: 'Link' }).click();
+    await page.frameLocator('#ve-frame').locator('#ve-overlay').getByRole('button', { name: 'Link' }).click();
     await dialog(page).getByRole('heading', { name: 'Link ändern' }).waitFor();
     expect(await dialog(page).getByRole('radio', { name: 'Seite oder Beitrag' }).isChecked(), 'the link reopens as a page');
     expect(await dialog(page).getByRole('button', { name: /^Kontakt/ }).getAttribute('aria-current') === 'true', 'Kontakt is marked as the link\'s page');
@@ -205,7 +205,7 @@ try {
     await page.keyboard.press('End');
     await page.keyboard.type(' Kontakt');
     for (let i = 0; i < 7; i++) await page.keyboard.press('Shift+ArrowLeft');
-    await page.locator('#ve-overlay').getByRole('button', { name: 'Link' }).click();
+    await page.frameLocator('#ve-frame').locator('#ve-overlay').getByRole('button', { name: 'Link' }).click();
     await dialog(page).getByRole('heading', { name: 'Link einfügen' }).waitFor();
     await page.keyboard.type('Kontakt');
     await page.keyboard.press('Enter');

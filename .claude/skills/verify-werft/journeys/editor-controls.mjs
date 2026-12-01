@@ -59,7 +59,7 @@ export default theme;
     assert.equal(await duplicate.count(), 0);
     await page.keyboard.press('Escape');
     await page.frameLocator('#ve-frame').locator('.ve-unknown-section').click();
-    const toolbar = page.locator('.ve-section-bar');
+    const toolbar = page.frameLocator('#ve-frame').locator('#ve-overlay .ve-section-bar');
     await toolbar.getByRole('button', { name: 'Entfernen' }).waitFor();
     assert.equal(await toolbar.getByRole('button', { name: 'Duplizieren' }).count(), 0);
     const count = await rows.count();

@@ -105,14 +105,14 @@ export default theme;
     // A click selects the section (and edits its heading in place); Escape ends the text, the section stays selected.
     await frame.getByRole('heading', { name: 'Eigener Kopfbereich' }).click();
     await page.keyboard.press('Escape');
-    await page.getByText('Kopfbereich · Fester Abschnitt', { exact: true }).waitFor(wait);
-    const tools = page.locator('.ve-section-bar');
+    await frame.locator('#ve-overlay').getByText('Kopfbereich · Fester Abschnitt', { exact: true }).waitFor(wait);
+    const tools = frame.locator('#ve-overlay .ve-section-bar');
     await tools.getByRole('button', { name: /Abschnitt bearbeiten/ }).waitFor(wait);
     expect(await tools.getByRole('button', { name: /Nach oben|Nach unten|Entfernen|Duplizieren/ }).count() === 0, 'the fixed section has layout controls');
-    expect(await page.locator('#ve-overlay').getByRole('button', add).count() === 1, 'the page offers to insert above the fixed header');
+    expect(await frame.locator('#ve-overlay').getByRole('button', add).count() === 1, 'the page offers to insert above the fixed header');
   });
   await j.step('the page picker still offers only an allowed section', async (page) => {
-    await page.locator('#ve-overlay').getByRole('button', add).last().click();
+    await frame.locator('#ve-overlay').getByRole('button', add).last().click();
     expect(await dialog.locator('.ve-section-card').count() === 1, 'the page picker offers a disallowed section');
     await dialog.getByRole('button', { name: 'Text', exact: true }).waitFor(wait);
   });
