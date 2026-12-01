@@ -309,9 +309,9 @@ show every part.
    <!-- x-release-please-start-version -->
    ```json
    { "type": "module", "scripts": { "build": "werft build", "dev": "werft dev" },
-     "dependencies": { "werft": "npm:@phaseonebig/werft@^0.8.0" } }
+     "dependencies": { "werft": "npm:@phaseonebig/werft@^0.9.0" } }
    ```
-   or from the git tag: `"werft": "github:frontierdsgn/werft#v0.8.0"`.
+   or from the git tag: `"werft": "github:frontierdsgn/werft#v0.9.0"`.
    <!-- x-release-please-end -->
    While werft is 0.y.z, `^0.y.z` takes the patch releases of that minor (security fixes) and no
    breaking change. A new werft version is a new tag and npm version (see

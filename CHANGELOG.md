@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/frontierdsgn/werft/compare/v0.8.0...v0.9.0) (2026-12-01)
+
+
+### Features
+
+* **admin:** name pages as the navigation does and add new pages to it ([#242](https://github.com/frontierdsgn/werft/issues/242)) ([9c1ef0f](https://github.com/frontierdsgn/werft/commit/9c1ef0f9080f6712c2b1eed3e1bd191fc90a9504))
+
 ## [0.8.0](https://github.com/frontierdsgn/werft/compare/v0.7.0...v0.8.0) (2026-12-01)
 
 
