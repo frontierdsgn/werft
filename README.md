@@ -89,7 +89,9 @@ mode to enter; what is open shows in the address (`#page:kontakt`, `#page:kontak
 language).
 
 - **The sidebar** opens as a drawer with "Seiten" at the top left and closes after a choice or
-  with Escape. It is a map: the pages as a tree with their status, each post type, "Website"
+  with Escape. It is a map: the pages as a tree with their status, each named as the navigation
+  names it (the text of the first menu item that leads to the page, the full title as a tooltip)
+  and the pages in a menu first, in the menu's order; each post type, "Website"
   (settings, menus, "Bilder und Dateien" with the number of files, "Einsendungen" with the number
   of submissions this browser has not shown yet, users) and "Weitere Inhalte" (patterns, forms,
   terms, redirects, deleted entries); "Mein Konto" and "Abmelden" at the bottom. Its search
@@ -1019,6 +1021,17 @@ in display order. `ctx.menu('main')` gives the theme the menu with its tree inta
 renders the levels it uses. Entries without children can omit `items`, so existing flat menus
 work as before. Page links in sub-items follow address changes just like the top-level links.
 
+An item that leads to a page that is not published (a draft, under review, scheduled, past its end
+date) is left out of `ctx.menu()` with its sub-items; the editor's preview shows it. An item that
+leads to a page that is not there stays, and `werft check` reports it.
+
+"+ Neue Seite" offers "In der Navigation zeigen" (ticked) to whoever may change a menu: the new
+page, a draft, becomes an item of the first menu location the user may change, after the menu's
+last link into the site (links to other websites stay at the end), with its address written as the
+items before it write theirs (`kontakt.html`, `kontakt/`, `/kontakt/`), in the same undoable
+change. Like every page link in a menu, it follows the page's address changes when written as
+`kontakt.html`, and stays when the page is deleted.
+
 ```js
 function menuList(items, ctx) {
   return ctx.html`<ul>${items.map((item) => ctx.html`<li>
@@ -1417,8 +1430,8 @@ An entry with status "Veröffentlicht" and a future "Veröffentlichen am" (`publ
 of the build until it is due. An optional "Ausblenden am" (`unpublish_date`, also on patterns and
 single sections) leaves the entry, pattern or section out again once that time has passed, and the
 editor marks it "Abgelaufen". After its end date, a page or post drops out of the build and its
-address answers with the 404 page (no redirect is added); menu items and links in the content that
-point to it stay as they are and lead there. Publishing or hiding changes no file, so something must rebuild the
+address answers with the 404 page (no redirect is added); links in the content that point to it
+stay as they are and lead there, and menu items that point to it are left out (see [Menus](#menus)). Publishing or hiding changes no file, so something must rebuild the
 site after the date passes. The gateway's `/api/werft/tick` does that when a publish or unpublish
 date has passed since the last build, once per due change (again after 15 minutes if that build did
 not happen), and does nothing otherwise. It needs a signed-in user or the tick key.

@@ -393,6 +393,8 @@ export default {
   'page.pickTemplate': 'Choose a page template',
   'page.blank': 'Blank page',
   'page.titleLabel': 'Title of the page',
+  'page.inNavigation': 'Show in the navigation',
+  'page.inNavigationHint': 'The page becomes an entry in “{menu}”. It shows on the website once the page is published.',
   address: 'Address',
   'address.home': 'The home page is always at the address of the website.',
   'address.rename': 'If you change the address, the old one leads to the new one, and links on the website go to the new one.',

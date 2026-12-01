@@ -21,6 +21,7 @@ import { formView, mediaView, submissionsView, usersView, deletedView, accountVi
 import { retargetLink, retargetLinks, mentions, movedRedirects, retargetParents } from './rename.js';
 import { draftKey, collectDraft, changedSince, applyDraft } from './drafts.js';
 import { duplicatePage } from './duplicate.js';
+import { menuNames, menuEntry } from './menus.js';
 import { entryOf, deletedEntries, restoredEntry } from './deleted.js';
 import { textsOf, search } from './search.js';
 import { helpContent } from './help.js';
@@ -1636,8 +1637,8 @@ function confirmDialog(title, text, yes, { other, cancel = t('cancel') } = {}) {
   return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes' ? true : dialog.returnValue === 'other' ? 'other' : false), { once: true }));
 }
 // With `choice` ({ label, value, options: [{ value, label }] }) the dialog also offers a choice, and
-// the answer is { text, choice }.
-function promptDialog(title, label, value = '', { yes = t('create'), hint = '', choice } = {}) {
+// with `check` ({ label, hint, checked }) a box to tick; the answer is then { text, choice, check }.
+function promptDialog(title, label, value = '', { yes = t('create'), hint = '', choice, check } = {}) {
   const dialog = $('#ve-prompt');
   dialog.querySelector('h2').textContent = title;
   Object.assign(dialog.querySelector('.ve-hint'), { textContent: hint, hidden: !hint });
@@ -1647,12 +1648,15 @@ function promptDialog(title, label, value = '', { yes = t('create'), hint = '', 
   input.value = value;
   const select = choice && el('select', {}, ...choice.options.map((o) => el('option', { value: o.value, selected: o.value === choice.value }, o.label)));
   const extra = choice && el('label', {}, el('span', {}, choice.label), select);
-  if (extra) input.closest('label').after(extra);
+  const box = check && el('input', { type: 'checkbox', checked: !!check.checked });
+  const boxLabel = check && el('div', { className: 've-prompt-check' }, el('label', { className: 've-radio' }, box, el('span', {}, check.label)), check.hint ? el('small', { className: 've-hint' }, check.hint) : null);
+  for (const added of [boxLabel, extra]) if (added) input.closest('label').after(added);
   dialog.showModal();
   return new Promise((resolve) => dialog.addEventListener('close', () => {
     extra?.remove();
+    boxLabel?.remove();
     const text = dialog.returnValue === 'ok' && input.value.trim() ? input.value.trim() : null;
-    resolve(choice && text ? { text, choice: select.value } : text);
+    resolve((choice || check) && text ? { text, choice: select?.value, check: !!box?.checked } : text);
   }, { once: true }));
 }
 
@@ -1674,7 +1678,7 @@ function describe(source) {
   // A page not translated yet is named as in the language it exists in.
   const name = data?.title ?? (FOLDERS[kind] ? titleOf(FOLDERS[kind], slug) : slug);
   return {
-    page: { kind: t('page'), title: name },
+    page: { kind: t('page'), title: (kind === 'page' && navNames(lang).get(slug)?.label) || name },
     ...(typeOfKind(kind) && { [kind]: { kind: typeOfKind(kind).singular ?? t('post'), title: name } }),
     ...(taxonomyOfKind(kind) && { [kind]: { kind: taxonomyOfKind(kind).singular ?? t('term'), title: name } }),
     pattern: { kind: t('pattern'), title: name },
@@ -2256,7 +2260,11 @@ function drawPages() {
   const shown = selection;
   const changed = new Set(changedPaths());
   const order = (a, b) => (b.slug === 'index') - (a.slug === 'index') || String(a.data.title ?? a.slug).localeCompare(String(b.data.title ?? b.slug), locale());
-  const pages = slugsIn('pages').map((slug) => ({ slug, data: files.get(fileOf(`page:${slug}`)).data })).sort(order);
+  // The home page first, then the pages in a menu in the menu's order, then the others.
+  const names = navNames(lang);
+  const menuRank = (slug) => names.get(slug)?.rank ?? Infinity;
+  const pageOrder = (a, b) => (b.slug === 'index') - (a.slug === 'index') || (menuRank(a.slug) > menuRank(b.slug)) - (menuRank(a.slug) < menuRank(b.slug)) || order(a, b);
+  const pages = slugsIn('pages').map((slug) => ({ slug, data: files.get(fileOf(`page:${slug}`)).data })).sort(pageOrder);
   // Pages below their parent page, in the same order there, indented.
   const listed = new Set(pages.map((p) => p.slug));
   const addresses = siteAddresses({ site, theme, content: content(), preview: true });
@@ -2307,7 +2315,10 @@ function drawPages() {
   };
   if (can('content')) {
     sections.push(group(t('pages'), el('ul', {}, ...pages.map(({ slug, data }) => {
-      const row = item(`page:${slug}`, data.title ?? slug, note(slug === 'index' && t('page.home'), missing(slug)), tag(data));
+      // Named as the navigation names it, with the full title as a tooltip.
+      const label = names.get(slug)?.label ?? data.title ?? slug;
+      const row = item(`page:${slug}`, label, note(slug === 'index' && t('page.home'), missing(slug)), tag(data));
+      if (data.title && data.title !== label) row.firstChild.title = data.title;
       if (parentsOf(slug).length) row.style.paddingInlineStart = `${parentsOf(slug).length * 16}px`;
       return row;
     })),
@@ -2459,6 +2470,53 @@ const addressesNow = () => siteAddresses({ site, theme, content: content(), prev
 const pageAddress = (slug, l = lang, addresses = addressesNow()) => `${base}${addresses.page(slug, l).url}`;
 // A page's parent page (the default language's page decides, as in the build), '' for none.
 const parentOf = (slug) => (files.get(fileOf(`page:${slug}`, defaultLang))?.data ?? files.get(fileOf(`page:${slug}`))?.data)?.parent ?? '';
+// The menus as a language shows them: its own menus, else the default language's of each location.
+function menusIn(l) {
+  if (!isDefault(l) && l === lang && views.has(`${lang}:menus`)) return views.get(`${lang}:menus`).data;
+  return { ...files.get(fileOf('menus', defaultLang))?.data, ...(isDefault(l) ? {} : files.get(fileOf('menus', l))?.data) };
+}
+// The pages' addresses, from their slugs and parents only, and how the menus of a language name
+// the pages (admin/menus.js); kept until the menus or the pages change.
+const navigation = new Map(); // language → { key, addresses, pageOf, names }
+function navigationOf(l) {
+  const pagesOf = (code) => slugsIn('pages', code).map((slug) => ({ slug, parent: files.get(fileOf(`page:${slug}`, code))?.data?.parent }));
+  const pages = pagesOf(defaultLang);
+  const others = Object.fromEntries(languages.slice(1).map((code) => [code, { pages: pagesOf(code) }]));
+  const menus = menusIn(l);
+  const key = JSON.stringify([l, pages, others, menus]);
+  if (navigation.get(l)?.key !== key) {
+    const addresses = siteAddresses({ site, theme, content: { pages, languages: others }, preview: true });
+    const pageOf = (url) => addresses.pageOf(url, `${langPrefix(l)}index.html`)?.slug ?? null;
+    navigation.set(l, { key, addresses, pageOf, names: menuNames(menus, pageOf) });
+  }
+  return navigation.get(l);
+}
+// slug → { label, rank }: the label of the first menu item that leads to the page, and its place.
+const navNames = (l) => navigationOf(l).names;
+// The first menu location the user may change: { id, label }, null without one.
+function firstMenu() {
+  const location = settingsFile('menus')?.fields?.find((f) => f.fields?.some((field) => field.name === 'items'));
+  return location ? { id: location.name, label: fieldText(location.label) ?? location.name } : null;
+}
+// Adds a page of the editor's language to the end of the first menu's links into the site, named
+// `label`, with its address in the form the menu's other items use (admin/menus.js). Part of the
+// caller's change, after the page is added: the addresses must know it.
+function addToMenu(slug, label) {
+  const location = firstMenu();
+  if (!location) return;
+  const { addresses, pageOf } = navigationOf(lang);
+  const prefix = langPrefix();
+  const formsOf = (s) => {
+    const at = addresses.page(s, lang);
+    const local = (path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
+    return { name: pageFile(s), address: local(at.url), file: local(at.file) };
+  };
+  const menus = dataOf('menus');
+  const menu = menus[location.id] && typeof menus[location.id] === 'object' ? menus[location.id] : (menus[location.id] = {});
+  if (!Array.isArray(menu.items)) menu.items = [];
+  const { at, item } = menuEntry(menu.items, { slug, label, pageOf, formsOf });
+  menu.items.splice(at, 0, item);
+}
 // Changing an address adds a redirect, and redirects are for administrators (gateway/roles.js).
 const mayRename = (slug) => slug !== 'index' && can('content') && can('structure');
 function addressCard(slug) {
@@ -2568,7 +2626,10 @@ async function newPage() {
     ]);
     if (template === null) return;
   }
-  const title = await promptDialog(t('page.newTitle'), t('page.titleLabel'));
+  // A new page can go straight into the first menu the user may change.
+  const menu = firstMenu();
+  const answer = await promptDialog(t('page.newTitle'), t('page.titleLabel'), '', menu ? { check: { label: t('page.inNavigation'), hint: t('page.inNavigationHint', { menu: menu.label }), checked: true } } : {});
+  const title = menu ? answer?.text : answer;
   if (!title) return;
   const slug = unique('pages', slugify(title));
   const data = { title, status: 'draft', sections: [] };
@@ -2578,7 +2639,10 @@ async function newPage() {
     data.sections = structuredClone(definition.sections ?? []);
     for (const index of definition.fixed ?? []) if (data.sections[index]) data.sections[index].template_slot = index;
   }
-  change(() => { files.set(fileOf(`page:${slug}`), { sha: null, saved: null, data }); });
+  change(() => {
+    files.set(fileOf(`page:${slug}`), { sha: null, saved: null, data });
+    if (menu && answer.check) addToMenu(slug, title);
+  });
   openPage(slug);
 }
 
@@ -2713,7 +2777,8 @@ function entryTitle(path, data) {
   if (language) rest = rest.slice(language.length + 1);
   const [folder, slug] = rest.split('/');
   const setting = folder === 'settings' && Object.keys(SETTINGS).find((k) => SETTINGS[k] === slug);
-  const title = KIND[folder] ? data.title ?? slug : setting && describe(setting).title;
+  const named = folder === 'pages' && navNames(language ?? defaultLang).get(slug)?.label;
+  const title = named || (KIND[folder] ? data.title ?? slug : setting && describe(setting).title);
   return title ? (language ? `${title} (${languageName(language)})` : title) : undefined;
 }
 // The entries that name a media file, by their title.
