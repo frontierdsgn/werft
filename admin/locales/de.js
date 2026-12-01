@@ -395,6 +395,8 @@ export default {
   'page.pickTemplate': 'Seitenvorlage wählen',
   'page.blank': 'Leere Seite',
   'page.titleLabel': 'Titel der Seite',
+  'page.inNavigation': 'In der Navigation zeigen',
+  'page.inNavigationHint': 'Die Seite kommt als Eintrag in „{menu}“. Auf der Website erscheint er, sobald die Seite veröffentlicht ist.',
   address: 'Adresse',
   'address.home': 'Die Startseite ist immer unter der Adresse der Website zu finden.',
   'address.rename': 'Ändern Sie die Adresse, leitet die alte zur neuen weiter, und Links auf der Website führen zur neuen.',
