@@ -451,7 +451,7 @@ overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!
   --ve-shadow:0 8px 28px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.04)}
   #ve-overlay{position:relative;width:0;height:0;overflow:visible;pointer-events:none;font:14px/1.4 var(--ve-sans);color:var(--ve-ink);-webkit-font-smoothing:antialiased}
   #ve-overlay>*{position:absolute;box-sizing:border-box}
-  #ve-overlay button,#ve-overlay .ve-bar{pointer-events:auto}
+  #ve-overlay button,#ve-overlay .ve-bar,#ve-overlay .ve-bridge{pointer-events:auto}
   button{font:inherit;color:inherit;margin:0}
   :focus-visible{outline:2px solid var(--ve-accent);outline-offset:2px}
   .ve-box{border-radius:calc(2 * var(--ve-px,1px));pointer-events:none}
@@ -936,6 +936,20 @@ function isPinned(node) {
 function rectOf(els) {
   return documentRect(els, overlayHost.getBoundingClientRect());
 }
+// A bar placed beside its element leaves a gap; on the way to the bar the pointer crosses it and
+// would leave the element, which hides the bar. An invisible strip over the gap, as wide as both,
+// belongs to the overlay, so the hover stays until the pointer reaches the bar.
+function bridge(bar, rect) {
+  const left = parseFloat(bar.style.left);
+  const top = parseFloat(bar.style.top);
+  const width = bar.offsetWidth / frameScale;
+  const height = bar.offsetHeight / frameScale;
+  const from = top + height <= rect.top ? top + height : rect.top + rect.height;
+  const to = top + height <= rect.top ? rect.top : top;
+  if (!(to > from)) return;
+  const x = Math.min(left, rect.left);
+  overlay.append(box({ left: x, top: from, width: Math.max(left + width, rect.left + rect.width) - x, height: to - from }, 've-bridge'));
+}
 function box(rect, className) {
   const node = el('div', { className: `ve-box ${className}` });
   Object.assign(node.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
@@ -1044,6 +1058,7 @@ function paintNow() {
     place(bar, sectionRect.left + sectionRect.width - barW - 10 * inv,
       below ? sectionRect.top + sectionRect.height + 22 * inv : Math.max(top, 10 * inv),
       { clampBottom: !below });
+    if (compact) bridge(bar, sectionRect);
     for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
       if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
       const add = Object.assign(button(`+ ${t('section')}`, null, () => addSection(at), 've-add'), { title: t('section.addHere') });
@@ -1078,6 +1093,7 @@ function paintNow() {
         up, down, dup, del);
       overlay.append(bar);
       place(bar, rect.left + rect.width - bar.offsetWidth * inv, rect.top - (bar.offsetHeight + 4) * inv);
+      bridge(bar, rect);
     }
   }
 
