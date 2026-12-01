@@ -112,7 +112,7 @@ export async function requireUser(siteName) {
         signin: field('werft-email', t('email'), 'email', 'username') + field('werft-password', t('password'), 'password', 'current-password'),
         forgot: field('werft-email', t('email'), 'email', 'username'),
         reset: field('werft-email', t('email'), 'email', 'username') + field('werft-password', t('password.newMin'), 'password', 'new-password') + field('werft-repeat', t('password.repeat'), 'password', 'new-password'),
-      }[mode]}<p class="werft-error" role="alert"></p><button type="submit">${{ signin: t('signIn'), forgot: t('signIn.sendLink'), reset: t('password.set'), code: t('signIn') }[mode]}</button>`;
+      }[mode]}${mode === 'signin' || mode === 'reset' ? `<label class="werft-reveal"><input id="werft-reveal" type="checkbox">${t('password.show')}</label>` : ''}<p class="werft-error" role="alert"></p><button type="submit">${{ signin: t('signIn'), forgot: t('signIn.sendLink'), reset: t('password.set'), code: t('signIn') }[mode]}</button>`;
       $('.werft-lead').textContent = {
         forgot: t('signIn.forgotLead'),
         code: t('signIn.codeLead'),
@@ -121,6 +121,9 @@ export async function requireUser(siteName) {
         if ([...form.querySelectorAll('.werft-link')].some((b) => b.textContent === text)) return;
         const b = document.createElement('button'); b.type = 'button'; b.className = 'werft-link'; b.textContent = text; b.addEventListener('click', () => show(to)); form.append(b);
       };
+      $('#werft-reveal')?.addEventListener('change', (event) => {
+        for (const input of form.querySelectorAll('#werft-password, #werft-repeat')) input.type = event.target.checked ? 'text' : 'password';
+      });
       if (mode === 'signin') mailing.then((yes) => { if (yes && form.isConnected && $('#werft-password')) switchTo('forgot', t('signIn.forgot')); });
       if (mode !== 'signin') switchTo('signin', t('signIn.back'));
       if (mode === 'reset') {

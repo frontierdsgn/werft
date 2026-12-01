@@ -393,6 +393,8 @@ body:has(.werft-login){display:flex;align-items:flex-start;justify-content:cente
 .werft-login input{width:100%;box-sizing:border-box;font-size:15px;padding:8px 10px;min-height:40px;border:1px solid var(--ve-line-strong);border-radius:var(--ve-radius-s);background:var(--ve-field)}
 .werft-login button{margin-top:20px;width:100%;font-size:15px;font-weight:700;min-height:42px;border:0;border-radius:999px;background:var(--ve-accent);color:var(--ve-accent-ink);cursor:pointer}
 .werft-login button:hover{background:var(--ve-accent-dark)}
+.werft-login label.werft-reveal{display:flex;align-items:center;gap:8px;font-weight:400;font-size:14px;margin:12px 0 0;cursor:pointer}
+.werft-login .werft-reveal input{width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:var(--ve-accent)}
 .werft-login .werft-error{color:var(--ve-danger);margin:12px 0 0;min-height:1.5em;font-weight:600}
 .werft-login .werft-error.werft-done{color:inherit;font-weight:400}
 .werft-qr svg{display:block;width:200px;height:200px;margin:8px 0;background:#fff;padding:8px;border-radius:6px}
@@ -499,5 +501,7 @@ body:has(.werft-login){display:flex;align-items:flex-start;justify-content:cente
   .werft-login input{min-height:44px;font-size:16px}
   .werft-login button{min-height:44px;font-size:16px}
   .werft-login button.werft-link{min-height:44px;padding:10px 12px}
+  .werft-login label.werft-reveal{min-height:44px;margin:4px 0 0}
+  .werft-login .werft-reveal input{width:22px;height:22px;min-height:0}
   .werft-codes{columns:1}
 }

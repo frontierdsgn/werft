@@ -555,6 +555,7 @@ export default {
   'password.differ': 'Die beiden Passwörter sind nicht gleich.',
   'password.newTitle': 'Neues Passwort',
   'password.set': 'Passwort festlegen',
+  'password.show': 'Passwort anzeigen',
 
   // Signing in and two-factor sign-in
   signIn: 'Anmelden',

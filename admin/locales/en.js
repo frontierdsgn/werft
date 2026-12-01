@@ -553,6 +553,7 @@ export default {
   'password.differ': 'The two passwords are not the same.',
   'password.newTitle': 'New password',
   'password.set': 'Set password',
+  'password.show': 'Show password',
 
   // Signing in and two-factor sign-in
   signIn: 'Sign in',
