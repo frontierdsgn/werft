@@ -347,6 +347,8 @@ show every part.
    - `blocks`: `{ type: { label, fields, render(section, ctx) } }`. Fields come from `werft`'s
      `fields` helpers (`string`, `text`, `markdown`, `picture`, `link`, `list`, `object`, …); `render`
      returns `ctx.html\`…\`` and escapes by default.
+     Wrap interpolated attribute values in single or double quotes. The helper escapes
+     apostrophes as `&#39;` and replaces unsafe interpolated URL values with `#`.
      Any field can declare content limits in its options: `required: true` (must be filled in),
      `maxLength` (hard character limit, counting visible grapheme clusters and rendered text for
      `markdown` fields), `recommendedLength` (soft character limit that only warns),
