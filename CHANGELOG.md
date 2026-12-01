@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/frontierdsgn/werft/compare/v0.10.0...v0.10.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **editor:** show the section's fields at the top of the panel on "Abschnitt bearbeiten" ([#247](https://github.com/frontierdsgn/werft/issues/247)) ([261b03f](https://github.com/frontierdsgn/werft/commit/261b03f0622ec801249d41ff05ce51a1b311af0b))
+
 ## [0.10.0](https://github.com/frontierdsgn/werft/compare/v0.9.0...v0.10.0) (2026-12-01)
 
 
