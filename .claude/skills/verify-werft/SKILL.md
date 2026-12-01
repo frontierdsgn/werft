@@ -98,8 +98,8 @@ with one button per entry, named by its title and its subtitle (`/^Start/`, `/^E
 `/^Benutzer/`); a choice closes it. The toolbar is `toolbar "Editor"` with `Speichern (Strg+S)` (on
 a phone in `toolbar "Inhalt, Vorschau und Speichern"`); the panel is `main` with textboxes by label
 (`Titel`, `Überschrift`); sections are in `group "Abschnitte"`, open on a click on their type
-(`Text`), with their tools in a ⋯ menu; on the page a click selects a section (`.ve-section-bar`)
-and edits a text in place (`#ve-overlay .ve-field-bar`); messages appear in `role=status`
+(`Text`), with their tools in a ⋯ menu; on the page a click selects a section (`#ve-overlay .ve-section-bar` inside `#ve-frame`)
+and edits a text in place (`#ve-overlay .ve-field-bar` inside `#ve-frame`); messages appear in `role=status`
 (`Gespeichert. …`), the save's state in `#ve-top .ve-state` (`Alles gespeichert · Online seit …`),
 a failed publish in `#ve-banner`. A button's name is its
 `aria-label`/title where it has one (`Einsendungen „Anfrage“ als CSV herunterladen`), not its visible

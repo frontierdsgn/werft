@@ -15,6 +15,7 @@ const first = `Erster ${stamp}`;
 const second = `Zweiter ${stamp}`;
 const wait = { timeout: 15000 };
 const frame = j.page.frameLocator('#ve-frame');
+const overlay = frame.locator('#ve-overlay');
 const dialog = j.page.getByRole('dialog');
 const headingsOnPage = () => frame.locator('main h2').allTextContents();
 const panelSections = (page) => page.getByRole('group', { name: 'Abschnitte' }).locator('details.ve-list-item');
@@ -25,10 +26,10 @@ const pickText = async () => { await dialog.getByRole('heading', { name: 'Abschn
 const selectOnPage = async (i) => {
   // Beside the name chip and away from "+ Abschnitt" in the middle of the edge.
   await frame.locator(`[data-werft-section="${i}"] h2`).first().click({ position: { x: 120, y: 12 } });
-  await j.page.locator('#ve-overlay .ve-field-bar').waitFor();
+  await overlay.locator('.ve-field-bar').waitFor();
   await j.page.keyboard.press('Escape');
-  await j.page.locator('#ve-overlay .ve-field-bar').waitFor({ state: 'hidden' });
-  await j.page.locator('.ve-section-bar').waitFor();
+  await overlay.locator('.ve-field-bar').waitFor({ state: 'hidden' });
+  await overlay.locator('.ve-section-bar').waitFor();
 };
 
 try {
@@ -43,10 +44,10 @@ try {
     await page.getByRole('heading', { name: title, level: 1 }).waitFor(wait);
     expect(await page.getByRole('radio', { name: 'Entwurf' }).isChecked(), 'the new page is not a draft');
     await page.locator('#ve-ribbon').getByText('Entwurf: nur hier im Editor zu sehen, nicht auf der Website.').waitFor(wait);
-    await page.locator('#ve-overlay .ve-empty').getByText('Diese Seite hat noch keine Abschnitte.').waitFor(wait);
+    await overlay.locator('.ve-empty').getByText('Diese Seite hat noch keine Abschnitte.').waitFor(wait);
   });
   await j.step('add the first section from the empty page and name it in the panel: the page follows at once', async (page) => {
-    await page.locator('#ve-overlay').getByRole('button', { name: '+ Abschnitt hinzufügen' }).click();
+    await overlay.getByRole('button', { name: '+ Abschnitt hinzufügen' }).click();
     await pickText();
     await panelSections(page).first().waitFor(wait);
     await panelSections(page).first().getByRole('textbox', { name: 'Überschrift' }).fill(first);
@@ -54,9 +55,9 @@ try {
   });
   await j.step('select it on the page and add a second section on its lower edge', async (page) => {
     await selectOnPage(0);
-    await page.locator('.ve-section-bar').waitFor(wait);
-    expect(await page.locator('#ve-overlay').getByRole('button', { name: '+ Abschnitt', exact: true }).count() === 2, '"+ Abschnitt" on both edges');
-    await page.locator('#ve-overlay').getByRole('button', { name: '+ Abschnitt', exact: true }).last().click();
+    await overlay.locator('.ve-section-bar').waitFor(wait);
+    expect(await overlay.getByRole('button', { name: '+ Abschnitt', exact: true }).count() === 2, '"+ Abschnitt" on both edges');
+    await overlay.getByRole('button', { name: '+ Abschnitt', exact: true }).last().click();
     await pickText();
     await panelSections(page).nth(1).waitFor(wait);
     await panelSections(page).nth(1).getByRole('textbox', { name: 'Überschrift' }).fill(second);
@@ -65,7 +66,7 @@ try {
   });
   await j.step('move the second section up with the tool bar on the page', async (page) => {
     await selectOnPage(1);
-    const bar = page.locator('.ve-section-bar');
+    const bar = overlay.locator('.ve-section-bar');
     await bar.waitFor(wait);
     const titles = await bar.getByRole('button').evaluateAll((nodes) => nodes.map((n) => n.title));
     j.record('toolbar.json', titles);
@@ -91,7 +92,7 @@ try {
   });
   await j.step('remove a section on the page: it asks, and "Rückgängig" in the message brings it back', async (page) => {
     await selectOnPage(1);
-    await page.locator('.ve-section-bar').getByRole('button', { name: 'Entfernen' }).click();
+    await overlay.locator('.ve-section-bar').getByRole('button', { name: 'Entfernen' }).click();
     await dialog.getByRole('heading', { name: 'Abschnitt entfernen?' }).waitFor(wait);
     await dialog.getByRole('button', { name: 'Entfernen' }).click();
     const message = page.getByRole('status').filter({ hasText: 'Abschnitt entfernt.' });

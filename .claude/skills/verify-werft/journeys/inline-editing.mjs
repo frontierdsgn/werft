@@ -22,8 +22,9 @@ const paste = (field, text) => field.evaluate((node, value) => {
 }, text);
 const wait = { timeout: 15000 };
 const frame = j.page.frameLocator('#ve-frame');
+const overlay = frame.locator('#ve-overlay');
 const themeFile = path.join(j.run.site, 'theme/index.js');
-const barButtons = (page) => page.locator('#ve-overlay .ve-field-bar button').evaluateAll((nodes) => nodes.map((n) => n.textContent.trim()));
+const barButtons = () => overlay.locator('.ve-field-bar button').evaluateAll((nodes) => nodes.map((n) => n.textContent.trim()));
 
 const originalTheme = fs.readFileSync(themeFile, 'utf8');
 const limitedTheme = originalTheme
@@ -63,14 +64,14 @@ try {
   });
   await j.step('a click on the heading selects its section and edits it in place: the bar names the field and offers "Fertig" only', async (page) => {
     await frame.getByRole('heading', { name: /^Willkommen/ }).click();
-    await page.locator('#ve-overlay .ve-field-bar').waitFor(wait);
+    await overlay.locator('.ve-field-bar').waitFor(wait);
     // The section is outlined; its tools wait until the text is done.
-    await frame.locator('[data-ve-outline~="section"]').waitFor(wait);
-    expect(await page.locator('.ve-section-bar').count() === 0, 'the section tools cover the text bar');
+    await overlay.locator('.ve-section').waitFor(wait);
+    expect(await overlay.locator('.ve-section-bar').count() === 0, 'the section tools cover the text bar');
     const editable = await frame.getByRole('heading', { name: /^Willkommen/ }).evaluate((n) => n.isContentEditable && n.ownerDocument.activeElement === n);
     expect(editable, 'the heading is not edited in place');
-    const label = await page.locator('#ve-overlay .ve-field-label').textContent();
-    const buttons = await barButtons(page);
+    const label = await overlay.locator('.ve-field-label').textContent();
+    const buttons = await barButtons();
     j.record('plain-bar.json', { label, buttons });
     expect(label === 'Überschrift' && JSON.stringify(buttons) === '["Fertig"]', `plain bar: ${label} ${JSON.stringify(buttons)}`);
     expect(await page.locator('details[data-path=\'["sections",0]\']').evaluate((d) => d.open && d.classList.contains('ve-selected')), 'the section is not open and selected in the panel');
@@ -120,13 +121,13 @@ try {
     await page.setViewportSize({ width: 800, height: 900 });
     const section = frame.locator('[data-werft-section]').first();
     await section.press('Enter');
-    const tools = page.locator('.ve-section-bar');
+    const tools = overlay.locator('.ve-section-bar');
     await tools.waitFor(wait);
     expect(await tools.locator('.ve-btn-text').count() === 0, 'the toolbar is not compact');
     expect(await tools.getByRole('button', { name: 'Abschnitt bearbeiten' }).isVisible(), 'the compact edit button has no accessible name');
     expect(await tools.evaluate((bar) => {
       const r = bar.getBoundingClientRect();
-      return [...document.querySelectorAll('#ve-overlay .ve-chip, #ve-overlay .ve-add')].every((node) => {
+      return [...bar.getRootNode().querySelectorAll('#ve-overlay .ve-chip, #ve-overlay .ve-add')].every((node) => {
         const b = node.getBoundingClientRect();
         return r.bottom <= b.top || r.top >= b.bottom || r.left >= b.right || r.right <= b.left;
       });
@@ -136,9 +137,9 @@ try {
   await j.step('a rich text edits in place with Fett, Kursiv and Link in its bar', async (page) => {
     // At the text's start: "+ Abschnitt" sits on the middle of the selected section's lower edge.
     await frame.getByText('Das ist die', { exact: false }).click({ position: { x: 20, y: 8 } });
-    await page.locator('#ve-overlay .ve-field-bar').waitFor(wait);
-    const label = await page.locator('#ve-overlay .ve-field-label').textContent();
-    const buttons = await barButtons(page);
+    await overlay.locator('.ve-field-bar').waitFor(wait);
+    const label = await overlay.locator('.ve-field-label').textContent();
+    const buttons = await barButtons();
     j.record('rich-bar.json', { label, buttons });
     expect(label === 'Text' && ['Fett', 'Kursiv', 'Link', 'Fertig'].every((b) => buttons.includes(b)), `rich bar: ${label} ${JSON.stringify(buttons)}`);
   });
@@ -157,7 +158,7 @@ try {
       // The frame is drawn 1200 px wide and scaled to the room: the text's place on screen.
       const k = frameBox.width / document.querySelector('#ve-frame').offsetWidth;
       const r = field.getBoundingClientRect();
-      const box = doc.querySelector('[data-ve-outline~="active"]').getBoundingClientRect();
+      const box = doc.querySelector('#ve-overlay-host').shadowRoot.querySelector('#ve-overlay .ve-active').getBoundingClientRect();
       return {
         scrollWidth: doc.documentElement.scrollWidth, clientWidth: doc.documentElement.clientWidth, scrollX: doc.defaultView.scrollX, scale: k,
         field: { left: Math.round(frameBox.left + r.left * k), right: Math.round(frameBox.left + r.right * k) }, overlay: { left: Math.round(frameBox.left + box.left * k), right: Math.round(frameBox.left + box.right * k) },
@@ -177,14 +178,14 @@ try {
     await label.waitFor(wait);
     const before = await label.evaluate((n) => { const s = getComputedStyle(n); return { height: n.getBoundingClientRect().height, background: s.backgroundColor, border: s.borderStyle }; });
     await label.click();
-    await page.locator('#ve-overlay .ve-field-bar').waitFor(wait);
+    await overlay.locator('.ve-field-bar').waitFor(wait);
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Delete');
     await page.waitForTimeout(300);
     const field = frame.locator('form button[data-werft-field]');
     const emptied = await field.evaluate((n) => { const s = getComputedStyle(n); const r = n.getBoundingClientRect(); return { text: n.textContent, placeholder: getComputedStyle(n, '::before').content, width: r.width, height: r.height, background: s.backgroundColor, border: s.borderStyle }; });
-    const buttons = await barButtons(page);
-    const name = await page.locator('#ve-overlay .ve-field-label').textContent();
+    const buttons = await barButtons();
+    const name = await overlay.locator('.ve-field-label').textContent();
     j.record('empty-label.json', { before, emptied, bar: { name, buttons } });
     expect(emptied.text === '' && emptied.placeholder === '"Text der Schaltfläche"', `while editing: ${JSON.stringify(emptied)}`);
     expect(emptied.width > 20 && emptied.height >= before.height - 1, `the label lost its place: ${JSON.stringify(emptied)}`);
@@ -193,9 +194,9 @@ try {
     expect(JSON.stringify(buttons) === '["Fertig"]', `a plain field's bar: ${JSON.stringify(buttons)}`);
   });
   await j.step('after "Fertig" the empty label is still on the page with the field\'s name', async (page) => {
-    await page.locator('#ve-overlay').getByRole('button', { name: 'Fertig' }).click();
-    await page.locator('#ve-overlay .ve-field-bar').waitFor({ state: 'hidden', ...wait });
-    await page.locator('.ve-section-bar').waitFor(wait);
+    await overlay.getByRole('button', { name: 'Fertig' }).click();
+    await overlay.locator('.ve-field-bar').waitFor({ state: 'hidden', ...wait });
+    await overlay.locator('.ve-section-bar').waitFor(wait);
     await page.waitForTimeout(500);
     const field = frame.locator('form button[data-werft-field]');
     const after = await field.evaluate((n) => ({ text: n.textContent, editable: n.isContentEditable, placeholder: getComputedStyle(n, '::before').content, height: n.getBoundingClientRect().height }));

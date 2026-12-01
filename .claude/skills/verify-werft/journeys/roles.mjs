@@ -64,7 +64,7 @@ try {
         assert.equal(await page.getByText(/Frühere Versionen|Vorschau-Links|löschen …/).count(), 0);
         if (hash.startsWith('page:')) {
           await page.frameLocator('#ve-frame').locator('[data-werft-section]').first().click();
-          assert.equal(await page.locator('.ve-section-bar').count(), 0);
+          assert.equal(await page.frameLocator('#ve-frame').locator('#ve-overlay .ve-section-bar').count(), 0);
         }
       });
     }
