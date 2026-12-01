@@ -24,6 +24,7 @@
 //   /api/werft/me, /api/werft/users       current user, POST: own name and password; user
 //                                         management (administrators)
 //   /api/werft/tick                       publish scheduled entries that are due
+//   /api/werft/live?commit=<sha>          whether a save (else the branch head) is online (see live.js)
 //   /api/werft/forms/<form>               form submissions from visitors (see submissions.js)
 //   /api/werft/submissions                read and delete them (administrators and editors)
 //   /api/werft/api/v1/repos/<o>/<r>/...   files, commits and saves (git/trees, file-contents, raw,
@@ -34,8 +35,14 @@ import { submissions } from './submissions.js';
 import { previewTarget, renderPreview } from './preview.js';
 import { throttle, addressKey } from './throttle.js';
 import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes, recoveryHash } from './totp.js';
-import { loadContent, isScheduled, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
+import { loadContent, scheduleEvents, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
+import { matchesMediaType, mediaMaxBytes, mediaType, MAX_SAVE_BYTES } from '../lib/media.js';
+import { menuFields, siteFields } from '../lib/schema.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
+import { liveStatus } from './live.js';
+import { isAddress } from './mail.js';
+import { readBody, readControlBody } from './body.js';
+import { validPath } from './paths.js';
 
 const PREFIX = '/api/werft';
 const ACCESS_TTL = 12 * 3600;
@@ -43,7 +50,9 @@ const REFRESH_TTL = 30 * 24 * 3600;
 const DEVICE_TTL = 365 * 24 * 3600;
 export const SESSIONS_BRANCH = 'werft-sessions';
 const SESSIONS_FILE = '.werft/sessions.json';
+const ALERTS_FILE = '.werft/alerts.json';
 const SESSIONS_CHECK = 60 * 1000;
+const MAX_ALERTS = 50;
 const COOKIE = 'werft_refresh';
 
 const encoder = new TextEncoder();
@@ -51,22 +60,70 @@ const decoder = new TextDecoder();
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 const error = (status, message) => json({ message }, status);
+const methodNotAllowed = (request, allow) => json({ message: say(request)('method.notAllowed') }, 405, { allow });
+async function jsonObject(bytes) {
+  const body = await new Response(bytes).json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw Object.assign(new Error('Die Anfrage muss ein gültiges JSON-Objekt enthalten.'), { status: 400 });
+  }
+  return body;
+}
+
+const controlJson = async (request) => jsonObject(await readControlBody(request));
+
+function checkPasswordLength(body, t) {
+  const passwords = [body.password, body.current_password].filter((value) => value !== undefined);
+  if (passwords.some((value) => typeof value !== 'string')) {
+    throw Object.assign(new Error(t('password.tooShort')), { status: 422 });
+  }
+  if (passwords.some((value) => encoder.encode(value).length > 1024)) {
+    throw Object.assign(new Error(t('password.tooLong')), { status: 422 });
+  }
+}
+
+function decodePath(value) {
+  try { return decodeURIComponent(value); } catch {
+    throw Object.assign(new Error('Die Adresse ist ungültig.'), { status: 400 });
+  }
+}
+
+function queryInteger(query, name, fallback, min) {
+  const raw = query.get(name);
+  const value = Number(raw ?? fallback);
+  if (!Number.isSafeInteger(value) || value < min || raw?.trim() === '') {
+    throw Object.assign(new Error(`„${name}“ muss eine ganze Zahl ab ${min} sein.`), { status: 400 });
+  }
+  return value;
+}
+
 const toBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
-const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const fromBase64 = (text) => {
+  if (typeof text !== 'string') return null;
+  let binary;
+  try { binary = atob(text); } catch { return null; }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+};
 
 async function sha256(text) {
   return base64url.encode(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text))));
 }
 
 // The gateway's view of a site (werft.config.js and its theme).
-export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], languages: siteLanguages(site), base: site.base, admin: site.admin });
+// `settingsFields` and `menuFields` say which site settings and menus editors may change.
+export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], mediaMaxBytes: site.mediaMaxBytes, languages: siteLanguages(site), base: site.base, admin: site.admin, settingsFields: siteFields(theme), menuFields: menuFields(theme) });
 
 // options: { storage, secret, branch, site: { name, contentDir, postTypes (or one postType), taxonomies?, mediaDirs, languages? },
 //   onCommit?(commit), onTick?({ due, head }) (due: the slugs, head: the branch's commit), tickKey?, maxFiles? (per save), now?(),
 //   turnstileSecret? (forms need Cloudflare Turnstile), fetch? (for Turnstile),
 //   mail? (an e-mail driver from mail.js; without it the gateway sends no e-mail),
+//   alertTo? (additional e-mail addresses for not-live alerts, e.g. from WERFT_ALERT_TO),
 //   throttleStore? (failed sign-ins shared between processes, see throttle.js),
-//   render? ({ site, theme }: the site's configuration and theme, for preview links) }
+//   render? ({ site, theme }: the site's configuration and theme, for preview links),
+//   lastBuild?(url) (when the live build was made), live?(url) (its _werft/build.json),
+//   progress?({ commit, date, included }) (what the host knows of a build under way; see live.js),
+//   confirmLive? (the live build counts only once its run passed: a later upload, see live.js) }
 // The returned handler takes the request and { address?, origin?, waitUntil? }: the client's address
 // and the admin's origin as the host knows them (never from the request's Host header), and the
 // host's way to finish work after the response (Cloudflare's waitUntil).
@@ -74,12 +131,13 @@ export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: 
 export function createGateway(options) {
   const { storage, secret, branch = 'main', site, onCommit, onTick, mail = null } = options;
   const now = options.now ?? (() => Date.now());
+  const extraAlerts = [options.alertTo ?? []].flat().flatMap((v) => String(v).split(/[\s,;]+/)).filter(isAddress);
   if (!secret || secret.length < 32) throw new Error('WERFT_SECRET must be set to at least 32 characters.');
 
   // Users are read from the branch head; cached per head commit.
   let usersCache = { sha: null, users: [] };
-  async function loadUsers() {
-    const { sha } = await storage.head(branch);
+  async function loadUsers(sha) {
+    sha ??= (await storage.head(branch)).sha;
     if (usersCache.sha !== sha) {
       const bytes = await storage.read(sha, USERS_FILE);
       usersCache = { sha, users: parseUsers(bytes && decoder.decode(bytes)) };
@@ -107,16 +165,59 @@ export function createGateway(options) {
       const t = now();
       const next = {
         ended: Object.fromEntries(Object.entries(ended).filter(([, exp]) => exp * 1000 > t)),
-        users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - REFRESH_TTL * 1000)),
+        users: Object.fromEntries(Object.entries(users).filter(([, at]) => at > t - DEVICE_TTL * 1000)),
         previews: Object.fromEntries(Object.entries(previews).filter(([, link]) => link.exp * 1000 > t)),
       };
-      change(next);
+      if (change(next) === false) return false;
       try {
         const result = await storage.commit({ branch: SESSIONS_BRANCH, parent: sha, message, author: { name: user.name ?? user.email, email: user.email }, changes: [{ path: SESSIONS_FILE, data: encoder.encode(`${JSON.stringify(next, null, 2)}\n`) }] });
         sessionsCache = { sha: result.sha, at: now(), ...next };
-        return;
+        return true;
       } catch (e) {
         if (e.status !== 409 || attempt === 3) throw e;
+      }
+    }
+  }
+
+  // Revocation also covers sessions issued after a previous sign-out in the same millisecond.
+  function revokeUserSessions(sessions, email) {
+    const key = email.toLowerCase();
+    sessions.users[key] = Math.max(now(), (sessions.users[key] ?? -1) + 1);
+  }
+
+  // ---- Alerts ----
+  // Kept in .werft/alerts.json on werft-sessions, separate from sessionsCache and .werft/sessions.json
+  // so alert reads and writes never touch authentication state.
+  let alertsCache = { sha: undefined, alerts: {} };
+  const keepAlerts = (alerts) => Object.fromEntries(Object.entries(alerts ?? {}).sort((a, b) => b[1] - a[1]).slice(0, MAX_ALERTS));
+  async function loadAlerts() {
+    const sha = await storage.head(SESSIONS_BRANCH).then((h) => h.sha, (e) => { if (e.status === 404) return null; throw e; });
+    if (sha === alertsCache.sha) return alertsCache;
+    const bytes = sha && await storage.read(sha, ALERTS_FILE);
+    const data = bytes ? JSON.parse(decoder.decode(bytes)) : {};
+    alertsCache = { sha, alerts: data.alerts ?? {} };
+    return alertsCache;
+  }
+
+  // Records a stopped commit on werft-sessions before sending its alert, so two concurrent ticks
+  // or isolates cannot both send. Returns true only for the caller whose commit won.
+  async function claimAlert(key, current) {
+    if (alertsCache.alerts[key]) return false;
+    for (let attempt = 1; ; attempt++) {
+      const { sha, alerts } = attempt === 1 && current ? current : await loadAlerts();
+      if (alerts[key]) return false;
+      const next = { alerts: keepAlerts({ ...alerts, [key]: now() }) };
+      try {
+        const result = await storage.commit({
+          branch: SESSIONS_BRANCH, parent: sha,
+          message: `Hinweis vermerkt: ${key.slice(0, 12)}`,
+          author: { name: 'werft', email: 'werft@werft.invalid' },
+          changes: [{ path: ALERTS_FILE, data: encoder.encode(`${JSON.stringify(next, null, 2)}\n`) }],
+        });
+        alertsCache = { sha: result.sha, alerts: next.alerts };
+        return true;
+      } catch (e) {
+        if (e.status !== 409 || attempt === 5) throw e;
       }
     }
   }
@@ -131,7 +232,13 @@ export function createGateway(options) {
 
   // The tokens of a new session, or of a renewed one: same sid, and iat stays the time the session
   // began, so a renewal racing "everywhere" cannot carry a session past it.
-  async function issueTokens(request, user, sid = base64url.encode(crypto.getRandomValues(new Uint8Array(12))), iat = now()) {
+  async function issuedAt(user) {
+    const { users } = await loadSessions(true);
+    return Math.max(now(), (users[user.email.toLowerCase()] ?? -1) + 1);
+  }
+
+  async function issueTokens(request, user, sid = base64url.encode(crypto.getRandomValues(new Uint8Array(12))), iat) {
+    iat ??= await issuedAt(user);
     const stamp = await stampOf(user);
     const t = Math.floor(now() / 1000);
     const common = { sub: user.email, stamp, sid, iat };
@@ -144,7 +251,7 @@ export function createGateway(options) {
 
   async function userFromToken(token, typ = 'access') {
     const payload = await readToken(secret, token, now());
-    if (payload?.typ !== typ) return null;
+    if (payload?.typ !== typ || (typ === 'device' && !Number.isSafeInteger(payload.iat))) return null;
     const user = findUser((await loadUsers()).users, payload.sub);
     if (!user || (await stampOf(user)) !== payload.stamp) return null;
     return sessionEnded(await loadSessions(typ === 'refresh'), payload) ? null : { ...user, payload };
@@ -160,16 +267,16 @@ export function createGateway(options) {
   // what: tooMany.signIns, tooMany.attempts or tooMany.requests (gateway/messages.js).
   const tooMany = (t, wait, what = 'tooMany.signIns') => json({ message: t(what, { minutes: Math.ceil(wait / 60000) }) }, 429, { 'retry-after': String(Math.ceil(wait / 1000)) });
 
-  // A browser that signed in to an account gets a device token for it; its later attempts count
-  // against that token instead of the account and the address, so guesses from elsewhere do not
-  // lock the owner out.
+  // A recognized browser shares the address limit and has a device bucket independent of the account.
   async function session(request, body, address) {
     if (body.ticket !== undefined) return secondFactor(request, body, address);
     const t = say(request);
+    checkPasswordLength(body, t);
     const email = String(body.email ?? '').trim().toLowerCase();
-    const device = await readToken(secret, body.device, now()).catch(() => null);
-    const keys = device?.typ === 'device' && device.sub === email ? [['device', device.id]]
-      : [['account', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])];
+    const recognized = typeof body.device === 'string' && await userFromToken(body.device, 'device');
+    const deviceId = recognized?.payload?.sub === email ? recognized.payload.id : null;
+    const client = addressKey(address);
+    const keys = [deviceId ? ['device', deviceId] : ['account', email], ...(client ? [['address', client]] : [])];
     const attempt = await attempts.attempt(keys);
     if (attempt.wait) return tooMany(t, attempt.wait);
     let user;
@@ -177,8 +284,8 @@ export function createGateway(options) {
     if (!user) { await attempt.failed(); return error(401, t('signIn.wrong')); }
     await attempt.succeeded();
     // With two-factor sign-in the password only earns a ticket for five minutes; the code earns the session.
-    if (user.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: user.email, stamp: await stampOf(user), device: device?.typ === 'device' && device.sub === email ? device.id : undefined, exp: Math.floor(now() / 1000) + 300 }) });
-    return started(request, user, device?.typ === 'device' && device.sub === email ? device.id : null);
+    if (user.totp) return factorTicket(user, deviceId);
+    return started(request, user, deviceId);
   }
 
   // ---- Two-factor sign-in (totp.js) ----
@@ -187,20 +294,31 @@ export function createGateway(options) {
   const mustUseTwoFactor = (user) => !user.totp && (site.twoFactor === true ? ['administrator'] : [site.twoFactor ?? []].flat()).includes(user.role);
 
   // The second step of a sign-in: the ticket and a code from the app, or a recovery code, which is
-  // then used up. Codes count against the account like passwords; a code used once does not work
+  // then used up. Codes are throttled like passwords; a code used once does not work
   // again in this process.
+  async function factorTicket(user, device) {
+    const sid = `mfa:${crypto.randomUUID()}`;
+    const ticket = await signToken(secret, {
+      typ: 'mfa', sid, sub: user.email, stamp: await stampOf(user), device: device ?? undefined,
+      exp: Math.floor(now() / 1000) + 300,
+    });
+    return json({ second_factor: true, ticket });
+  }
+
   const usedSteps = new Map();
   async function secondFactor(request, body, address) {
     const t = say(request);
     const ticket = await readToken(secret, body.ticket, now()).catch(() => null);
     // The admin goes back to the password on this code.
     const again = () => json({ message: t('signIn.again'), code: 'signin_again' }, 401);
-    if (ticket?.typ !== 'mfa') return again();
+    if (ticket?.typ !== 'mfa' || !ticket.sid || (await loadSessions(true)).ended[ticket.sid]) return again();
     const { users, sha: parent } = await loadUsers();
     const user = findUser(users, ticket.sub);
     if (!user?.totp || (await stampOf(user)) !== ticket.stamp) return again();
     const email = user.email.toLowerCase();
-    const attempt = await attempts.attempt([['totp', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])]);
+    const client = addressKey(address);
+    const keys = [['totp', ticket.device ? `${email}:${ticket.device}` : email], ...(client ? [['address', client]] : [])];
+    const attempt = await attempts.attempt(keys);
     if (attempt.wait) return tooMany(t, attempt.wait, 'tooMany.attempts');
     const code = String(body.code ?? '').trim();
     let ok = false;
@@ -223,6 +341,16 @@ export function createGateway(options) {
       throw e;
     }
     if (!ok) { await attempt.failed(); return error(401, t('twoFactor.wrongCode')); }
+    try {
+      const consumed = await endSessions(user, (next) => {
+        if (next.ended[ticket.sid]) return false;
+        next.ended[ticket.sid] = ticket.exp;
+      }, 'Zwei-Faktor-Anmeldung bestätigt');
+      if (!consumed) { attempt.cancel(); return again(); }
+    } catch (e) {
+      attempt.cancel();
+      throw e;
+    }
     await attempt.succeeded();
     return started(request, user, ticket.device ?? null);
   }
@@ -233,7 +361,8 @@ export function createGateway(options) {
   // new codes ends the user's other sessions; this one goes on with new tokens.
   async function twoFactorApi(request, user) {
     const t = say(request);
-    const body = (await request.json()) ?? {};
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
     const { users, sha: parent } = await loadUsers();
     const existing = findUser(users, user.email);
     if (!existing || (await stampOf(existing)) !== user.payload.stamp) return error(401, t('signIn.required'));
@@ -284,8 +413,9 @@ export function createGateway(options) {
   async function started(request, user, deviceId) {
     const email = user.email.toLowerCase();
     const id = deviceId ?? base64url.encode(crypto.getRandomValues(new Uint8Array(12)));
-    const deviceToken = await signToken(secret, { typ: 'device', sub: email, id, exp: Math.floor(now() / 1000) + DEVICE_TTL });
-    const { body: tokens, headers } = await issueTokens(request, user);
+    const iat = await issuedAt(user);
+    const deviceToken = await signToken(secret, { typ: 'device', sub: email, id, iat, stamp: await stampOf(user), exp: Math.floor(now() / 1000) + DEVICE_TTL });
+    const { body: tokens, headers } = await issueTokens(request, user, undefined, iat);
     return json({ ...tokens, device: deviceToken, user: publicUser(user) }, 200, headers);
   }
 
@@ -304,9 +434,10 @@ export function createGateway(options) {
   // as werft 0.5 kept it, from the body.
   async function accessToken(request) {
     const type = request.headers.get('content-type') ?? '';
-    const body = type.includes('json') ? (await request.json()) ?? {} : Object.fromEntries(new URLSearchParams(await request.text()));
+    const bytes = await readControlBody(request);
+    const body = type.includes('json') ? await jsonObject(bytes) : Object.fromEntries(new URLSearchParams(decoder.decode(bytes)));
     if (body.grant_type !== 'refresh_token') return json({ error: 'unsupported_grant_type' }, 400);
-    const user = await userFromToken(cookieToken(request) ?? body.refresh_token, 'refresh');
+    const user = await userFromToken(cookieToken(request) || body.refresh_token, 'refresh');
     if (!user) return json({ error: 'invalid_grant' }, 400, { 'set-cookie': cookie(request, '', 0) });
     const { body: tokens, headers } = await issueTokens(request, user, user.payload.sid, user.payload.iat ?? 0);
     return json(tokens, 200, headers);
@@ -316,14 +447,14 @@ export function createGateway(options) {
   async function signOut(request) {
     const t = say(request);
     const user = (await authenticate(request)) ?? (await userFromToken(cookieToken(request), 'refresh'));
-    const everywhere = (await request.json().catch(() => null))?.everywhere === true;
+    const everywhere = (await new Response(await readControlBody(request)).json().catch(() => null))?.everywhere === true;
     // The cookie goes in any case; a failure says so, and the open page can try again with its
     // access token.
     const clear = { 'set-cookie': cookie(request, '', 0) };
     if (user && (everywhere || user.payload.sid)) {
       try {
         await endSessions(user, (next) => {
-          if (everywhere) next.users[user.email.toLowerCase()] = now();
+          if (everywhere) revokeUserSessions(next, user.email);
           else next.ended[user.payload.sid] = Math.floor(now() / 1000) + REFRESH_TTL;
         }, everywhere ? `Überall abgemeldet: ${user.email}` : `Abgemeldet: ${user.email}`);
       } catch (e) {
@@ -341,7 +472,9 @@ export function createGateway(options) {
     throw Object.assign(new Error(`Unknown ref ${ref}`), { status: 404 });
   }
 
-  const visible = (path) => classify(path, site) !== 'private';
+  // A path the editor sees: a valid one (paths.js) outside the private files.
+  const visible = (path) => validPath(path) && classify(path, site) !== 'private';
+  const invalidPath = (t, path) => error(422, t('path.invalid', { path: String(path) }));
 
   async function treeAt(sha) {
     return (await storage.tree(sha)).filter((e) => visible(e.path));
@@ -350,57 +483,102 @@ export function createGateway(options) {
   const readMany = (sha, paths) => (storage.readMany ? storage.readMany(sha, paths) : Promise.all(paths.map((p) => storage.read(sha, p))));
 
   async function changeFiles(t, user, body) {
+    const maxMedia = mediaMaxBytes(site);
     if ((body.branch ?? branch) !== branch || body.new_branch) return error(422, `Only the ${branch} branch can be changed.`);
-    const head = await storage.head(branch);
-    const files = await treeAt(head.sha);
-    const blobOf = (p) => files.find((f) => f.path === p);
-    if (options.maxFiles && (body.files ?? []).length > options.maxFiles) {
+    if (!Array.isArray(body.files)) return error(422, '„files“ muss eine Liste sein.');
+    if (options.maxFiles && body.files.length > options.maxFiles) {
       return error(413, t('save.tooMany', { count: options.maxFiles }));
     }
+    const head = await storage.head(branch);
+    const tree = await storage.tree(head.sha);
+    const files = tree.filter((f) => visible(f.path));
+    const blobOf = (p) => files.find((f) => f.path === p);
+    const occupied = new Set(tree.map((f) => f.path));
+    const folders = new Set();
+    function parents(path) {
+      return path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+    }
+    for (const path of occupied) for (const parent of parents(path)) folders.add(parent);
     const changes = [];
     const touched = new Set();
-    for (const file of body.files ?? []) {
-      const path = String(file.path ?? '').replace(/^\/+/, '');
-      if (!path || path.split('/').some((s) => s === '..' || s === '.')) return error(422, `Invalid path ${file.path}`);
+    for (const file of body.files) {
+      const path = file?.path;
+      if (!validPath(path)) return invalidPath(t, path);
+      if (!['create', 'update', 'delete'].includes(file.operation)) return error(422, 'Unbekannte Dateiaktion.');
       if (!visible(path)) return error(403, t('denied.private'));
-      const data = file.operation === 'delete' ? null : fromBase64(file.content ?? '');
-      const source = file.from_path && file.from_path !== path ? String(file.from_path).replace(/^\/+/, '') : path;
-      if (source.split('/').some((s) => s === '..' || s === '.' || s === '') || !visible(source)) return error(422, `Invalid path ${file.from_path}`);
+      const media = file.operation !== 'delete' && classify(path, site) === 'media';
+      const content = file.content;
+      if (file.operation !== 'delete' && typeof content !== 'string') return error(422, t('save.invalidContent', { path }));
+      const tooLarge = () => error(413, t('save.mediaTooLarge', { path, bytes: maxMedia }));
+      if (media && content.length > 4 * Math.ceil(maxMedia / 3)) return tooLarge();
+      const data = file.operation === 'delete' ? null : fromBase64(content);
+      if (file.operation !== 'delete' && data === null) return error(422, t('save.invalidContent', { path }));
+      if (media && data.byteLength > maxMedia) return tooLarge();
+      if (file.from_path !== undefined && file.operation !== 'update') return error(422, t('unknownAction'));
+      const source = file.from_path === undefined ? path : file.from_path;
+      if (!validPath(source)) return invalidPath(t, source);
+      if (!visible(source)) return error(403, t('denied.private'));
       // Each path once per save, so no change can slip past the checks of another.
       for (const p of new Set([source, path])) { if (touched.has(p)) return error(422, `${p} appears twice.`); touched.add(p); }
       const existing = blobOf(source);
-      // A new file, or a renamed one, must not replace a file that is already there.
-      if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
       if (file.operation !== 'create') {
         if (!existing) return error(404, `${source} does not exist.`);
-        if (file.sha && file.sha !== existing.sha) return error(409, `${source} was changed by someone else.`);
+        if (file.sha && file.sha !== existing.sha) return error(409, t('conflict.save'));
       }
+      // A new file, or a renamed one, must not replace a file that is already there.
+      if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
       // Who added a post and whether it was published only matter to authors and contributors, and
       // each costs a storage request.
       const ownPostsOnly = ['author', 'contributor'].includes(user.role) && file.operation !== 'create' && classify(source, site) === 'post';
       const creator = ownPostsOnly ? await storage.creator(branch, source) : null;
       const old = ownPostsOnly && user.role === 'contributor' ? decoder.decode(await storage.read(head.sha, source)) : '';
       const wasPublished = !!old && (() => { try { return (JSON.parse(old).status ?? 'published') === 'published'; } catch { return true; } })();
+      // An editor may change only some keys of the site settings and menus: the check compares
+      // the file before and after.
+      const settings = user.role === 'editor' && [source, path].some((p) => ['settings', 'structure'].includes(classify(p, site)));
+      // Renaming into or out of the settings is the administrators'.
+      if (settings && source !== path) return error(403, t('denied.adminsOnly'));
+      const before = settings && existing ? decoder.decode(await storage.read(head.sha, source)) : undefined;
       for (const [p, operation] of source !== path ? [[source, 'delete'], [path, 'create']] : [[path, file.operation]]) {
-        const reason = denial(user, { operation, path: p, text: data && decoder.decode(data), creator, wasPublished }, site);
-        if (reason) return error(403, t(reason));
+        const text = (user.role === 'contributor' || settings) && data && !media ? decoder.decode(data) : undefined;
+        const reason = denial(user, { operation, path: p, text, before, creator, wasPublished }, site);
+        if (reason) return error(403, typeof reason === 'string' ? t(reason) : t(reason.key, reason));
       }
+      // The media library queues deletions by path alone.
+      if (existing && !file.sha && (file.operation !== 'delete' || classify(source, site) !== 'media')) {
+        return error(409, t('conflict.save'));
+      }
+      if (data) {
+        const dirs = parents(path);
+        if (folders.has(path) || dirs.some((dir) => occupied.has(dir))) {
+          return error(422, `Datei und Ordner haben bei „${path}“ denselben Namen.`);
+        }
+        occupied.add(path);
+        for (const dir of dirs) folders.add(dir);
+      }
+      if (media && !matchesMediaType(data, mediaType(path))) return error(422, t('save.mediaType', { path }));
       if (source !== path) changes.push({ path: source, data: null });
       changes.push({ path, data });
     }
+    if (!await forms.validSettings(changes, files.map((f) => f.path), head.sha)) return error(422, t('submissions.mailRequired'));
     if (!changes.length) return error(422, 'No changes.');
-    const message = String(body.message ?? 'Update content').slice(0, 2000);
+    const requestedMessage = body.message === undefined ? 'Update content' : body.message;
+    if (typeof requestedMessage !== 'string' || !requestedMessage.trim() || /[\u0000-\u001f\u007f-\u009f]/.test(requestedMessage)) {
+      return error(422, t('save.invalidMessage'));
+    }
+    const message = requestedMessage.slice(0, 2000);
     let result;
     try {
       result = await storage.commit({ branch, parent: head.sha, message, author: { name: user.name ?? user.email, email: user.email }, changes });
     } catch (e) {
       if (e.status === 409) return error(409, t('conflict.save'));
+      if (e.invalidPath) return invalidPath(t, e.invalidPath);
       throw e;
     }
     await onCommit?.({ ...result, message, author: user.email, paths: changes.map((c) => c.path) });
     return json({
       commit: { sha: result.sha, created: result.date, message, parents: [{ sha: head.sha }] },
-      files: (body.files ?? []).map((f) => (f.operation === 'delete' ? null : { path: f.path, sha: result.blobs[f.path] ?? '', type: 'file' })),
+      files: body.files.map((f) => (f.operation === 'delete' ? null : { path: f.path, sha: result.blobs[f.path] ?? '', type: 'file' })),
     }, 201);
   }
 
@@ -415,35 +593,66 @@ export function createGateway(options) {
     if (!match) return error(404, 'Not found');
     const sub = match[1];
     const q = url.searchParams;
+    if (sub === '/commits' || sub.startsWith('/git/trees/') || sub.startsWith('/raw/')) {
+      const raw = sub.startsWith('/raw/');
+      if (method !== 'GET' && !(raw && method === 'HEAD')) return methodNotAllowed(request, raw ? 'GET, HEAD' : 'GET');
+    }
     if (sub.startsWith('/git/trees/')) {
-      const sha = await resolveRef(decodeURIComponent(sub.slice(11)));
-      const page = Number(q.get('page') ?? 1);
-      const tree = page > 1 ? [] : (await treeAt(sha)).map(({ path, mode, sha: s, size }) => ({ path, mode, type: 'blob', sha: s, size }));
+      const sha = await resolveRef(decodePath(sub.slice(11)));
+      const page = queryInteger(q, 'page', 1, 1);
+      const entries = await treeAt(sha);
+      const tree = page > 1 ? [] : entries.map(({ path, mode, sha: s, size }) => ({ path, mode, type: 'blob', sha: s, size }));
       return json({ sha, tree, truncated: false, page, total_count: tree.length });
     }
     if (sub === '/file-contents' && method === 'POST') {
+      const t = say(request);
+      const { files: paths = [] } = await controlJson(request);
+      if (!Array.isArray(paths) || paths.length > 200 || new Set(paths).size !== paths.length) return error(422, t('files.invalidList'));
+      const invalid = paths.findIndex((p) => !validPath(p));
+      if (invalid >= 0) return invalidPath(t, paths[invalid]);
+      const ownPostsOnly = q.get('permissions') === 'edit' && ['author', 'contributor'].includes(user.role);
+      if (ownPostsOnly && paths.filter((p) => classify(p, site) === 'post').length > 8) {
+        return error(422, t('files.editPermissionsLimit'));
+      }
       const sha = await resolveRef(q.get('ref'));
       const files = await treeAt(sha);
-      const { files: paths = [] } = await request.json();
       const entries = paths.map((p) => files.find((f) => f.path === p) ?? null);
       const contents = await readMany(sha, entries.filter(Boolean).map((e) => e.path));
-      return json(entries.map((entry) => {
+      return json(await Promise.all(entries.map(async (entry) => {
         if (!entry) return null;
         const bytes = contents.shift();
-        return { name: entry.path.split('/').pop(), path: entry.path, sha: entry.sha, type: 'file', size: entry.size, encoding: 'base64', content: toBase64(bytes) };
-      }));
+        let permissions = {};
+        if (ownPostsOnly && classify(entry.path, site) === 'post') {
+          const text = decoder.decode(bytes);
+          const wasPublished = user.role === 'contributor' && (() => {
+            try { return (JSON.parse(text).status ?? 'published') === 'published'; } catch { return true; }
+          })();
+          const creator = wasPublished ? null : await storage.creator(branch, entry.path);
+          permissions = { canEdit: !denial(user, { operation: 'update', path: entry.path, text, creator, wasPublished }, site) };
+        }
+        return { name: entry.path.split('/').pop(), path: entry.path, sha: entry.sha, type: 'file', size: entry.size, encoding: 'base64', content: toBase64(bytes), ...permissions };
+      })));
     }
     if (sub.startsWith('/raw/')) {
-      const path = decodeURIComponent(sub.slice(5));
+      const path = decodePath(sub.slice(5));
+      if (!validPath(path)) return invalidPath(say(request), path);
       const bytes = visible(path) && await storage.read(await resolveRef(q.get('ref')), path);
+      if (method === 'HEAD') return new Response(null, bytes ? { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } } : { status: 404 });
       return bytes ? new Response(bytes, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }) : error(404, 'Not found');
     }
-    if (sub === '/contents' && method === 'POST') return changeFiles(say(request), user, await request.json());
+    if (sub === '/contents' && method === 'POST') {
+      const t = say(request);
+      const body = await readBody(request, MAX_SAVE_BYTES);
+      if (body === null) return error(413, t('save.bodyTooLarge'));
+      return changeFiles(t, user, await jsonObject(body));
+    }
     if (sub === '/commits') {
       const path = q.get('path') ?? '';
+      if (path && !validPath(path)) return invalidPath(say(request), path);
       if (path && !visible(path)) return json([]);
-      const limit = Math.min(Number(q.get('limit') ?? 30), 100);
-      return json((await storage.log({ branch, path, limit })).map(giteaCommit));
+      const limit = Math.min(queryInteger(q, 'limit', 30, 0), 100);
+      if (!limit) return json([]);
+      return json((await storage.log({ branch, path, limit, skipPrivate: true })).map(giteaCommit));
     }
     return error(404, 'Not found');
   }
@@ -461,13 +670,22 @@ export function createGateway(options) {
   // password; nothing else and nobody else's. Checking the current password counts like a sign-in
   // attempt. A new password ends the user's other sessions (see stampOf); this one goes on with new
   // tokens.
+  const singleLine = (text) => typeof text === 'string' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
+  const validEmail = (email) => singleLine(email) && isAddress(email.trim());
+  const nameError = (name) => {
+    if (name === undefined) return null;
+    if (!singleLine(name) || !name.trim()) return 'account.nameMissing';
+    return name.trim().length > 100 ? 'account.nameTooLong' : null;
+  };
+
   async function account(request, user) {
     const t = say(request);
-    const body = (await request.json()) ?? {};
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
     const other = body.email !== undefined && String(body.email).trim().toLowerCase() !== user.email.toLowerCase();
-    if (typeof body !== 'object' || other || Object.keys(body).some((k) => !['email', 'name', 'locale', 'password', 'current_password'].includes(k))) return error(403, t('account.onlyOwn'));
-    if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) return error(422, t('account.nameMissing'));
-    if (body.name?.trim().length > 100) return error(422, t('account.nameTooLong'));
+    if (other || Object.keys(body).some((k) => !['email', 'name', 'locale', 'password', 'current_password'].includes(k))) return error(403, t('account.onlyOwn'));
+    const invalidName = nameError(body.name);
+    if (invalidName) return error(422, t(invalidName));
     if (body.locale !== undefined && body.locale !== null && !(typeof body.locale === 'string' && Object.hasOwn(MESSAGES, body.locale))) return error(422, t('account.localeUnknown'));
     if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < 10)) return error(422, t('password.tooShort'));
     // The entry as it is now, and the commit it was read from: a change in between (an administrator
@@ -512,20 +730,22 @@ export function createGateway(options) {
   // The admin's address, at the root of the host whatever the site's base (the build puts it at
   // <output>/<admin>/): on the origin the host vouches for, else on that of the site's own address
   // (the site setting `url`), else none.
-  async function adminLink(origin) {
+  async function adminLink(origin, sha) {
     if (site.admin === false) return null;
     const dir = `/${site.admin ?? 'admin'}/`;
-    const bytes = await storage.read((await storage.head(branch)).sha, `${site.contentDir}/settings/site.json`);
     if (origin) return `${origin}${dir}`;
-    const url = (() => { try { return JSON.parse(decoder.decode(bytes)).url; } catch { return null; } })();
-    return /^https?:\/\//.test(url ?? '') ? new URL(dir, url).href : null;
+    const bytes = await storage.read(sha ?? (await storage.head(branch)).sha, `${site.contentDir}/settings/site.json`);
+    try {
+      const url = JSON.parse(decoder.decode(bytes)).url;
+      return /^https?:\/\//.test(url ?? '') ? new URL(dir, url).href : null;
+    } catch { return null; }
   }
 
   async function forgotPassword(request, body, { address, origin, waitUntil }) {
     const t = say(request);
+    if (!validEmail(body.email)) return error(422, t('email.invalid'));
     if (!mail) return error(503, t('reset.noMail'));
-    const email = String(body.email ?? '').trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+$/.test(email)) return error(422, t('email.invalid'));
+    const email = body.email.trim().toLowerCase();
     const attempt = await attempts.attempt([['reset', email], ...(addressKey(address) ? [['address', addressKey(address)]] : [])]);
     if (attempt.wait) return tooMany(t, attempt.wait, 'tooMany.requests');
     await attempt.failed();
@@ -553,6 +773,7 @@ export function createGateway(options) {
 
   async function resetPassword(request, body) {
     const t = say(request);
+    checkPasswordLength(body, t);
     const payload = await readToken(secret, body.token, now()).catch(() => null);
     const { users, sha: parent } = await loadUsers();
     const user = payload?.typ === 'reset' && findUser(users, payload.sub);
@@ -565,8 +786,9 @@ export function createGateway(options) {
       if (e.status === 409) return error(409, t('conflict.retry'));
       throw e;
     }
+    await attempts.clear('account', user.email.toLowerCase());
     // With two-factor sign-in the link sets the password only; the code still earns the session.
-    if (updated.totp) return json({ second_factor: true, ticket: await signToken(secret, { typ: 'mfa', sub: updated.email, stamp: await stampOf(updated), exp: Math.floor(now() / 1000) + 300 }) });
+    if (updated.totp) return factorTicket(updated);
     const { body: tokens, headers } = await issueTokens(request, updated);
     return json({ ...tokens, user: publicUser(updated) }, 200, headers);
   }
@@ -592,8 +814,9 @@ export function createGateway(options) {
 
   async function previewsApi(request, url, user) {
     const t = say(request);
-    const body = request.method === 'POST' ? (await request.json()) ?? {} : {};
-    const path = String(body.path ?? url.searchParams.get('path') ?? '').replace(/^\/+/, '');
+    const body = request.method === 'POST' ? await controlJson(request) : {};
+    const path = body.path === undefined ? url.searchParams.get('path') : body.path;
+    if (!validPath(path)) return invalidPath(t, path);
     if (!options.render) return error(501, t('preview.unavailable'));
     const reason = await mayChange(user, path);
     if (reason) return error(403, t(reason));
@@ -651,17 +874,24 @@ export function createGateway(options) {
 
   async function usersApi(request, user) {
     const t = say(request);
+    if (!['GET', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, POST');
     if (user.role !== 'administrator') return error(403, t('users.adminsOnly'));
     const { users, sha: parent } = await loadUsers();
     if (request.method === 'GET') return json({ users: users.map(publicUser), roles: ROLES });
-    const body = await request.json();
-    const email = String(body.email ?? '').trim();
+    const body = await controlJson(request);
+    checkPasswordLength(body, t);
+    if (body.action !== undefined && !['signout', 'delete', 'two-factor-off'].includes(body.action)) return error(422, t('unknownAction'));
+    if (!singleLine(body.email) || !body.email.trim()) return error(422, t('email.invalid'));
+    const invalidName = nameError(body.name);
+    if (invalidName) return error(422, t(invalidName));
+    const email = body.email.trim();
     const existing = findUser(users, email);
+    if (!existing && body.action === undefined && !isAddress(email)) return error(422, t('email.invalid'));
     let next;
     if (body.action === 'signout') {
       if (!existing) return error(404, t('users.unknown'));
       try {
-        await endSessions(user, (sessions) => { sessions.users[existing.email.toLowerCase()] = now(); }, `Überall abgemeldet: ${existing.email}`);
+        await endSessions(user, (sessions) => revokeUserSessions(sessions, existing.email), `Überall abgemeldet: ${existing.email}`);
       } catch (e) {
         if (e.status === 409) return error(409, t('users.busy'));
         throw e;
@@ -680,13 +910,12 @@ export function createGateway(options) {
       const { totp, recovery, ...rest } = existing;
       next = users.map((u) => (u === existing ? rest : u));
     } else {
-      if (!/^[^@\s]+@[^@\s]+$/.test(email)) return error(422, t('email.invalid'));
-      if (body.role && !ROLES[body.role]) return error(422, t('users.unknownRole'));
-      if (!existing && !body.password) return error(422, t('users.passwordMissing'));
-      if (body.password && String(body.password).length < 10) return error(422, t('password.tooShort'));
-      if (existing?.email === user.email && body.role && body.role !== 'administrator') return error(422, t('users.keepAdmin'));
-      const updated = { ...existing, email: existing?.email ?? email, name: body.name ?? existing?.name ?? email, role: body.role ?? existing?.role ?? 'contributor' };
-      if (body.password) updated.password = await hashPassword(String(body.password), options.iterations);
+      if (body.role !== undefined && (typeof body.role !== 'string' || !Object.hasOwn(ROLES, body.role))) return error(422, t('users.unknownRole'));
+      if (!existing && body.password === undefined) return error(422, t('users.passwordMissing'));
+      if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < 10)) return error(422, t('password.tooShort'));
+      if (existing?.email === user.email && body.role !== undefined && body.role !== 'administrator') return error(422, t('users.keepAdmin'));
+      const updated = { ...existing, email: existing?.email ?? email, name: body.name?.trim() ?? existing?.name ?? email, role: body.role ?? existing?.role ?? 'contributor' };
+      if (body.password !== undefined) updated.password = await hashPassword(body.password, options.iterations);
       next = existing ? users.map((u) => (u === existing ? updated : u)) : [...users, updated];
     }
     try {
@@ -704,9 +933,67 @@ export function createGateway(options) {
   let ticked = { key: '', at: 0 };
   const RETRY_TICK = 15 * 60 * 1000;
 
-  // Publishes due scheduled entries by asking the host to rebuild once an entry's publish date has
-  // passed since the last build. Signed-in users and holders of options.tickKey may call it.
-  async function tick(request, url) {
+  const ALERT_REASONS = { check: 'alert.check', deploy: 'alert.deploy', build: 'alert.build' };
+  const scheduledAlertKey = (commit, build, dueEvents) => `scheduled:${commit}:${build?.built_at ?? ''}:${dueEvents.map((e) => `${e.slug}:${e.kind}:${e.at}`).sort().join(',')}`;
+
+  async function alertRecipients(sha) {
+    const { users } = await loadUsers(sha);
+    const admins = users.filter((u) => u.role === 'administrator' && isAddress(u.email));
+    const seen = new Set();
+    const to = [...admins.map((u) => u.email), ...extraAlerts].filter((a) => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase())).slice(0, 20);
+    const locale = to.map((a) => findUser(users, a)?.locale).find(Boolean) ?? site.languages?.[0];
+    return { to, locale };
+  }
+
+  // Sends one e-mail per stopped commit (or stopped scheduled rebuild) to the site's administrators
+  // and any WERFT_ALERT_TO addresses, after claiming the key on werft-sessions.
+  async function reportStopped({ key, reason, due, origin, head }) {
+    if (!mail || !key || alertsCache.alerts[key]) return;
+    let step = 'claim';
+    try {
+      const current = await loadAlerts();
+      if (current.alerts[key]) return;
+      const { to, locale } = await alertRecipients(head.sha);
+      if (!to.length) return;
+      if (!(await claimAlert(key, current))) return;
+      step = 'send';
+      const t = messages(locale);
+      const link = await adminLink(origin, head.sha).catch(() => null);
+      const details = [reason?.job, reason?.step].filter(Boolean).join(' · ') || null;
+      await mail.send({
+        to, fromName: site.name,
+        subject: t('alert.subject', { site: site.name }),
+        text: t('alert.text', { site: site.name, reason: t(ALERT_REASONS[reason?.kind] ?? 'alert.other'), due, link, details, url: reason?.url ?? null }),
+      });
+    } catch (e) {
+      // Log driver, operation and status only: raw provider replies can echo a rejected mailbox.
+      const status = e?.status ?? e?.github ?? e?.code ?? 'error';
+      console.error(`werft gateway: alert ${step} (${step === 'send' ? mail.kind : storage.kind}): ${status}`);
+    }
+  }
+
+  async function checkLive({ save = null, head, build, url, due = false, since = null }) {
+    let stopped = null;
+    const progress = options.progress && (async (p) => {
+      try {
+        const result = await options.progress(p);
+        if (result?.state === 'stopped' && (p.included || p.commit === head.sha)) stopped = p.commit;
+        return result;
+      } catch (e) {
+        console.error('werft gateway: live:', e.message);
+        return null;
+      }
+    });
+    const contains = async (a, b) => !!storage.contains && storage.contains(a, b);
+    const status = await liveStatus({ save, head, live: build, reread: () => options.live?.(url), contains, progress, confirm: !!options.confirmLive, due, since });
+    return { status, commit: stopped ?? head.sha };
+  }
+
+  // Publishes and hides scheduled entries, patterns and sections by asking the host to rebuild once
+  // a publish or unpublish date has passed since the last build. Signed-in users and holders of
+  // options.tickKey may call it.
+  async function tick(request, url, origin) {
+    await forms.expire().catch(() => console.error('werft forms: expired confirmations not removed'));
     const t = say(request);
     const head = await storage.head(branch);
     const files = (await treeAt(head.sha)).filter((f) => f.path.startsWith(`${site.contentDir}/`));
@@ -716,29 +1003,57 @@ export function createGateway(options) {
       readText: async (p) => { if (texts.get(p) == null) throw Object.assign(new Error(p), { status: 404 }); return texts.get(p); },
     };
     const content = await loadContent({ site: { contentDir: site.contentDir, languages: site.languages }, theme: { postTypes: (site.postTypes ?? (site.postType ? [site.postType] : [])).map((name) => ({ name })) }, store });
-    const entries = [content, ...Object.values(content.languages ?? {})].flatMap((c) => [...c.pages, ...Object.values(c.types ?? {}).flat()]);
-    const lastBuild = await options.lastBuild?.(url);
-    const due = entries.filter((e) => e.publish_date && (e.status ?? 'published') === 'published'
-      && Date.parse(e.publish_date) <= now() && (!lastBuild || Date.parse(e.publish_date) > Date.parse(lastBuild)));
-    const next = entries.filter((e) => isScheduled(e, new Date(now()))).map((e) => e.publish_date).sort()[0] ?? null;
-    const key = JSON.stringify([lastBuild, due.map((e) => e.slug)]);
+    const events = scheduleEvents(content);
+    const build = options.live ? await options.live(url) : null;
+    const lastBuild = options.live ? build?.built_at ?? null : (await options.lastBuild?.(url)) ?? null;
+    const builtAt = lastBuild ? Date.parse(lastBuild) : NaN;
+    const dueEvents = events.filter((e) => e.at <= now() && (Number.isNaN(builtAt) || e.at > builtAt));
+    const due = [...new Set(dueEvents.map((e) => e.slug))];
+    const earliest = (kind) => events.filter((e) => e.kind === kind && e.at > now()).sort((a, b) => a.at - b.at)[0]?.iso ?? null;
+    const next = earliest('publish');
+    const nextUnpublish = earliest('unpublish');
+    const key = JSON.stringify([lastBuild, dueEvents.map((e) => [e.slug, e.kind, e.at])]);
     const pending = due.length > 0 && ticked.key === key && now() - ticked.at < RETRY_TICK;
     // onTick returns false when the host cannot rebuild on request; when it fails, the answer says why
     // (e.g. a missing permission), and the next call tries again.
     let rebuilt = false, problem = null;
     try {
-      rebuilt = due.length > 0 && !pending && !!onTick && (await onTick({ due: due.map((e) => e.slug), head: head.sha })) !== false;
+      rebuilt = due.length > 0 && !pending && !!onTick && (await onTick({ due, head: head.sha })) !== false;
     } catch (e) {
       console.error('werft gateway: tick:', e.message);
       // A storage driver's plain refusal names its reason as a key of gateway/messages.js.
       problem = e.plain ? t('tick.problem', { reason: t(e.reason.key, e.reason.values) }) : t('tick.failed');
     }
     if (rebuilt) ticked = { key, at: now() };
-    return json({ rebuilt, pending, due: due.map((e) => e.slug), next_publish: next, last_build: lastBuild ?? null, ...(problem && { error: problem, message: problem }) }, problem ? 502 : 200);
+    if (mail && options.progress) {
+      const afterBuild = rebuilt && options.live ? await options.live(url) : build;
+      const afterBuiltAt = afterBuild?.built_at ? Date.parse(afterBuild.built_at) : builtAt;
+      const stillDueEvents = events.filter((e) => e.at <= now() && (Number.isNaN(afterBuiltAt) || e.at > afterBuiltAt));
+      const scheduled = stillDueEvents.length > 0 && afterBuild?.commit === head.sha;
+      if (scheduled || afterBuild?.commit !== head.sha || options.confirmLive) {
+        const since = scheduled ? new Date(Math.max(...stillDueEvents.map((e) => e.at))).toISOString() : null;
+        const { status, commit } = await checkLive({ head, build: afterBuild, url, due: scheduled, since });
+        if (status.state === 'stopped') {
+          const alertDue = scheduled ? [...new Set(stillDueEvents.map((e) => e.slug))] : undefined;
+          const alertId = scheduled ? scheduledAlertKey(commit, status.live, stillDueEvents) : commit;
+          await reportStopped({ key: alertId, reason: status.reason, due: alertDue, origin, head });
+        }
+      }
+    }
+    return json({ rebuilt, pending, due, next_publish: next, next_unpublish: nextUnpublish, last_build: lastBuild ?? null, ...(problem && { error: problem, message: problem }) }, problem ? 502 : 200);
+  }
+
+  // Whether a save is online. A host that cannot tell what is under way answers without it.
+  async function live(url, origin) {
+    const save = url.searchParams.get('commit');
+    const [head, build] = await Promise.all([storage.head(branch), options.live?.(url) ?? null]);
+    const { status, commit } = await checkLive({ save: /^[0-9a-f]{40,64}$/.test(save ?? '') ? save : null, head, build, url });
+    if (status.state === 'stopped') await reportStopped({ key: commit, reason: status.reason, origin, head });
+    return json(status);
   }
 
   const forms = submissions({
-    storage, branch, site, now, secret, mail, turnstileSecret: options.turnstileSecret, fetch: options.fetch,
+    storage, branch, site, now, secret, mail, allowLogMail: options.allowLogMail, turnstileSecret: options.turnstileSecret, fetch: options.fetch,
     localeOf: async (addresses) => { const { users } = await loadUsers(); return addresses.map((a) => findUser(users, a)?.locale).find(Boolean); },
   });
 
@@ -748,20 +1063,22 @@ export function createGateway(options) {
     const path = url.pathname.slice(PREFIX.length);
     try {
       if (path === '/login/oauth/access_token' && request.method === 'POST') return await accessToken(request);
-      if (path === '/session' && request.method === 'POST') return await session(request, (await request.json()) ?? {}, address);
+      if (path === '/session' && request.method === 'POST') return await session(request, await controlJson(request), address);
       if (path === '/session' && request.method === 'DELETE') return await signOut(request);
       if (path.startsWith('/preview/') && request.method === 'GET') return await showPreview(request, path.slice(9));
-      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, (await request.json()) ?? {}, { address, origin, waitUntil });
-      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, (await request.json()) ?? {});
+      if (path === '/password/forgot' && request.method === 'POST') return await forgotPassword(request, await controlJson(request), { address, origin, waitUntil });
+      if (path === '/password/reset' && request.method === 'POST') return await resetPassword(request, await controlJson(request));
       if (path === '/tick' && options.tickKey && url.searchParams.get('key')
-        && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url);
-      if (path.startsWith('/forms/')) return await forms.receive(request, url, decodeURIComponent(path.slice(7)));
+        && (await sha256(url.searchParams.get('key'))) === (await sha256(options.tickKey))) return await tick(request, url, origin);
+      if (path.startsWith('/forms/')) return await forms.receive(request, url, decodePath(path.slice(7)));
+      if (['/status', '/live'].includes(path) && request.method !== 'GET') return methodNotAllowed(request, 'GET');
       if (path === '/status') return json({ ok: true, storage: storage.kind, branch, has_users: (await loadUsers()).users.length > 0, mail: !!mail });
       const user = await authenticate(request);
       if (!user) return error(401, say(request)('signIn.required'));
       if (path === '/me/two-factor' && request.method === 'POST') return await twoFactorApi(request, user);
       if (mustUseTwoFactor(user) && path !== '/me') return json({ message: say(request)('twoFactor.setUpFirst'), code: 'two_factor_setup' }, 403);
-      if (path === '/tick') return await tick(request, url);
+      if (path === '/tick') return await tick(request, url, origin);
+      if (path === '/live') return await live(url, origin);
       if (path === '/me' && request.method === 'POST') return await account(request, user);
       if (path === '/me') return json({ ...publicUser(user), two_factor_required: mustUseTwoFactor(user), two_factor_mandatory: mustUseTwoFactor({ ...user, totp: null }), recovery_left: user.totp ? (user.recovery ?? []).length : null, editable: editable(user.role), statuses: statuses(user.role), roles: ROLES });
       if (path === '/users') return await usersApi(request, user);

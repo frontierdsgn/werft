@@ -22,7 +22,7 @@ import { cloudflareMail } from './mail-cloudflare.js';
 import { brevoMail } from './mail-brevo.js';
 import { resendMail } from './mail-resend.js';
 
-const MAX_RECIPIENTS = 20;
+export const MAX_RECIPIENTS = 20;
 const MAX_SUBJECT = 200;
 const MAX_TEXT = 100000;
 // No spaces, control characters or the characters that delimit addresses in a header; a dot in the
@@ -104,7 +104,7 @@ export async function postJson(kind, fetch, url, headers, body, { timeout = 1500
   const answer = await response.json().catch(() => null);
   if (!response.ok) {
     const said = answer && (answer.message ?? answer.errors?.map((e) => e.message).join('; '));
-    throw new Error(`E-mail (${kind}): the provider refused the e-mail (${response.status}${said ? `: ${String(said).slice(0, 200)}` : ''}).`);
+    throw Object.assign(new Error(`E-mail (${kind}): the provider refused the e-mail (${response.status}${said ? `: ${String(said).slice(0, 200)}` : ''}).`), { status: response.status });
   }
   return answer ?? {};
 }

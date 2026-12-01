@@ -38,6 +38,21 @@ test('signs in against the users file in the site directory', async () => {
   assert.equal((await response.json()).user.role, 'administrator');
 });
 
+test('limits streamed control requests in the Pages Function', async () => {
+  const { call } = await setup();
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const chunk of ['{"pad":"', 'x'.repeat(65536), '"}']) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+  const response = await call('/api/werft/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body, duplex: 'half',
+  });
+  assert.equal(response.status, 413);
+});
+
 test('calls the deploy hook when a scheduled entry is due, if there is one', async () => {
   const withHook = await setup({ WERFT_DEPLOY_HOOK: 'https://api.cloudflare.test/hook', WERFT_TICK_KEY: 'k'.repeat(32) });
   assert.equal((await withHook.call(`/api/werft/tick?key=${'x'.repeat(32)}`)).status, 401, 'a wrong key does not count');
@@ -46,6 +61,21 @@ test('calls the deploy hook when a scheduled entry is due, if there is one', asy
   const without = await setup({ WERFT_TICK_KEY: 'k'.repeat(32) });
   const result = await (await without.call(`/api/werft/tick?key=${'k'.repeat(32)}`)).json();
   assert.deepEqual([result.rebuilt, result.due], [false, ['due']]);
+});
+
+test('live and tick handle an HTML fallback for missing build metadata', async () => {
+  const { call } = await setup({
+    ASSETS: { fetch: async () => new Response('<html>Fallback</html>', { headers: { 'content-type': 'text/html' } }) },
+    WERFT_TICK_KEY: 'k'.repeat(32),
+  });
+  const session = await call('/api/werft/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@test', password: 'admin-password' }) });
+  const { access_token } = await session.json();
+  const live = await call('/api/werft/live', { headers: { authorization: `token ${access_token}` } });
+  assert.equal(live.status, 200);
+  assert.equal((await live.json()).state, 'unknown');
+  const tick = await call(`/api/werft/tick?key=${'k'.repeat(32)}`);
+  assert.equal(tick.status, 200);
+  assert.deepEqual((await tick.json()).due, ['due']);
 });
 
 test('counts failed sign-ins in the WERFT_KV namespace, by the client address Cloudflare sends', async () => {

@@ -1,10 +1,13 @@
-// The form view: one entry at a time as a large, plain form with a short explanation of what it is
-// and what each part does, its earlier versions, and the image library and user list. Changes go
-// into the editor's unsaved changes like those made on the page; "Speichern" stores both.
-import { buildForm } from './visual-form.js';
+// The content panel: one entry at a time as a plain form with a short explanation of what it is and
+// what each part does, its visibility, its earlier versions; and the sheets without a page (the
+// image library, submissions, users, the account). Changes go into the editor's unsaved changes
+// like those made on the page; "Speichern" stores both.
+import { isImage, mediaAccept } from 'werft/media';
+import { buildForm, revealField } from './visual-form.js';
 import { versionDiff, diffHTML } from './diff.js';
 import { setupTwoFactor, recoveryCodes } from './two-factor.js';
 import { t, locale, intlLocale, fieldText, LOCALES, browserLocale } from './i18n.js';
+import { csv } from './csv.js';
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -14,9 +17,10 @@ const el = (tag, props = {}, ...children) => {
 const dateTime = (iso) => new Date(iso).toLocaleString(intlLocale(), { dateStyle: 'long', timeStyle: 'short' });
 
 // What a kind of entry is, in a sentence, above its form.
-const lead = (kind) => ({
-  page: t('lead.page'),
-  post: t('lead.post'),
+// phone: the page is behind "Vorschau" below, not beside the panel.
+const lead = (kind, phone) => ({
+  page: phone ? t('lead.pagePhone') : t('lead.page'),
+  post: phone ? t('lead.postPhone') : t('lead.post'),
   term: t('lead.term'),
   pattern: t('lead.pattern'),
   form: t('lead.form'),
@@ -64,6 +68,10 @@ export function formView(app, root) {
   // post.<type> and term.<taxonomy> are posts and terms.
   const type = full.split('.')[0];
   const { kind, title } = app.describe(source);
+  if (!app.canEditEntry(source)) {
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, kind, title, t('entry.readOnly'))));
+    return { reveal() {} };
+  }
   const from = !data && app.translatableFrom(source);
   if (from) {
     // A page of another language, not translated into the editor's language yet.
@@ -86,36 +94,65 @@ export function formView(app, root) {
       if (!started) { app.pushUndo(last); started = true; }
       app.changed();
       page.querySelector('.ve-form-head h1').textContent = app.describe(source).title;
-    }),
+    }, source),
     openItems: openByEntry.get(source),
+    showErrors: app.showErrorsFor(source),
     radios: true,
-    confirmRemove: (label) => app.confirmDialog(t('remove.title'), t('remove.text', { label }), t('remove')),
+    // Every removal asks first; the message after it offers to take it back.
+    confirmRemove: async (label) => {
+      const yes = await app.confirmDialog(t('remove.title'), t('remove.text', { label }), t('remove'));
+      if (yes) setTimeout(() => app.toast(t('removed', { label }), false, true, { label: t('undo'), run: app.undo }));
+      return yes;
+    },
   };
   const page = el('div', { className: 've-form-page' });
   page.addEventListener('focusin', (event) => { if (event.target.closest('input, textarea, select, [contenteditable]')) { last = app.snapshot(); started = false; } });
   page.addEventListener('click', (event) => { if (event.target.closest('button')) { last = app.snapshot(); started = false; } }, true);
+  // A section opened here is selected on the page too.
+  page.addEventListener('click', (event) => {
+    const summary = event.target.closest('summary');
+    const path = summary?.parentElement?.dataset.path;
+    if (!path || event.target.closest('button')) return;
+    const [list, index, more] = JSON.parse(path);
+    if (list === 'sections' && more === undefined) setTimeout(() => { if (summary.parentElement.open) app.showSection(index); });
+  });
 
   const named = (...names) => fields.filter((f) => names.includes(f.name));
-  const rest = fields.filter((f) => !['status', 'publish_date', 'seo', 'sections'].includes(f.name));
-  page.append(head(app, kind, title, lead(type), app.sharedNote(source)));
+  const rest = fields.filter((f) => !['status', 'publish_date', 'unpublish_date', 'seo', 'sections'].includes(f.name));
+  page.append(head(app, kind, title, lead(type, app.isPhone()), app.sharedNote(source)));
   page.append(card(null, null, buildForm(rest, data, ctx)));
   if (type === 'page') page.append(card(null, null, app.addressCard(slug)));
 
   if (named('sections').length) {
-    page.append(card(t('sections'), type === 'page' ? t('sections.pageLead') : t('sections.patternLead'),
+    page.append(card(t('sections'), type === 'pattern' ? t('sections.patternLead') : type === 'post' ? t('sections.postLead') : (app.isPhone() ? t('sections.pageLeadPhone') : t('sections.pageLead')),
     buildForm(named('sections'), data, ctx)));
   }
 
+  // Visibility as one choice with one sentence under it; dates fold under "Zeitplan".
   const status = named('status')[0];
-  if (status) {
-    const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
-    const group = el('div', { className: 've-choices', role: 'radiogroup', 'aria-label': t('visibility') });
-    for (const o of options) {
-      const input = el('input', { type: 'radio', name: 've-status', checked: (data.status ?? 'published') === o.value });
-      input.addEventListener('change', () => { last = app.snapshot(); started = false; data.status = o.value; ctx.onChange(); });
-      group.append(el('label', { className: 've-choice' }, input, el('span', {}, el('strong', {}, fieldText(o.label)), el('small', {}, statusHelp(o.value) ?? ''))));
+  const schedule = named('publish_date', 'unpublish_date');
+  if (status || schedule.length) {
+    const help = el('p', { className: 've-hint ve-status-help' });
+    const group = status && el('div', { className: 've-seg ve-status', role: 'radiogroup', ariaLabel: t('visibility') });
+    if (status) {
+      const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
+      const shown = () => { help.textContent = statusHelp(data.status ?? 'published') ?? ''; };
+      for (const o of options) {
+        const input = el('input', { type: 'radio', name: 've-status', checked: (data.status ?? 'published') === o.value });
+        input.addEventListener('change', () => { last = app.snapshot(); started = false; data.status = o.value; shown(); ctx.onChange(); });
+        group.append(el('label', { className: 've-seg-option' }, input, el('span', {}, fieldText(o.label))));
+      }
+      shown();
     }
-    page.append(card(t('visibility'), null, group, buildForm(named('publish_date'), data, ctx)));
+    const dated = () => schedule.some((f) => data[f.name]);
+    const summary = el('small', { className: 've-hint' }, dated() ? t('schedule.set') : t('schedule.none'));
+    const plan = schedule.length && el('details', { className: 've-fold ve-schedule', open: dated() },
+      el('summary', {}, t('schedule'), summary),
+      buildForm(schedule, data, { ...ctx, onChange() {
+        ctx.onChange();
+        summary.textContent = dated() ? t('schedule.set') : t('schedule.none');
+      } }));
+    page.append(card(t('visibility'), null, group, status ? help : null, plan));
   }
   if (named('seo').length) page.append(buildForm(named('seo'), data, ctx));
 
@@ -129,14 +166,23 @@ export function formView(app, root) {
   root.replaceChildren(page);
 
   return {
+    // Opens and shows a list entry, e.g. the section clicked on the page.
     reveal(path) {
       const item = page.querySelector(`[data-path='${JSON.stringify(path)}']`);
       if (!item) return;
       item.open = true;
-      item.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       item.classList.remove('ve-flash');
       void item.offsetWidth;
       item.classList.add('ve-flash');
+    },
+    // Marks the section selected on the page (null: none).
+    select(index) {
+      const key = index == null ? null : JSON.stringify(['sections', index]);
+      for (const item of page.querySelectorAll('[data-path^=\'["sections",\']')) item.classList.toggle('ve-selected', item.dataset.path === key);
+    },
+    revealField(fieldPath) {
+      return revealField(page, fieldPath, openByEntry.get(source));
     },
   };
 }
@@ -224,60 +270,99 @@ function version(app, source, path, commit, newest) {
   return row;
 }
 
-// What the image library is narrowed to, kept while the editor is open.
+// What the media library is narrowed to, kept while the editor is open.
 const library = { query: '', filter: 'all' };
 
-// All images of the site, with where they are used and whether an alternative text is missing
-// there; new ones are uploaded here, and one can be replaced everywhere at once.
 export function mediaView(app, root) {
-  const draw = () => mediaView(app, root);
-  const input = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp', multiple: true });
-  input.addEventListener('change', async () => {
+  if (!app.can('media')) {
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, t('site'), t('images'), t('media.notAllowed'))));
+    return { reveal() {} };
+  }
+  const draw = () => { if (app.selection === 'media') mediaView(app, root); };
+  const handleUpload = (sourceInput) => async () => {
     const notes = [];
-    for (const file of input.files) notes.push((await app.upload(file)).note);
-    app.toast([t('images.added', { count: input.files.length }), ...notes.filter(Boolean)].join(' '), false, notes.some(Boolean));
+    const errors = [];
+    sourceInput.disabled = true;
+    for (const file of sourceInput.files) {
+      try { notes.push((await app.upload(file)).note); }
+      catch (error) { errors.push(`${file.name} – ${error.message}`); }
+    }
+    const messages = [
+      notes.length && t('images.added', { count: notes.length }),
+      ...notes,
+      errors.length && t('images.uploadFailed', { message: errors.join(', ') }),
+    ];
+    app.toast(messages.filter(Boolean).join(' '), !!errors.length, !!errors.length || notes.some(Boolean));
     draw();
-  });
+  };
+  const input = el('input', { type: 'file', accept: mediaAccept().join(','), multiple: true });
+  input.addEventListener('change', handleUpload(input));
   const upload = el('label', { className: 've-primary ve-upload' }, t('images.upload'), input);
+  const cameraInput = el('input', { type: 'file', accept: 'image/*' });
+  cameraInput.setAttribute('capture', 'environment');
+  cameraInput.addEventListener('change', handleUpload(cameraInput));
+  const camera = el('label', { className: 've-tool ve-upload ve-camera' }, t('image.takePhoto'), cameraInput);
   const fileName = (path) => path.split('/').pop();
-  const images = app.images().sort((a, b) => fileName(a).localeCompare(fileName(b), locale()))
-    .map((path) => ({ path, name: fileName(path), used: app.usesOf(path), ...app.altsOf(path) }));
+  const files = app.mediaFiles().sort((a, b) => fileName(a).localeCompare(fileName(b), locale()))
+    .map((path) => ({
+      path, name: fileName(path), used: app.usesOf(path), isImage: isImage(path),
+      ...(isImage(path) ? app.altsOf(path) : { alts: [], missing: [] }),
+    }));
   const filters = {
     all: [t('images.all'), () => true],
-    unused: [t('images.unused'), (image) => !image.used.length],
-    noalt: [t('images.noAlt'), (image) => image.missing.length > 0],
+    unused: [t('images.unused'), (entry) => !entry.used.length],
+    noalt: [t('images.noAlt'), (entry) => entry.missing.length > 0],
   };
-  const matches = (image) => {
-    const text = [image.name, ...image.alts, ...image.used].join(' ').toLocaleLowerCase(locale());
-    return filters[library.filter][1](image) && library.query.toLocaleLowerCase(locale()).split(/\s+/).every((word) => text.includes(word));
+  const matches = (entry) => {
+    const text = [entry.name, ...entry.alts, ...entry.used].join(' ').toLocaleLowerCase(locale());
+    return filters[library.filter][1](entry) && library.query.toLocaleLowerCase(locale()).split(/\s+/).every((word) => text.includes(word));
   };
-  const replace = (image) => {
-    const file = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp' });
+  const replace = (entry) => {
+    const accept = entry.isImage ? mediaAccept('image/*') : [entry.path.slice(entry.path.lastIndexOf('.')).toLowerCase()];
+    const file = el('input', { type: 'file', accept: accept.join(',') });
     file.addEventListener('change', async () => {
       if (!file.files[0]) return;
       let added;
-      try { added = await app.upload(file.files[0]); } catch (error) { app.toast(t('images.uploadFailed', { message: error.message }), true); return; }
-      const left = app.replaceImage(image.path, added.path);
+      file.disabled = true;
+      try {
+        const replacement = file.files[0];
+        if (!accept.some((suffix) => replacement.name.toLowerCase().endsWith(suffix))) throw new Error(t('upload.type'));
+        added = await app.upload(replacement);
+      } catch (error) {
+        app.toast(t('images.uploadFailed', { message: error.message }), true);
+        return;
+      } finally {
+        file.value = '';
+        file.disabled = false;
+      }
+      const left = app.replaceFile(entry.path, added.path);
       const name = fileName(added.path);
-      const where = left.length ? t('images.replacedLeft', { name, old: image.name, entries: left.join(', ') })
-        : image.used.length ? t('images.replacedAll', { name, old: image.name, entries: image.used.join(', ') }) : t('images.replaced', { name, old: image.name });
+      const where = left.length ? t('images.replacedLeft', { name, old: entry.name, entries: left.join(', ') })
+        : entry.used.length ? t('images.replacedAll', { name, old: entry.name, entries: entry.used.join(', ') }) : t('images.replaced', { name, old: entry.name });
       app.toast([where, t('images.saveToPublish'), added.note].filter(Boolean).join(' '), false, true);
       draw();
     });
-    const label = el('label', { className: 've-tool ve-upload', title: t('images.replaceTitle', { name: image.name }) }, t('images.replace'), file);
+    const label = el('label', { className: 've-tool ve-upload', title: t('images.replaceTitle', { name: entry.name }) }, t('images.replace'), file);
     return label;
   };
-  const item = (image) => {
-    const node = el('li', {}, el('img', { src: app.mediaURL(image.path), alt: '', loading: 'lazy' }),
-      el('strong', {}, image.name),
-      el('small', {}, image.used.length ? t('images.usedOn', { entries: image.used.join(', ') }) : t('images.notUsed')),
-      image.missing.length ? el('small', { className: 've-alt-missing' }, t('images.noAltOn', { entries: image.missing.join(', ') })) : null);
-    if (app.isUnsaved(image.path)) node.append(el('span', { className: 've-badge' }, t('images.unsaved')));
+  const item = (entry) => {
+    const { size } = app.mediaInfo(entry.path);
+    const type = entry.name.split('.').pop().toUpperCase();
+    const [unit, scale] = size >= 1e6 ? ['MB', 1e6] : size >= 1000 ? ['kB', 1000] : ['B', 1];
+    const amount = Number.isFinite(size) ? (size / scale).toLocaleString(intlLocale(), { maximumFractionDigits: 1 }) : null;
+    const info = amount === null ? type : `${type} · ${amount} ${unit}`;
+    const node = el('li', {},
+      entry.isImage ? el('img', { src: app.mediaURL(entry.path), alt: '', loading: 'lazy' }) : null,
+      el('strong', {}, entry.name),
+      entry.isImage ? null : el('small', {}, info),
+      el('small', {}, entry.used.length ? t('images.usedOn', { entries: entry.used.join(', ') }) : t('images.notUsed')),
+      entry.missing.length ? el('small', { className: 've-alt-missing' }, t('images.noAltOn', { entries: entry.missing.join(', ') })) : null);
+    if (app.isUnsaved(entry.path)) node.append(el('span', { className: 've-badge' }, t('images.unsaved')));
     const tools = el('div', { className: 've-actions-row' });
-    if (app.mayDeleteImages) tools.append(replace(image));
-    if (app.mayDeleteImages && !image.used.length) {
-      tools.append(app.button(t('delete'), t('deleteThing', { name: image.name }), async () => {
-        if (await app.confirmDialog(t('images.deleteTitle'), t('images.deleteText', { name: image.name }), t('delete'))) app.removeImage(image.path);
+    if (app.mayDeleteMedia) tools.append(replace(entry));
+    if (app.mayDeleteMedia && !entry.used.length) {
+      tools.append(app.button(t('delete'), t('deleteThing', { name: entry.name }), async () => {
+        if (await app.confirmDialog(t('images.deleteTitle'), t('images.deleteText', { name: entry.name }), t('delete'))) await app.removeFile(entry.path);
       }, 've-tool ve-danger'));
     }
     if (tools.childElementCount) node.append(tools);
@@ -285,21 +370,21 @@ export function mediaView(app, root) {
   };
   const list = el('div');
   const showList = () => {
-    const shown = images.filter(matches);
+    const shown = files.filter(matches);
     list.replaceChildren(shown.length ? el('ul', { className: 've-library' }, ...shown.map(item))
-      : card(null, images.length ? t('images.noMatch') : t('images.none')));
+      : card(null, files.length ? t('images.noMatch') : t('images.none')));
   };
   const search = el('input', { type: 'search', value: library.query, placeholder: t('images.searchPlaceholder') });
   search.setAttribute('aria-label', t('images.search'));
   search.addEventListener('input', () => { library.query = search.value; showList(); });
-  const filter = el('select', {}, ...Object.entries(filters).map(([value, [label, test]]) => el('option', { value, selected: value === library.filter }, `${label} (${images.filter(test).length})`)));
+  const filter = el('select', {}, ...Object.entries(filters).map(([value, [label, test]]) => el('option', { value, selected: value === library.filter }, `${label} (${files.filter(test).length})`)));
   filter.setAttribute('aria-label', t('images.filter'));
   filter.addEventListener('change', () => { library.filter = filter.value; showList(); });
   showList();
   root.replaceChildren(el('div', { className: 've-form-page ve-wide-page' },
     head(app, t('site'), t('images'), t('images.lead')),
-    el('p', { className: 've-actions-row' }, upload),
-    images.length ? el('p', { className: 've-actions-row ve-library-tools' }, search, filter) : null,
+    el('p', { className: 've-actions-row' }, upload, camera),
+    files.length ? el('p', { className: 've-actions-row ve-library-tools' }, search, filter) : null,
     list));
   return { reveal() {} };
 }
@@ -336,10 +421,8 @@ export function submissionsView(app, root) {
   const text = (value) => [value].flat().join(', ');
   const download = (form) => {
     const names = [...new Set(form.submissions.flatMap((s) => Object.keys(s.fields)))];
-    const cell = (value) => `"${String(value).replace(/"/g, '""')}"`;
     const rows = [[t('submissions.received'), ...names], ...form.submissions.map((s) => [s.received_at, ...names.map((n) => text(s.fields[n] ?? ''))])];
-    // The byte order mark makes Excel read the file as UTF-8.
-    const blob = new Blob([`﻿${rows.map((r) => r.map(cell).join(';')).join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([csv(rows)], { type: 'text/csv;charset=utf-8' });
     const link = el('a', { href: URL.createObjectURL(blob), download: `${form.slug}.csv` });
     link.click();
     URL.revokeObjectURL(link.href);
@@ -399,7 +482,7 @@ export function usersView(app, root) {
     const name = el('input', { id: 've-user-name', type: 'text', value: user?.name ?? '', required: true, autocomplete: 'off' });
     const email = el('input', { id: 've-user-email', type: 'email', value: user?.email ?? '', required: true, readOnly: !!user, autocomplete: 'off' });
     const password = el('input', { id: 've-user-password', type: 'password', minLength: 10, required: !user, autocomplete: 'new-password' });
-    const choices = el('div', { className: 've-choices', role: 'radiogroup', 'aria-label': t('users.role') }, ...Object.keys(roles).map((id) => el('label', { className: 've-choice' },
+    const choices = el('div', { className: 've-choices', role: 'radiogroup', ariaLabel: t('users.role') }, ...Object.keys(roles).map((id) => el('label', { className: 've-choice' },
       el('input', { type: 'radio', name: 've-role', value: id, checked: (user?.role ?? 'editor') === id }),
       el('span', {}, el('strong', {}, roleName(id, roles)), el('small', {}, roleHelp(id) ?? '')))));
     form.append(field(t('name'), name), field(t('users.email'), email, user ? t('users.emailFixed') : t('users.emailNew')),

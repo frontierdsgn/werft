@@ -4,12 +4,15 @@
 // ({ id, slug, publicKey }), it is a GitHub App installed on the repository: it checks the app's
 // JWTs, issues installation tokens for the permissions it was granted (`grant()` changes them) and
 // accepts only those on the repository. `workflows` (file → has a workflow_dispatch trigger, or
-// 'forbidden' for a token without the permission) can be started; `dispatches` lists the starts. `now` is its clock.
+// 'forbidden' for a token without the permission) can be started; `dispatches` lists the starts.
+// `run()` adds a workflow run for a commit (its jobs and steps say what failed) and returns it, to
+// change its status; the runs are listed per workflow and commit. `now` is its clock.
 import { createHash, verify } from 'node:crypto';
 
 export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.test', app = null, tokenTtl = 3600, now = Date.now, workflows = {} } = {}) {
   let granted = { contents: 'write' };
   const dispatches = [];
+  const runs = [];
   const objects = new Map();
   const refs = new Map();
   const put = (object) => { const sha = createHash('sha1').update(JSON.stringify(object)).digest('hex'); objects.set(sha, object); return sha; };
@@ -100,13 +103,21 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
         return json({ data: { updateRefs: { clientMutationId: null } } });
       }
       if (query.includes('repository(owner: $owner, name: $name) { id }')) return json({ data: { repository: { id: 'R_1' } } });
-      // Answers the blob queries githubStorage.readMany sends: variable eN → alias fN.
+      // Answers the object queries githubStorage sends: variable eN → alias fN.
       const result = {};
       for (const [key, expression] of Object.entries(variables)) {
         if (!/^e\d+$/.test(key)) continue;
         const [commit, ...rest] = expression.split(':');
+        if (query.includes('{ oid }')) {
+          let oid = objects.get(commit)?.tree;
+          for (const part of rest.join(':').split('/')) {
+            oid = objects.get(oid)?.entries?.find((entry) => entry.path === part)?.sha;
+          }
+          result[`f${key.slice(1)}`] = oid ? { oid } : null;
+          continue;
+        }
         const sha = objects.get(commit) && flatten(objects.get(commit).tree).get(rest.join(':'));
-        result[`f${key.slice(1)}`] = sha ? { text: Buffer.from(objects.get(sha).data, 'base64').toString(), isBinary: false, isTruncated: false } : null;
+        result[`f${key.slice(1)}`] = sha ? { __typename: 'Blob', text: Buffer.from(objects.get(sha).data, 'base64').toString(), isBinary: false, isTruncated: false } : null;
       }
       return json({ data: { repository: result } });
     }
@@ -123,6 +134,26 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
       if (!workflows[file]) return json({ message: "Workflow does not have 'workflow_dispatch' trigger" }, 422);
       dispatches.push({ workflow: file, ref: body.ref });
       return new Response(null, { status: 204 });
+    }
+    const actionsAllowed = (file) => (app ? !!tokens.get(bearer(init))?.permissions?.actions : workflows[file] !== 'forbidden');
+    if ((m = path.match(/^\/actions\/workflows\/([^/]+)\/runs$/)) && method === 'GET') {
+      const file = decodeURIComponent(m[1]);
+      if (!actionsAllowed(file)) return json({ message: 'Resource not accessible by integration' }, 403);
+      if (!(file in workflows)) return json({ message: 'Not Found' }, 404);
+      const list = runs.filter((r) => r.workflow === file && ['head_sha', 'branch'].every((q) => !u.searchParams.get(q) || r[q === 'branch' ? 'head_branch' : q] === u.searchParams.get(q))).reverse();
+      return json({ total_count: list.length, workflow_runs: list.map(({ jobs, workflow, ...r }) => r) });
+    }
+    if ((m = path.match(/^\/actions\/runs\/(\d+)\/jobs$/)) && method === 'GET') {
+      const found = runs.find((r) => r.id === Number(m[1]));
+      if (!found) return json({ message: 'Not Found' }, 404);
+      if (!actionsAllowed(found.workflow)) return json({ message: 'Resource not accessible by integration' }, 403);
+      return json({ total_count: found.jobs.length, jobs: found.jobs });
+    }
+    if ((m = path.match(/^\/compare\/(\w+)\.\.\.(\w+)$/)) && method === 'GET') {
+      if (objects.get(m[1])?.type !== 'commit' || objects.get(m[2])?.type !== 'commit') return json({ message: 'Not Found' }, 404);
+      const ancestors = (sha) => { const seen = new Set(); for (const queue = [sha]; queue.length;) { const c = queue.pop(); if (!seen.has(c)) { seen.add(c); queue.push(...objects.get(c).parents); } } return seen; };
+      const status = m[1] === m[2] ? 'identical' : ancestors(m[2]).has(m[1]) ? 'ahead' : ancestors(m[1]).has(m[2]) ? 'behind' : 'diverged';
+      return json({ status });
     }
     if ((m = path.match(/^\/git\/ref\/heads\/(.+)$/)) && method === 'GET') {
       const sha = refs.get(decodeURIComponent(m[1]));
@@ -170,7 +201,7 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
       const pages = Math.max(1, Math.ceil(all.length / perPage));
       const last = new URL(url); last.searchParams.set('page', String(pages));
       const link = pages > 1 ? { link: `<${last}>; rel="last"` } : {};
-      return json(all.slice((page - 1) * perPage, page * perPage).map((sha) => { const c = objects.get(sha); return { sha, commit: { message: c.message, author: c.author, committer: c.committer } }; }), 200, link);
+      return json(all.slice((page - 1) * perPage, page * perPage).map((sha) => { const c = objects.get(sha); return { sha, parents: c.parents.map((sha) => ({ sha })), commit: { message: c.message, author: c.author, committer: c.committer } }; }), 200, link);
     }
     return json({ message: `fake: ${method} ${path} not implemented` }, 501);
   }
@@ -189,5 +220,11 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
   // The app is uninstalled and installed again: a new installation id.
   const reinstall = () => { installation += 1; };
   const grant = (permissions) => { granted = permissions; };
-  return { fetch, seed, fileAt, history, headCommit: (branch) => objects.get(refs.get(branch)), tokens, reinstall, grant, dispatches, requests, owner, repo, api };
+  // jobs: [{ name, conclusion, steps: [{ name, conclusion }] }]; event and branch as GitHub names them.
+  const run = ({ workflow, sha, status = 'queued', conclusion = null, jobs = [], event = 'push', branch = 'main', createdAt } = {}) => {
+    const added = { id: runs.length + 1, workflow, head_sha: sha, head_branch: branch, event, status, conclusion, created_at: createdAt ?? new Date(now()).toISOString(), html_url: `https://github.test/${owner}/${repo}/actions/runs/${runs.length + 1}`, jobs };
+    runs.push(added);
+    return added;
+  };
+  return { fetch, seed, fileAt, history, headCommit: (branch) => objects.get(refs.get(branch)), head: (branch) => refs.get(branch), tokens, reinstall, grant, dispatches, run, requests, owner, repo, api };
 }

@@ -14,13 +14,16 @@ const setup = () => {
 };
 const bytes = (text) => new TextEncoder().encode(text);
 
-test('finds who added a file beyond the first page of its history', async () => {
+test('finds the most recent creation beyond the first page of file history', async () => {
   const { storage } = setup();
+  const { sha: original } = await storage.head('main');
+  const removed = await storage.commit({ branch: 'main', parent: original, message: 'remove', author: { name: 'Admin', email: 'admin@test' }, changes: [{ path: 'a.json', data: null }] });
+  await storage.commit({ branch: 'main', parent: removed.sha, message: 'recreate', author: { name: 'Second', email: 'second@test' }, changes: [{ path: 'a.json', data: bytes('{}') }] });
   for (let i = 0; i < 105; i++) {
     const { sha } = await storage.head('main');
     await storage.commit({ branch: 'main', parent: sha, message: `edit ${i}`, author: { name: 'Later', email: 'later@test' }, changes: [{ path: 'a.json', data: bytes(`{"n":${i}}`) }] });
   }
-  assert.equal(await storage.creator('main', 'a.json'), 'first@test');
+  assert.equal(await storage.creator('main', 'a.json'), 'second@test');
   const log = await storage.log({ branch: 'main', path: 'a.json', limit: 3 });
   assert.deepEqual(log.map((c) => c.message), ['edit 104', 'edit 103', 'edit 102']);
 });

@@ -5,9 +5,11 @@
 // The token needs "Contents: read and write" on that one repository: a fine-grained token, or
 // `auth`, a function resolving to { token, committer } such as githubApp (./github-app.js) returns.
 // The committer, if given, makes the commits; the editor is always the author. dispatch() starts a
-// workflow and needs "Actions: Read and write" as well (githubApp: auth.actions()).
+// workflow and needs "Actions: Read and write" as well (githubApp: auth.actions()); runs() and
+// failure() read a workflow's runs with the same credentials.
 
 import { messages } from '../messages.js';
+import { validPath } from '../paths.js';
 
 const german = messages('de');
 
@@ -87,6 +89,17 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     return blobs.get(entry.sha);
   }
 
+  async function objectsAt(expressions, selection) {
+    const aliases = expressions.map((_, i) => `e${i}`);
+    const variables = { owner, name: repo, ...Object.fromEntries(aliases.map((key, i) => [key, expressions[i]])) };
+    const argumentsOf = ['$owner: String!', '$name: String!', ...aliases.map((key) => `$${key}: String!`)].join(', ');
+    const fields = aliases.map((key, i) => `f${i}: object(expression: $${key}) { ${selection} }`).join(' ');
+    const query = `query(${argumentsOf}) { repository(owner: $owner, name: $name) { ${fields} } }`;
+    const { data } = await gh('/graphql', { method: 'POST', body: { query, variables }, root: '' });
+    if (data.errors) throw new Error(`GitHub GraphQL: ${data.errors[0].message}`);
+    return aliases.map((_, i) => data.data.repository[`f${i}`]);
+  }
+
   // Many files in one GraphQL request (Cloudflare's free plan allows 50 outgoing requests per
   // invocation, and the admin loads up to 50 files at once). Binary or very large files fall back
   // to one REST request each.
@@ -96,12 +109,9 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     const missing = [...new Set(entries.filter((e) => e && !blobs.has(e.sha)).map((e) => e.path))];
     for (let i = 0; i < missing.length; i += 100) {
       const chunk = missing.slice(i, i + 100);
-      const variables = { owner, name: repo, ...Object.fromEntries(chunk.map((p, j) => [`e${j}`, `${sha}:${full(p)}`])) };
-      const query = `query(${['$owner: String!', '$name: String!', ...chunk.map((_, j) => `$e${j}: String!`)].join(', ')}) { repository(owner: $owner, name: $name) { ${chunk.map((_, j) => `f${j}: object(expression: $e${j}) { ... on Blob { text isBinary isTruncated } }`).join(' ')} } }`;
-      const { data } = await gh('/graphql', { method: 'POST', body: { query, variables }, root: '' });
-      if (data.errors) throw new Error(`GitHub GraphQL: ${data.errors[0].message}`);
+      const objects = await objectsAt(chunk.map((p) => `${sha}:${full(p)}`), '... on Blob { text isBinary isTruncated }');
       chunk.forEach((p, j) => {
-        const blob = data.data.repository[`f${j}`];
+        const blob = objects[j];
         if (blob && blob.text != null && !blob.isBinary && !blob.isTruncated) blobs.set(entries.find((e) => e?.path === p).sha, new TextEncoder().encode(blob.text));
       });
     }
@@ -125,6 +135,8 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   // parent null creates the branch; squash makes the new commit a root commit, so the branch no
   // longer leads to its earlier commits.
   async function commit({ branch, parent, message, author, changes, squash = false }) {
+    const wrong = changes.find((c) => !validPath(c.path));
+    if (wrong) throw Object.assign(new Error(`Invalid path ${JSON.stringify(wrong.path)}`), { status: 422 });
     const base = parent && await commitObject(parent);
     const entries = await Promise.all(changes.map(async ({ path, data }) => {
       if (!data) return { path: full(path), mode: '100644', type: 'blob', sha: null };
@@ -167,24 +179,75 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     }
   }
 
+  // Whether commit a is b or one of its ancestors; commits do not change, so neither does the answer.
+  const ancestry = new Map();
+  async function contains(a, b) {
+    if (a === b) return true;
+    const key = `${a}...${b}`;
+    if (!ancestry.has(key)) {
+      ancestry.set(key, gh(`/compare/${a}...${b}?per_page=1`).then((r) => ['identical', 'ahead'].includes(r.data.status), (e) => { ancestry.delete(key); if (e.github === 404) return false; throw e; }));
+      if (ancestry.size > 100) ancestry.delete(ancestry.keys().next().value);
+    }
+    return ancestry.get(key);
+  }
+
+  // A workflow's runs for a commit on a branch, newest first, without those of pull requests (which
+  // do not deploy, and may come from a fork's branch of the same name); and the first failed job and
+  // step of a run.
+  async function runs(workflow, sha, branch) {
+    const query = new URLSearchParams({ head_sha: sha, ...(branch && { branch }), per_page: '10' });
+    const { data } = await gh(`/actions/workflows/${encodeURIComponent(workflow)}/runs?${query}`, { credentials: auth.actions ?? auth });
+    return data.workflow_runs.filter((r) => !String(r.event).startsWith('pull_request')).map((r) => ({ id: r.id, status: r.status, conclusion: r.conclusion, url: r.html_url, createdAt: r.created_at }));
+  }
+  async function failure(id) {
+    const { data } = await gh(`/actions/runs/${id}/jobs?filter=latest`, { credentials: auth.actions ?? auth });
+    const job = data.jobs.find((j) => j.conclusion === 'failure');
+    return job ? { job: job.name, step: job.steps?.find((s) => s.conclusion === 'failure')?.name ?? null } : null;
+  }
+
   // Deletes a branch if its head is still `sha` (GitHub cannot make a commit without files).
   const removeBranch = (branch, sha) => replaceRef(branch, sha, '0'.repeat(sha.length));
 
   const toEntry = (c) => ({ sha: c.sha, author: { name: c.commit.author.name, email: c.commit.author.email }, date: c.commit.author.date, message: c.commit.message });
 
-  async function log({ branch, path, limit = 100 }) {
+  async function log({ branch, path, limit = 100, skipPrivate = false }) {
     const query = new URLSearchParams({ sha: branch, per_page: String(Math.min(limit, 100)), ...((path || prefix) && { path: full(path ?? '').replace(/\/$/, '') }) });
-    return (await gh(`/commits?${query}`)).data.map(toEntry);
+    const { data: history } = await gh(`/commits?${query}`);
+    if (!skipPrivate) return history.map(toEntry);
+
+    // Compare the protected path with every parent without one REST request per commit.
+    const ids = [...new Set(history.flatMap((commit) => [commit.sha, ...commit.parents.map((p) => p.sha)]))];
+    const protectedAt = new Map();
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const entries = await objectsAt(chunk.map((sha) => `${sha}:${full('.werft')}`), 'oid');
+      chunk.forEach((sha, j) => protectedAt.set(sha, entries[j]?.oid ?? null));
+    }
+    return history.filter((commit) => {
+      const current = protectedAt.get(commit.sha);
+      return commit.parents.length
+        ? commit.parents.every((parent) => protectedAt.get(parent.sha) === current)
+        : current === null;
+    }).map(toEntry);
   }
 
-  // Whoever added the file: the oldest commit touching it (last page of its history).
+  // The current file was added just after the most recent deletion, or at the start of its history.
   async function creator(branch, path) {
-    const query = new URLSearchParams({ sha: branch, path: full(path), per_page: '100' });
-    let page = await gh(`/commits?${query}`);
-    const last = page.link?.match(/<([^>]+)>;\s*rel="last"/)?.[1];
-    if (last) page = await gh(last.slice(last.indexOf(`/repos/${owner}/${repo}`) + `/repos/${owner}/${repo}`.length));
-    return page.data.at(-1)?.commit.author.email ?? null;
+    const file = full(path);
+    const query = new URLSearchParams({ sha: branch, path: file, per_page: '100' });
+    let author = null;
+    for (let page = 1; ; page++) {
+      query.set('page', String(page));
+      const { data: history } = await gh(`/commits?${query}`);
+      if (history.length === 0) return author;
+      const objects = await objectsAt(history.map(({ sha }) => `${sha}:${file}`), '__typename');
+      for (const [i, commit] of history.entries()) {
+        if (objects[i]?.__typename !== 'Blob') return author;
+        author = commit.commit.author.email;
+      }
+      if (history.length < 100) return author;
+    }
   }
 
-  return { kind: 'github', head, tree, read, readMany, commit, removeBranch, log, creator, dispatch };
+  return { kind: 'github', head, tree, read, readMany, commit, removeBranch, log, creator, dispatch, contains, runs, failure };
 }

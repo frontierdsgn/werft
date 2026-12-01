@@ -71,9 +71,19 @@ export function githubApp({ appId, privateKey, owner, repo, api = 'https://api.g
     return { token: access.token, expires: Date.parse(access.expires_at), committer: { name: login, email: `${userId}+${login}@${noreply}` } };
   }
 
-  // A token for starting workflows ("Actions: Read and write"), asked for separately, so the
-  // contents token keeps working on installations that have not accepted that permission yet.
+  // A token for starting workflows and reading their runs ("Actions: Read and write"), asked for
+  // separately, so the contents token keeps working on installations that have not accepted that
+  // permission yet. Kept like the contents token; a refusal is asked again next time.
+  let actionsToken = null;
   async function actions() {
+    if (!actionsToken || (await actionsToken.catch(() => ({ expires: 0 }))).expires - now() < RENEW_BEFORE) {
+      const pending = issueActions();
+      actionsToken = pending;
+      pending.catch(() => { if (actionsToken === pending) actionsToken = null; });
+    }
+    return { token: (await actionsToken).token };
+  }
+  async function issueActions() {
     const signed = await jwt();
     installation ??= gh(`/repos/${owner}/${repo}/installation`, { token: signed }).catch((e) => { installation = null; throw e; });
     const { id } = await installation;
@@ -82,7 +92,7 @@ export function githubApp({ appId, privateKey, owner, repo, api = 'https://api.g
       if (e.github === 422) throw Object.assign(new Error(german('tick.appPermission')), { permission: true, reason: { key: 'tick.appPermission' } });
       throw e;
     });
-    return { token: access.token };
+    return { token: access.token, expires: Date.parse(access.expires_at) };
   }
 
   const credentials = async () => {

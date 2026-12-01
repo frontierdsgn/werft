@@ -8,27 +8,31 @@
 //   GET  /api/werft/submissions      every form with its submissions, newest first
 //   POST /api/werft/submissions      { delete: ['<form>/<id>', …] }, one commit
 //
+// Only a form whose definition has `receive: true` takes submissions; the others (a form that posts
+// elsewhere, such as mailto:) answer 404, so nobody can fill the branch through them.
 // Fields whose name starts with "_" are not stored. A filled-in "_gotcha" (a field hidden from
 // people) marks a bot: it gets the success reply and nothing is stored. "_redirect" sends a plain
 // form post on to that path of the page's site; without it the visitor gets a short thank-you page
-// in the language of the page the form was on (see TEXTS), which "_lang" may name.
+// in the language of the page the form was on (see TEXTS), which "_lang" may name. The page's
+// site is the referer's origin only when that is the gateway's own or the site setting `url`'s;
+// otherwise the redirect goes to the site's `url` (else the gateway) and the page has no link back.
 // With a Turnstile secret, a submission needs a valid "cf-turnstile-response" (Cloudflare's widget
 // adds it to the form). Each form takes at most PER_HOUR submissions an hour.
 //
-// With an e-mail driver, a stored submission is sent to the addresses in the form's `notify.to`,
-// with the visitor's address as reply-to. With `notify.confirm`, the visitor gets a confirmation
-// holding only the form's own text (never what was sent, so nobody can mail others through the
-// site), at most one a day per address: a confirmed submission's id carries a keyed hash of the
-// address. A failed e-mail is logged; the submission is kept.
+// Forms with store: false send to the team by e-mail. Optional confirmations reserve a day
+// and address hash on the same branch, outside the submission files.
+import { resolveFormFieldNames } from '../lib/forms.js';
 import { editable } from './roles.js';
-import { isAddress } from './mail.js';
+import { isAddress, MAX_RECIPIENTS } from './mail.js';
 import { say as messagesFor, messages } from './messages.js';
+import { readBody, readControlBody } from './body.js';
 
 export const SUBMISSIONS_BRANCH = 'werft-submissions';
 export const SUBMISSIONS_DIR = '.werft/submissions';
+const CONFIRMATIONS_DIR = '.werft/confirmations';
 const MAX_FIELDS = 50;
 const MAX_CHARS = 20000;
-const MAX_BYTES = 64 * 1024;
+export const MAX_FORM_BYTES = 64 * 1024;
 const PER_HOUR = 60;
 const DAY = 24 * 3600 * 1000;
 const SLUG = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -43,6 +47,12 @@ const escapeHTML = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 const stamp = (time) => new Date(time).toISOString().replace(/[-:]|\.\d+/g, '');
 const parse = (bytes) => { try { return JSON.parse(decoder.decode(bytes)); } catch { return null; } };
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+const filled = (value) => [value].flat().some((v) => v?.trim());
+// A checkbox sends whatever value its markup carries, so only a clear "no" refuses consent.
+const consentGiven = (value) => {
+  if (typeof value !== 'string') return false;
+  return !['', 'false', '0', 'no', 'off', 'nein'].includes(value.trim().toLowerCase());
+};
 const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
 // What visitors read, by language. A text comes from the form in the page's language (`thanks`,
@@ -53,7 +63,10 @@ const TEXTS = {
     thanks: 'Vielen Dank, Ihre Nachricht ist angekommen.', back: 'Zurück', post: 'Formulare werden per POST gesendet.',
     missing: 'Dieses Formular gibt es nicht.', long: 'Die Nachricht ist zu lang.', unreadable: 'Das Formular konnte nicht gelesen werden.',
     check: 'Die Sicherheitsprüfung hat nicht geklappt. Bitte die Seite neu laden und noch einmal senden.', empty: 'Das Formular ist leer.',
+    required: 'Bitte füllen Sie alle Pflichtfelder aus.',
     busy: 'Gerade kommen sehr viele Nachrichten an. Bitte in einer Stunde noch einmal versuchen.',
+    delivery: 'Ihre Nachricht konnte nicht per E-Mail gesendet werden. Bitte versuchen Sie es später noch einmal.',
+    retry: 'Erneut senden',
     confirmSubject: (name) => (name ? `Ihre Nachricht an ${name}` : 'Ihre Nachricht ist angekommen'),
     confirmText: (name) => `Vielen Dank, Ihre Nachricht ist angekommen.${name ? `\n\n${name}` : ''}`,
   },
@@ -61,7 +74,10 @@ const TEXTS = {
     thanks: 'Thank you, your message has arrived.', back: 'Back', post: 'Forms are sent with POST.',
     missing: 'This form does not exist.', long: 'The message is too long.', unreadable: 'The form could not be read.',
     check: 'The security check did not work. Please reload the page and send the form again.', empty: 'The form is empty.',
+    required: 'Please fill in all required fields.',
     busy: 'A great many messages are arriving right now. Please try again in an hour.',
+    delivery: 'Your message could not be sent by email. Please try again later.',
+    retry: 'Send again',
     confirmSubject: (name) => (name ? `Your message to ${name}` : 'Your message has arrived'),
     confirmText: (name) => `Thank you, your message has arrived.${name ? `\n\n${name}` : ''}`,
   },
@@ -80,53 +96,107 @@ const listing = (fields) => Object.entries(fields).map(([name, value]) => `${nam
 // The fields of a submission: repeated names (checkboxes) become lists, files are left out.
 async function readFields(request) {
   const type = request.headers.get('content-type') ?? '';
-  const fields = {};
+  const fields = Object.create(null);
   if (type.includes('json')) {
-    for (const [name, value] of Object.entries(await request.json())) fields[name] = Array.isArray(value) ? value.map(String) : String(value ?? '');
+    const body = await request.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Expected a JSON object');
+    for (const [name, value] of Object.entries(body)) {
+      if (Array.isArray(value)) fields[name] = value.filter((item) => typeof item === 'string');
+      else if (typeof value === 'boolean' && !(name === '_gotcha' && value === false)) fields[name] = String(value);
+      else fields[name] = typeof value === 'string' ? value : '';
+    }
     return fields;
   }
   for (const [name, value] of await request.formData()) {
     if (typeof value !== 'string') continue;
-    fields[name] = name in fields ? [fields[name]].flat().concat(value) : value;
+    fields[name] = Object.hasOwn(fields, name) ? [fields[name]].flat().concat(value) : value;
   }
   return fields;
 }
 
 // localeOf(addresses): the admin language of the first of these addresses that is a user with one.
-export function submissions({ storage, branch, site, now, secret, mail, turnstileSecret, localeOf, fetch: request = (...args) => fetch(...args) }) {
+export function submissions({ storage, branch, site, now, secret, mail, turnstileSecret, allowLogMail, localeOf, fetch: request = (...args) => fetch(...args) }) {
   // A form's definition: in the default language, else in another language of the site (a
   // translated form keeps its name, so its submissions are kept with the original's).
-  const formDirs = [site.contentDir, ...(site.languages ?? []).slice(1).map((l) => `${site.contentDir}/${l}`)];
-  const slugOfForm = (path) => formDirs.map((dir) => path.startsWith(`${dir}/forms/`) && /^([^/]+)\.json$/.exec(path.slice(dir.length + 7))?.[1]).find(Boolean);
+  const formDirs = () => [site.contentDir, ...(site.languages ?? []).slice(1).map((l) => `${site.contentDir}/${l}`)];
+  const slugOfForm = (path, dirs) => dirs.map((dir) => path.startsWith(`${dir}/forms/`) && /^([^/]+)\.json$/.exec(path.slice(dir.length + 7))?.[1]).find(Boolean);
   // With the language it is in (null for a site without languages).
   const definitionOf = async (sha, slug) => {
-    for (const [i, dir] of formDirs.entries()) {
+    const languages = site.languages;
+    for (const [i, dir] of formDirs().entries()) {
       const bytes = await storage.read(sha, `${dir}/forms/${slug}.json`);
-      if (bytes) return { form: parse(bytes) ?? {}, lang: site.languages?.[i] ?? null };
+      if (bytes) return { form: parse(bytes) ?? {}, lang: languages?.[i] ?? null };
     }
     return null;
   };
   const readMany = (sha, paths) => (storage.readMany ? storage.readMany(sha, paths) : Promise.all(paths.map((p) => storage.read(sha, p))));
-  // The submissions branch's head, null before the first submission.
-  const head = () => storage.head(SUBMISSIONS_BRANCH).then(({ sha }) => sha, (e) => { if (e.status === 404) return null; throw e; });
-  const sentAt = async (sha) => (sha ? (await storage.tree(sha)).map((e) => e.path).filter((p) => p.startsWith(`${SUBMISSIONS_DIR}/`) && p.endsWith('.json')) : []);
+  const recipients = (form) => String(form.notify?.to ?? '').split(/[\s,;]+/).filter(isAddress);
+  const canSend = (to) => !!mail && to.length > 0
+    && new Set(to.map((address) => address.toLowerCase())).size <= MAX_RECIPIENTS && (mail.kind !== 'log' || allowLogMail);
 
-  // Commits on the newest head, again when another submission or deletion came first. Without
-  // any submission left, the branch is deleted.
-  async function commit(message, changes, squash = false) {
+  async function validSettings(changes, paths, sha) {
+    const dirs = formDirs();
+    const definitions = new Map(changes.filter(({ path }) => slugOfForm(path, dirs)).map(({ path, data }) => [path, data]));
+    const slugs = new Set([...definitions.keys()].map((path) => slugOfForm(path, dirs)));
+    const before = new Set(paths);
+    for (const slug of slugs) {
+      const candidates = dirs.map((dir) => `${dir}/forms/${slug}.json`);
+      const effective = candidates.find((path) => definitions.has(path) ? definitions.get(path) !== null : before.has(path));
+      if (!effective) continue;
+      if (!definitions.has(effective) && effective === candidates.find((path) => before.has(path))) continue;
+      const form = parse(definitions.has(effective) ? definitions.get(effective) : await storage.read(sha, effective));
+      if (form?.receive === true && form.store === false && !canSend(recipients(form))) return false;
+    }
+    return true;
+  }
+
+  const head = () => storage.head(SUBMISSIONS_BRANCH).then(({ sha }) => sha, (e) => { if (e.status === 404) return null; throw e; });
+  const pathsAt = async (sha) => sha ? (await storage.tree(sha)).map((e) => e.path) : [];
+  const isSubmission = (p) => p.startsWith(`${SUBMISSIONS_DIR}/`) && p.endsWith('.json');
+  const dayOf = (time) => new Date(time).toISOString().slice(0, 10);
+  const hourly = new Map();
+
+  // Recheck against the new head on conflict so concurrent requests cannot reserve the same confirmation.
+  async function commit(message, plan = () => [], squash = false) {
     for (let attempt = 1; ; attempt++) {
       const parent = await head();
+      const paths = await pathsAt(parent);
+      const today = dayOf(now());
+      const changes = plan(paths);
+      const expired = paths.filter((p) => p.startsWith(`${CONFIRMATIONS_DIR}/`) && p.split('/')[2] < today);
+      changes.push(...expired.map((path) => ({ path, data: null })));
+      if (!changes.length) return;
+      const rewrite = squash || expired.length > 0;
       try {
         const removed = new Set(changes.filter((c) => !c.data).map((c) => c.path));
-        if (squash && (await sentAt(parent)).every((p) => removed.has(p))) return await storage.removeBranch(SUBMISSIONS_BRANCH, parent);
-        return await storage.commit({ branch: SUBMISSIONS_BRANCH, parent, squash, message, author: { name: 'werft', email: 'forms@werft.invalid' }, changes });
+        if (rewrite && removed.size === changes.length && paths.every((p) => removed.has(p))) return await storage.removeBranch(SUBMISSIONS_BRANCH, parent);
+        return await storage.commit({ branch: SUBMISSIONS_BRANCH, parent, squash: rewrite, message, author: { name: 'werft', email: 'forms@werft.invalid' }, changes });
       } catch (e) {
         if (e.status !== 409 || attempt === 3) throw e;
       }
     }
   }
 
+  const expire = () => commit('Bestätigungen abgelaufen');
+
   const refererOf = (request) => { try { return new URL(request.headers.get('referer')); } catch { return null; } };
+  // The site's own address (setting `url` of the default language), null without one.
+  async function siteURL(main) {
+    try {
+      const value = parse(await storage.read(main ?? (await storage.head(branch)).sha, `${site.contentDir}/settings/site.json`))?.url;
+      return typeof value === 'string' && /^https?:\/\//.test(value) ? new URL(value) : null;
+    } catch {
+      return null;
+    }
+  }
+  // Where a plain form post goes back to: the referer when it is a page of the site (on the
+  // gateway's origin or the site's own address), never another host, which a cross-site form sets.
+  async function homeOf(request, url, main) {
+    const own = await siteURL(main);
+    const referer = refererOf(request);
+    const trusted = referer && [url.origin, own?.origin].includes(referer.origin) ? referer : null;
+    return { referer: trusted, base: trusted ?? own ?? url };
+  }
 
   // The language of the page the form was on: the field _lang if it names one of the site's
   // languages (a post from another host, such as PHP web space, carries only the origin as
@@ -167,44 +237,48 @@ export function submissions({ storage, branch, site, now, secret, mail, turnstil
   }
 
   // A plain form post gets a page, a script (Accept: application/json) gets JSON. lang: the page's.
-  function reply(request, url, status, lang, { text, lang: textLang }, redirect) {
+  // home: from homeOf().
+  function reply(request, home, status, lang, { text, lang: textLang }, redirect, retry) {
     if ((request.headers.get('accept') ?? '').includes('application/json')) return json(status < 300 ? { ok: true } : { message: text }, status);
     // The page the form was on, so a form on another host (PHP web space) leads back there.
-    const referer = refererOf(request);
-    if (status < 300 && redirect) return new Response(null, { status: 303, headers: { location: new URL(redirect, referer ?? url).href } });
+    const { referer } = home;
+    if (status < 300 && redirect) return new Response(null, { status: 303, headers: { location: new URL(redirect, home.base).href } });
     const back = referer ? `<p><a href="${escapeHTML(referer.href)}">${escapeHTML(pick(lang, 'back').text)}</a></p>` : '';
     const main = textLang === lang ? '<main>' : `<main lang="${escapeHTML(textLang)}">`;
-    const body = `<!doctype html><html lang="${escapeHTML(lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHTML(site.name ?? '')}</title><body style="font:17px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 16px">${main}<p>${escapeHTML(text).replace(/\r?\n/g, '<br>')}</p>${back}</main></body></html>`;
+    const inputs = retry && Object.entries(retry.fields).flatMap(([name, values]) => [values].flat().map((value) =>
+      `<label style="display:block">${escapeHTML(name)}<textarea style="display:block;width:100%" name="${escapeHTML(name)}">
+${escapeHTML(value)}</textarea></label>`)).join('');
+    const again = retry ? (turnstileSecret ? inputs : `<form method="post" action="${escapeHTML(retry.action)}">${inputs}<input type="hidden" name="_redirect" value="${escapeHTML(redirect ?? '')}"><input type="hidden" name="_lang" value="${escapeHTML(lang)}"><button>${escapeHTML(pick(lang, 'retry').text)}</button></form>`) : '';
+    const body = `<!doctype html><html lang="${escapeHTML(lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHTML(site.name ?? '')}</title><body style="font:17px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 16px">${main}<p>${escapeHTML(text).replace(/\r?\n/g, '<br>')}</p>${again}${back}</main></body></html>`;
     return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
   }
 
-  // Four hex digits of a keyed hash of the address: they start the random part of a confirmed
-  // submission's id, so the tree shows who was confirmed lately without storing the address again.
-  async function tagOf(address) {
+  async function hashOf(value) {
     const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    return hex(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`confirmation:${address.toLowerCase()}`))).subarray(0, 2));
+    return hex(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(value))));
   }
 
-  async function inform({ form, local, lang, base, title, fields, visitor, confirm }) {
-    const fromName = site.name;
-    const to = String(form.notify?.to ?? '').split(/[\s,;]+/).filter(isAddress);
-    const sending = [];
-    if (to.length) {
-      // For the site's editors: in a recipient's admin language, else the site's first language
-      // where the gateway has it, else German.
-      // The submission is stored already: a lookup that fails only costs the language.
-      const t = messages((await localeOf?.(to)?.catch((e) => { console.error('werft forms: users not read:', e.message); return null; })) ?? site.languages?.[0]);
-      const text = t('submissions.text', { title, fields: listing(fields), visitor });
-      sending.push(mail.send({ to, subject: t('submissions.subject', { title: oneLine(title) }), text, ...(visitor && { replyTo: visitor }), fromName }));
+  async function notifyTeam({ to, title, fields, visitor, store }) {
+    const t = messages((await localeOf?.(to)?.catch((e) => { console.error('werft forms: users not read:', e.message); return null; })) ?? site.languages?.[0]);
+    const text = t('submissions.text', { title, fields: listing(fields), visitor, store });
+    try {
+      await mail.send({ to, subject: t('submissions.subject', { title: oneLine(title) }), text, ...(visitor && { replyTo: visitor }), fromName: site.name });
+      return true;
+    } catch (e) {
+      if (store) console.error('werft forms: e-mail not sent:', e.message);
+      else console.error('werft forms: team e-mail not sent');
+      return false;
     }
-    if (confirm) {
-      const own = (key) => ownTexts(local, form, (f) => f.notify?.[key]);
-      const subject = oneLine(pick(lang, 'confirmSubject', own('confirm_subject'), base).text);
-      const text = pick(lang, 'confirmText', own('confirm_text'), base).text;
-      sending.push(mail.send({ to: visitor, subject, text: `${text}\n`, fromName }));
-    }
-    for (const result of await Promise.allSettled(sending)) {
-      if (result.status === 'rejected') console.error('werft forms: e-mail not sent:', result.reason?.message ?? result.reason);
+  }
+
+  async function confirmVisitor({ form, local, lang, base, visitor }) {
+    const own = (key) => ownTexts(local, form, (f) => f.notify?.[key]);
+    const subject = oneLine(pick(lang, 'confirmSubject', own('confirm_subject'), base).text);
+    const text = pick(lang, 'confirmText', own('confirm_text'), base).text;
+    try {
+      await mail.send({ to: visitor, subject, text: `${text}\n`, fromName: site.name });
+    } catch {
+      console.error('werft forms: confirmation e-mail not sent');
     }
   }
 
@@ -220,55 +294,107 @@ export function submissions({ storage, branch, site, now, secret, mail, turnstil
   }
 
   async function receive(request, url, slug) {
-    let lang, fields = {}, main = null;
+    let lang, home, fields = {}, main = null;
     // A redirect and a script's { ok: true } show no text, so they need no language.
-    const silent = (status, redirect) => status < 300 && (!!redirect || (request.headers.get('accept') ?? '').includes('application/json'));
-    const say = async (status, key, { own, base, redirect } = {}) => {
-      if (silent(status, redirect)) return reply(request, url, status, null, {}, redirect);
+    const asScript = (request.headers.get('accept') ?? '').includes('application/json');
+    const silent = (status, redirect) => status < 300 && (!!redirect || asScript);
+    const say = async (status, key, { own, base, redirect, retry } = {}) => {
+      if (!asScript) home ??= await homeOf(request, url, main);
+      if (silent(status, redirect)) return reply(request, home, status, null, {}, redirect);
       lang ??= await languageOf(request, fields, main);
-      return reply(request, url, status, lang, pick(lang, key, own, base), redirect);
+      return reply(request, home, status, lang, pick(lang, key, own, base), redirect, retry);
     };
     if (request.method !== 'POST') return say(405, 'post');
     if (!SLUG.test(slug)) return say(404, 'missing');
-    if (Number(request.headers.get('content-length') ?? 0) > MAX_BYTES) return say(413, 'long');
-    try { fields = await readFields(request); } catch { return say(400, 'unreadable'); }
-    const redirect = typeof fields._redirect === 'string' && /^\/(?![/\\])/.test(fields._redirect) ? fields._redirect : null;
-    if (fields._gotcha) return say(200, 'thanks', { redirect });
+    try {
+      const body = await readBody(request, MAX_FORM_BYTES);
+      if (body === null) return say(413, 'long');
+      fields = await readFields(new Response(body, { headers: request.headers }));
+    } catch { return say(400, 'unreadable'); }
+    // A path of the site; no second slash or backslash after the first, no spaces or control
+    // characters (the URL parser drops tabs and line breaks, which would turn "/\t/x" into "//x"),
+    // and not one that resolves to "//…" ("/.//x"), which a server may answer with a
+    // protocol-relative redirect of its own.
+    const path = typeof fields._redirect === 'string' && /^\/(?![/\\])[^\x00-\x20\x7f\\]*$/.test(fields._redirect) ? fields._redirect : null;
+    const redirect = path && !new URL(path, url).pathname.startsWith('//') ? path : null;
+    main = (await storage.head(branch)).sha;
+    const definition = await definitionOf(main, slug);
+    if (definition?.form.receive !== true) return say(404, 'missing');
+    if (filled(fields._gotcha)) return say(200, 'thanks', { redirect });
     if (turnstileSecret && !(await human(fields, request))) return say(403, 'check');
     const kept = Object.fromEntries(Object.entries(fields).filter(([name]) => !name.startsWith('_') && name !== TURNSTILE));
     const chars = Object.entries(kept).flat(2).join('').length;
     if (Object.keys(kept).length > MAX_FIELDS || chars > MAX_CHARS) return say(413, 'long');
-    if (!Object.values(kept).flat().some((v) => v.trim())) return say(422, 'empty');
-    main = (await storage.head(branch)).sha;
-    const definition = await definitionOf(main, slug);
-    if (!definition) return say(404, 'missing');
     const { form, lang: base } = definition;
-    const sent = await sentAt(await head());
-    const hourAgo = stamp(now() - 3600 * 1000);
-    const recent = sent.filter((p) => p.startsWith(`${SUBMISSIONS_DIR}/${slug}/`) && p.split('/').pop().slice(0, hourAgo.length) > hourAgo);
-    if (recent.length >= PER_HOUR) return say(429, 'busy');
+    let local = form;
+    if (formDirs().length > 1) {
+      lang = await languageOf(request, fields, main);
+      if (lang !== base) {
+        local = lang === site.languages[0] ? null : await storage.read(main, `${site.contentDir}/${lang}/forms/${slug}.json`)
+          .then(parse, (e) => { console.error('werft forms: translated form not read:', e.message); return null; });
+      }
+    }
+    const declared = Array.isArray(local?.fields) && local.fields.length ? local.fields : form.fields;
+    if (Array.isArray(declared)) {
+      for (const [field, name] of resolveFormFieldNames(declared)) {
+        if (field.required !== true) continue;
+        const value = kept[name];
+        if (!Object.hasOwn(kept, name) || !(field.type === 'consent' ? consentGiven(value) : filled(value))) {
+          return say(422, 'required');
+        }
+      }
+    }
+    if (!Object.values(kept).some(filled)) return say(422, 'empty');
+    const store = form.store !== false;
     const title = form.title ?? slug;
     const visitor = visitorOf(kept);
-    const tag = mail && form.notify?.confirm && visitor ? await tagOf(visitor) : null;
-    const dayAgo = stamp(now() - DAY);
-    // Any form's confirmed submission of the last day with the same tag. Rarely another submission's
-    // random part starts the same and this one goes unconfirmed; two at the same moment from one
-    // address may both be confirmed (each reads the tree before either commits).
-    const confirm = !!tag && !sent.some((p) => { const [time, random] = p.split('/').pop().split('-'); return time > dayAgo && random.startsWith(tag); });
-    const received = new Date(now()).toISOString();
-    const random = `${confirm ? tag : ''}${hex(crypto.getRandomValues(new Uint8Array(confirm ? 2 : 4)))}`;
-    const data = encoder.encode(`${JSON.stringify({ form: slug, received_at: received, fields: kept }, null, 2)}\n`);
-    await commit(`Einsendung: ${title}`, [{ path: `${SUBMISSIONS_DIR}/${slug}/${stamp(received)}-${random}.json`, data }]);
-    // The form in the page's language, where it is translated.
-    if (confirm || !silent(201, redirect)) lang ??= await languageOf(request, fields, main);
-    // (A form found in another language is missing in the default one.) The submission is stored
-    // already, so a failed read only costs the translation's texts.
-    let local = form;
-    if (lang && base && lang !== base) {
-      local = lang === site.languages[0] ? null : await storage.read(main, `${site.contentDir}/${lang}/forms/${slug}.json`)
-        .then(parse, (e) => { console.error('werft forms: translated form not read:', e.message); return null; });
+    const to = recipients(form);
+    const time = now();
+    const window = Math.floor(time / (3600 * 1000));
+    const count = hourly.get(slug);
+    if (!store && count?.window === window && count.total >= PER_HOUR) return say(429, 'busy');
+
+    if (!store) {
+      const failed = () => say(502, 'delivery', { redirect, retry: { fields: kept, action: url.pathname } });
+      if (!canSend(to)) return failed();
+      for (const [name, entry] of hourly) if (entry.window !== window) hourly.delete(name);
+      hourly.set(slug, { window, total: (count?.window === window ? count.total : 0) + 1 });
+      if (!(await notifyTeam({ to, title, fields: kept, visitor, store }))) return failed();
     }
-    if (mail) await inform({ form, local, lang, base, title, fields: kept, visitor, confirm });
+
+    let confirm = false, busy = false;
+    try {
+      const address = mail && form.notify?.confirm && visitor ? visitor.toLowerCase() : null;
+      const day = dayOf(time);
+      const tag = address && (await hashOf(`confirmation:${address}`)).slice(0, 4);
+      const marker = address && `${CONFIRMATIONS_DIR}/${day}/${await hashOf(`confirmation:${day}:${address}`)}`;
+      const dayAgo = stamp(time - DAY);
+      const received = new Date(time).toISOString();
+      await commit(store ? `Einsendung: ${title}` : 'Bestätigung vermerkt', (paths) => {
+        const hourAgo = stamp(time - 3600 * 1000);
+        busy = store && paths.filter((p) => isSubmission(p) && p.startsWith(`${SUBMISSIONS_DIR}/${slug}/`) &&
+          p.split('/').pop().slice(0, hourAgo.length) > hourAgo).length >= PER_HOUR;
+        if (busy) return [];
+        confirm = !!marker && !paths.includes(marker) && !paths.filter(isSubmission).some((p) => {
+          const [at, random] = p.split('/').pop().split('-');
+          return at > dayAgo && random?.startsWith(tag);
+        });
+        if (!store) return confirm ? [{ path: marker, data: new Uint8Array(0) }] : [];
+        const random = `${confirm ? tag : ''}${hex(crypto.getRandomValues(new Uint8Array(confirm ? 2 : 4)))}`;
+        const data = encoder.encode(`${JSON.stringify({ form: slug, received_at: received, fields: kept }, null, 2)}\n`);
+        return [{ path: `${SUBMISSIONS_DIR}/${slug}/${stamp(received)}-${random}.json`, data }];
+      });
+    } catch (e) {
+      if (store) throw e;
+      confirm = false;
+      console.error('werft forms: confirmation record unavailable');
+    }
+    if (busy) return say(429, 'busy');
+    if (store && mail && to.length) await notifyTeam({ to, title, fields: kept, visitor, store });
+    if (confirm) {
+      lang ??= await languageOf(request, fields, main);
+      await confirmVisitor({ form, local, lang, base, visitor });
+    }
     return say(201, 'thanks', { own: ownTexts(local, form, (f) => f.thanks), base, redirect });
   }
 
@@ -276,23 +402,27 @@ export function submissions({ storage, branch, site, now, secret, mail, turnstil
     const t = messagesFor(request);
     if (!editable(user.role).includes('content')) return json({ message: t('submissions.notAllowed') }, 403);
     if (request.method === 'POST') {
-      const wanted = (await request.json()).delete ?? [];
-      if (!wanted.length) return json({ message: t('submissions.noneChosen') }, 422);
-      const paths = new Set(await sentAt(await head()));
+      const body = await new Response(await readControlBody(request)).json().catch(() => null);
+      if (!Array.isArray(body?.delete) || !body.delete.length || body.delete.some((ref) => typeof ref !== 'string')) {
+        return json({ message: t('submissions.noneChosen') }, 422);
+      }
+      const wanted = [...new Set(body.delete)];
+      const paths = new Set((await pathsAt(await head())).filter(isSubmission));
       for (const ref of wanted) {
-        const [slug, id, ...rest] = String(ref).split('/');
+        const [slug, id, ...rest] = ref.split('/');
         if (rest.length || !SLUG.test(slug ?? '') || !ID.test(id ?? '') || !paths.has(`${SUBMISSIONS_DIR}/${slug}/${id}.json`)) return json({ message: t('submissions.notFound', { ref }) }, 404);
       }
-      await commit(`Einsendung${wanted.length === 1 ? '' : 'en'} gelöscht (${wanted.length})`, wanted.map((ref) => ({ path: `${SUBMISSIONS_DIR}/${ref}.json`, data: null })), true);
+      await commit(`Einsendung${wanted.length === 1 ? '' : 'en'} gelöscht (${wanted.length})`, () => wanted.map((ref) => ({ path: `${SUBMISSIONS_DIR}/${ref}.json`, data: null })), true);
     }
     // After a deletion too, so the page shows what is left.
     const main = (await storage.head(branch)).sha;
     const tree = (await storage.tree(main)).map((e) => e.path);
-    const forms = [...new Set(tree.map(slugOfForm).filter(Boolean))];
+    const dirs = formDirs();
+    const forms = [...new Set(tree.map((path) => slugOfForm(path, dirs)).filter(Boolean))];
     const at = await head();
-    const sent = await sentAt(at);
+    const sent = (await pathsAt(at)).filter(isSubmission);
     // The title in the default language where the form has one.
-    const titles = await readMany(main, forms.map((slug) => formDirs.map((dir) => `${dir}/forms/${slug}.json`).find((p) => tree.includes(p))));
+    const titles = await readMany(main, forms.map((slug) => dirs.map((dir) => `${dir}/forms/${slug}.json`).find((p) => tree.includes(p))));
     const texts = at ? await readMany(at, sent) : [];
     const bySlug = new Map(forms.map((slug, i) => [slug, { slug, title: parse(titles[i])?.title ?? slug, submissions: [] }]));
     sent.forEach((path, i) => {
@@ -306,5 +436,5 @@ export function submissions({ storage, branch, site, now, secret, mail, turnstil
     return json({ forms: [...bySlug.values()] });
   }
 
-  return { receive, api };
+  return { receive, api, expire, validSettings };
 }

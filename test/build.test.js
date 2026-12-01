@@ -1,11 +1,38 @@
 // The static build: files it writes beside the pages.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build, createContext } from '../lib/build.js';
+import { build, createContext, fields } from '../lib/index.js';
 
 const memoryStore = (files) => ({
   list: async (dir) => Object.keys(files).filter((p) => p.startsWith(`${dir}/`)).map((p) => p.slice(dir.length + 1)),
   readText: async (path) => { if (!(path in files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' }); return files[path]; },
+});
+
+test('themes can publish a file field as a download on a nested page', async () => {
+  const field = fields.file('download', 'Download', { accept: 'application/pdf', poster: true });
+  assert.deepEqual(field, { name: 'download', label: 'Download', widget: 'file', accept: 'application/pdf', poster: true });
+  const pdf = 'assets/files/guide.pdf';
+  const poster = 'assets/img/cover.jpg';
+  const document = '%PDF-1.4';
+  const store = memoryStore({
+    'content/pages/downloads.json': JSON.stringify({ download: { src: `/site/${pdf}`, title: 'Guide', size: 1, type: 'application/octet-stream', poster: `/site/${poster}` } }),
+    [pdf]: document,
+    'assets/files/ignore.html': '<p>not a document</p>',
+  });
+  store.readBytes = async () => assert.fail('document bytes should not be needed when the store supplies file sizes');
+  store.size = async (path) => (await store.readText(path)).length;
+  const theme = { renderPage(page, ctx) {
+    const file = ctx.file(page.download);
+    assert.equal(ctx.file(), undefined);
+    assert.deepEqual(file, { src: `../${pdf}`, title: 'Guide', size: document.length, type: 'application/pdf', poster: `../${poster}` });
+    assert.deepEqual(ctx.file(pdf), { src: `../${pdf}`, title: 'guide.pdf', size: document.length, type: 'application/pdf' });
+    return ctx.html`<a href="${file.src}" download>${file.title}</a>`;
+  } };
+  const { files, copies } = await build({ site: { base: 'site', mediaDirs: ['assets/img', 'assets/files'] }, theme, store });
+  const text = (path) => files.find((f) => f.path === `site/${path}`).text;
+  assert.equal(text('downloads/index.html'), `<a href="../${pdf}" download>Guide</a>`);
+  assert.deepEqual(JSON.parse(text('_werft/media.json')), { [pdf]: { type: 'application/pdf', size: document.length } });
+  assert.ok(copies.some(({ from, to }) => from === 'assets/files' && to === 'site/assets/files'));
 });
 
 test('redirects with * work on Cloudflare and on Apache', async () => {
@@ -18,6 +45,31 @@ test('redirects with * work on Cloudflare and on Apache', async () => {
   const text = (path) => files.find((f) => f.path === path).text;
   assert.equal(text('_redirects'), '/alt.html /neu.html 301\n/classic/* https://salon.example/:splat 302\n');
   assert.equal(text('.htaccess'), 'Redirect 301 /alt.html /neu.html\nRedirectMatch 302 ^/classic/(.*)$ https://salon.example/$1\n');
+});
+
+test('https and security headers go into .htaccess and _headers', async () => {
+  const redirects = [{ from: '/alt.html', to: '/neu.html' }];
+  const store = memoryStore({ 'content/settings/redirects.json': JSON.stringify({ redirects }) });
+  const site = { https: true, headers: { 'x-content-type-options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=()' } };
+  const { files } = await build({ site, theme: { renderPage: () => ({ value: '' }) }, store, media: {} });
+  const text = (path) => files.find((f) => f.path === path)?.text;
+  assert.equal(text('.htaccess'), [
+    '<IfModule mod_rewrite.c>', 'RewriteEngine On', 'RewriteCond %{HTTPS} !=on', 'RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]', '</IfModule>',
+    '<IfModule mod_headers.c>', 'Header always set Strict-Transport-Security "max-age=31536000"', 'Header always set X-Content-Type-Options "nosniff"',
+    'Header always set Referrer-Policy "strict-origin-when-cross-origin"', 'Header always set Permissions-Policy "camera=(), microphone=()"', '</IfModule>',
+    'Redirect 301 /alt.html /neu.html', '',
+  ].join('\n'));
+  assert.equal(text('_headers'), '/*\n  Strict-Transport-Security: max-age=31536000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=()\n');
+  const only = await build({ site: { headers: { 'Strict-Transport-Security': 'max-age=63072000; includeSubDomains' } }, theme: { renderPage: () => ({ value: '' }) }, store: memoryStore({}), media: {} });
+  assert.equal(only.files.find((f) => f.path === '.htaccess').text, '<IfModule mod_headers.c>\nHeader always set Strict-Transport-Security "max-age=63072000; includeSubDomains"\n</IfModule>\n', 'headers without the redirect');
+  const csp = await build({ site: { headers: { 'Content-Security-Policy': "default-src 'self'" } }, theme: { renderPage: () => ({ value: '' }) }, store: memoryStore({}), media: {} });
+  assert.equal(csp.files.find((f) => f.path === '_headers').text, "/*\n  Content-Security-Policy: default-src 'self'\n/admin/*\n  ! Content-Security-Policy\n", 'the editor keeps working on Cloudflare Pages');
+  const none = await build({ site: {}, theme: { renderPage: () => ({ value: '' }) }, store: memoryStore({}), media: {} });
+  assert.ok(!none.files.some((f) => ['.htaccess', '_headers'].includes(f.path)), 'nothing without the options');
+  await assert.rejects(build({ site: { https: 'false' }, theme: { renderPage: () => ({ value: '' }) }, store: memoryStore({}), media: {} }), /werft: `https` in werft\.config\.js/);
+  for (const headers of [{ 'X-Powered-By': 'werft' }, { 'X-Frame-Options': 'DENY" env=x' }, { 'Content-Security-Policy': 'expr=%{REQUEST_URI}' }, { 'X-Frame-Options': 'DENY\nAddHandler php .html' }, { 'X-Frame-Options': '' }, ['X-Frame-Options']]) {
+    await assert.rejects(build({ site: { headers }, theme: { renderPage: () => ({ value: '' }) }, store: memoryStore({}), media: {} }), /werft: .*werft\.config\.js/, JSON.stringify(headers));
+  }
 });
 
 test('posts come newest first by the theme\'s date field, undated posts last by slug', async () => {

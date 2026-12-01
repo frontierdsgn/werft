@@ -4,6 +4,7 @@
 // which element shows which value. A text whose markers would change the page (a value the theme
 // compares, cuts or turns into a name) is left unmarked and stays editable in the side panel.
 import { createContext, raw } from 'werft';
+import { renderUnknownBlock } from './unknown-section.js';
 
 const OPEN = '';
 const CLOSE = '';
@@ -22,8 +23,24 @@ const mark = (id, value) => `${OPEN}${encode(id)}${CLOSE}${value}${END}`;
 export const unmark = (text) => text.replace(ALL, '');
 
 // Values that name things rather than show text.
-const STRUCTURE = new Set(['type', 'pattern', 'status', 'publish_date', 'form', 'id', 'slug', 'focus']);
+const STRUCTURE = new Set(['type', 'template', 'pattern', 'status', 'publish_date', 'unpublish_date', 'form', 'id', 'slug', 'focus', 'provider']);
 const IMAGE = /\.(jpe?g|png|gif|webp|svg|avif)$/i;
+
+// A section may span several elements. Subtracting the overlay host's viewport rectangle gives
+// coordinates in the preview document, independent of scroll position and frame scaling.
+export function documentRect(elements, origin = { left: 0, top: 0 }) {
+  const rects = elements.filter((node) => node?.isConnected)
+    .map((node) => node.getBoundingClientRect()).filter((rect) => rect.width || rect.height);
+  if (!rects.length) return null;
+  const left = Math.min(...rects.map((rect) => rect.left));
+  const top = Math.min(...rects.map((rect) => rect.top));
+  return {
+    left: left - origin.left,
+    top: top - origin.top,
+    width: Math.max(...rects.map((rect) => rect.right)) - left,
+    height: Math.max(...rects.map((rect) => rect.bottom)) - top,
+  };
+}
 
 export function getAt(root, path) {
   return path.reduce((value, key) => value?.[key], root);
@@ -44,7 +61,9 @@ export function rootOf(content, source) {
 function collect(value, source, path, texts, images, isMedia) {
   if (typeof value === 'string') {
     if (isMedia(value)) images.push({ source, path, value });
-    else if (value.trim() && !STRUCTURE.has(path.at(-1))) texts.push({ source, path, value });
+    // An empty text is marked too: where the theme still renders its element, the element stays
+    // editable on the page (a theme that leaves it out changes the page, so it stays unmarked).
+    else if ((value.trim() || value === '') && !STRUCTURE.has(path.at(-1))) texts.push({ source, path, value });
   } else if (Array.isArray(value)) value.forEach((v, i) => collect(v, source, [...path, i], texts, images, isMedia));
   else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) collect(v, source, [...path, k], texts, images, isMedia);
 }
@@ -56,9 +75,19 @@ export function sourcesOf(content, slug) {
   return [`page:${slug}`, ...[...patterns].map((p) => `pattern:${p}`), ...content.forms.map((f) => `form:${f.slug}`), 'settings', 'menus'];
 }
 
+// Whether the signed-in user may change a text or image of `source` at `path` on the page: the
+// settings and menus where the role may change the whole file, else only where `fieldAt(source,
+// path, root)` finds a field the theme opens to the role; every other source with `content`.
+// `root` is the source's data as the page shows it.
+export const editableOn = ({ can, fieldAt }) => (source, path, root) => {
+  const kind = { settings: 'settings', menus: 'structure' }[source];
+  if (!kind) return can('content');
+  return can(kind) || !!fieldAt(source, path, root);
+};
+
 // render(content, slug) → { html, texts, images }. `texts[id]` is a marked text and where it lives;
-// `images` are the media files the page's content names. `editable(source)` leaves out what the
-// signed-in role cannot change.
+// `images` are the media files the page's content names. `editable(source, path, root)` leaves
+// out what the signed-in role cannot change.
 export function pageRenderer({ site, theme, media = {}, now = () => new Date(), editable = () => true }) {
   const mediaDirs = site.mediaDirs ?? [];
   const isMedia = (v) => IMAGE.test(v) && mediaDirs.some((d) => v.replace(/^\/+/, '').includes(`${d}/`));
@@ -68,7 +97,7 @@ export function pageRenderer({ site, theme, media = {}, now = () => new Date(), 
 
   function draw(content, slug) {
     const page = content.pages.find((p) => p.slug === slug);
-    const ctx = createContext({ site, theme, content, media, now: now(), preview: true }).for(page);
+    const ctx = createContext({ site, theme, content, media, now: now(), preview: true, renderUnknownBlock }).for(page);
     // Each section of the page between comments, so the editor knows which elements it rendered.
     const blocks = ctx.blocks;
     ctx.blocks = (sections) => (sections !== page.sections ? blocks(sections)
@@ -81,7 +110,12 @@ export function pageRenderer({ site, theme, media = {}, now = () => new Date(), 
     const images = [];
     for (const source of sourcesOf(content, slug)) {
       const root = rootOf(content, source);
-      if (root) collect(root, source, [], editable(source) ? texts : [], images, isMedia);
+      if (!root) continue;
+      const found = [];
+      const pictures = [];
+      collect(root, source, [], found, pictures, isMedia);
+      texts.push(...found.filter((t) => editable(source, t.path, root)));
+      images.push(...pictures.filter((t) => editable(source, t.path, root)));
     }
     texts.forEach((t, id) => { t.id = id; });
     images.forEach((t, id) => { t.id = id; });
@@ -118,10 +152,14 @@ const RAW_TEXT = new Set(['title', 'textarea', 'script', 'style', 'option', 'nos
 // The text of an element as stored: line breaks become newlines.
 export function textOf(node) {
   let out = '';
+  let afterBlock = false;
   for (const child of node.childNodes) {
-    if (child.nodeType === 3) out += child.data;
-    else if (child.localName === 'br') out += '\n';
-    else if (child.nodeType === 1) out += textOf(child);
+    if (child.nodeType !== 3 && child.nodeType !== 1) continue;
+    const block = BLOCK.has(child.localName);
+    const text = child.nodeType === 3 ? child.data : child.localName === 'br' ? '\n' : textOf(child);
+    if ((block || afterBlock) && out && !out.endsWith('\n') && (text !== '\n' || block)) out += '\n';
+    out += text;
+    afterBlock = block;
   }
   return out;
 }

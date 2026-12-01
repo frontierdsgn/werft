@@ -114,5 +114,11 @@ export function throttle({ secret, now, store, maxKeys = MAX_KEYS }) {
     };
   }
 
-  return { attempt };
+  async function clear(kind, value) {
+    const id = await hashed(`${kind}:${value}`);
+    local.delete(id);
+    await shared('delete', id);
+  }
+
+  return { attempt, clear };
 }

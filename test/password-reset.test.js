@@ -37,6 +37,20 @@ async function setup({ mail = memoryMail({ from: 'werft@site.test' }), files = {
   return { call, forgot, mail, clock, tokenFrom };
 }
 
+test('resetting a password clears failed sign-ins for the account', async () => {
+  const { call, forgot, mail, tokenFrom } = await setup();
+  const email = 'ada@example.org';
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await call('/session', { email, password: 'wrong-password' })).status, 401);
+  }
+  const credentials = { email, password: 'new-password' };
+  assert.equal((await call('/session', credentials)).status, 429);
+  assert.equal((await forgot(email)).status, 200);
+  const reset = await call('/password/reset', { token: tokenFrom(mail.sent[0]), password: credentials.password });
+  assert.equal(reset.status, 200);
+  assert.equal((await call('/session', credentials)).status, 200);
+});
+
 test('sends a link to an account, the same reply without one, and sets the new password', async () => {
   const { call, forgot, mail, tokenFrom } = await setup();
   const known = await forgot('Ada@example.org');

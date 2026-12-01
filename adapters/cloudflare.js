@@ -20,7 +20,11 @@
 //   WERFT_BRANCH       production branch (default main)
 //   WERFT_DEPLOY_WORKFLOW  optional, the workflow file that deploys the site (e.g. gate.yml): scheduled
 //                      entries start it (workflow_dispatch) instead of a deploy hook, so they pass the
-//                      site's gate; the GitHub App or token needs "Actions: Read and write"
+//                      site's gate, and the editor learns from its runs whether a save is on its way
+//                      or stopped; the GitHub App or token needs "Actions: Read and write"
+//   WERFT_PUBLISH_URL  optional, set when this build host also publishes to PHP web space (the
+//                      receiver's address; not contacted): a save counts as online only once the
+//                      deploy workflow's run, which runs `werft publish`, passed
 //   WERFT_DEPLOY_HOOK  optional deploy hook URL, used to publish scheduled entries (bypasses the gate)
 //   WERFT_TICK_KEY     optional, lets a cron service call /api/werft/tick?key=… (secret)
 //   WERFT_GITHUB_API   optional, for GitHub Enterprise Server (default https://api.github.com)
@@ -28,6 +32,8 @@
 //   WERFT_MAIL, WERFT_MAIL_FROM  optional, the e-mail driver and sender (see gateway/mail.js)
 //   WERFT_MAIL_KEY     the mail provider's API key or token (secret); WERFT_MAIL_ACCOUNT the
 //                      Cloudflare account ID for WERFT_MAIL=cloudflare
+//   WERFT_ALERT_TO     optional, additional e-mail addresses (comma-separated) notified when a
+//                      save or scheduled entry did not go live
 //
 // Bindings (Pages project settings → Functions):
 //   WERFT_KV           optional KV namespace; failed sign-ins then count across all isolates
@@ -35,6 +41,7 @@ import { createGateway, gatewaySite } from '../gateway/core.js';
 import { githubStorage } from '../gateway/storage/github.js';
 import { githubApp } from '../gateway/storage/github-app.js';
 import { mailFromEnv } from '../gateway/mail.js';
+import { workflowProgress } from '../gateway/live.js';
 
 export function pagesFunction({ site, theme, fetch: request = (...args) => fetch(...args) }) {
   let gateway;
@@ -47,6 +54,10 @@ export function pagesFunction({ site, theme, fetch: request = (...args) => fetch
     if (!owner || !repo || !(app || env.GITHUB_TOKEN)) throw new Error('Set WERFT_REPO (owner/repository) and GITHUB_APP_ID with GITHUB_APP_PRIVATE_KEY, or GITHUB_TOKEN, in the Pages project.');
     const api = env.WERFT_GITHUB_API || undefined;
     const base = site.base ? `/${site.base.replace(/^\/|\/$/g, '')}/` : '/';
+    const deployed = async (url) => {
+      const response = await env.ASSETS.fetch(new URL(`${base}_werft/build.json`, url));
+      return response.ok ? response.json().catch(() => null) : null;
+    };
     const storage = githubStorage({
       owner, repo, dir: env.WERFT_DIR ?? '', api, fetch: request,
       ...(app ? { auth: githubApp({ appId: env.GITHUB_APP_ID, privateKey: env.GITHUB_APP_PRIVATE_KEY, owner, repo, api, fetch: request }) } : { token: env.GITHUB_TOKEN }),
@@ -58,6 +69,7 @@ export function pagesFunction({ site, theme, fetch: request = (...args) => fetch
       tickKey: env.WERFT_TICK_KEY || undefined,
       turnstileSecret: env.TURNSTILE_SECRET_KEY || undefined,
       mail: mailFromEnv(env, { fetch: request }),
+      alertTo: env.WERFT_ALERT_TO || undefined,
       throttleStore: env.WERFT_KV && {
         get: (key) => env.WERFT_KV.get(key, 'json'),
         // KV keeps a key for at least 60 seconds.
@@ -71,10 +83,12 @@ export function pagesFunction({ site, theme, fetch: request = (...args) => fetch
       site: gatewaySite(site, theme),
       render: { site, theme },
       // The build the Pages project is serving right now.
-      lastBuild: async (url) => {
-        const response = await env.ASSETS.fetch(new URL(`${base}_werft/build.json`, url));
-        return response.ok ? (await response.json()).built_at : null;
-      },
+      lastBuild: async (url) => (await deployed(url))?.built_at ?? null,
+      live: deployed,
+      // With PHP web space behind it, `werft publish` uploads after the Pages deploy, in the same
+      // job: only its passed run says the save is there.
+      confirmLive: !!env.WERFT_PUBLISH_URL,
+      progress: env.WERFT_DEPLOY_WORKFLOW ? workflowProgress({ storage, workflow: env.WERFT_DEPLOY_WORKFLOW, branch: env.WERFT_BRANCH || 'main' }) : undefined,
       onTick: async ({ head, due }) => {
         if (env.WERFT_DEPLOY_WORKFLOW) {
           const key = JSON.stringify([head, due]);

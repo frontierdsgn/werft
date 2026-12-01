@@ -31,9 +31,15 @@ export async function signOut({ everywhere = false } = {}) {
   localStorage.removeItem(LEGACY);
 }
 
+function fetchGateway(url, options) {
+  return fetch(url, options).catch((cause) => {
+    throw Object.assign(new Error(cause.message, { cause }), { network: true });
+  });
+}
+
 async function refresh() {
   const legacy = (() => { try { return JSON.parse(localStorage.getItem(LEGACY))?.refreshToken; } catch { return undefined; } })();
-  const response = await fetch('/api/werft/login/oauth/access_token', {
+  const response = await fetchGateway('/api/werft/login/oauth/access_token', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grant_type: 'refresh_token', client_id: 'werft', ...(legacy && { refresh_token: legacy }) }),
   });
   localStorage.removeItem(LEGACY);
@@ -44,7 +50,7 @@ async function refresh() {
 
 // Calls the gateway with the session's access token, renewing it once when it has expired.
 export async function api(path, { method = 'GET', body, raw = false } = {}, retried = false) {
-  const response = await fetch(`/api/werft${path}`, {
+  const response = await fetchGateway(`/api/werft${path}`, {
     method,
     headers: { authorization: `token ${token ?? ''}`, ...language(), ...(body !== undefined && { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -52,7 +58,9 @@ export async function api(path, { method = 'GET', body, raw = false } = {}, retr
   if (response.status === 401 && !retried && (await refresh())) return api(path, { method, body, raw }, true);
   if (raw) return response;
   const data = (response.headers.get('content-type') ?? '').includes('json') ? await response.json() : await response.text();
-  if (!response.ok) throw Object.assign(new Error(data?.message ?? response.statusText), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(data?.message ?? response.statusText), {
+    status: response.status, hasMessage: typeof data?.message === 'string' && data.message.length > 0,
+  });
   return data;
 }
 

@@ -1,8 +1,13 @@
 // The visual editor: which texts of a page it can mark for editing in place.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { html } from '../lib/index.js';
-import { pageRenderer, unmark } from '../admin/visual-map.js';
+
+// The admin imports `werft`, which its import map points at the copied lib/; here it is lib/.
+const lib = new URL('../lib/index.js', import.meta.url).href;
+registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
+const { pageRenderer, editableOn, textOf, unmark, documentRect } = await import('../admin/visual-map.js');
 
 const theme = {
   blocks: {
@@ -52,9 +57,81 @@ test('the signed-in role leaves out what it cannot change', () => {
   assert.ok(result.texts.some((t) => t.source === 'page:index'));
 });
 
+test('on the page, settings and menus follow the role and the fields the theme opens', () => {
+  const field = (source, path) => (path[0] === 'phone' ? { name: 'phone' } : null);
+  const admin = editableOn({ can: () => true, fieldAt: () => null });
+  assert.ok(admin('settings', ['undeclared']) && admin('menus', ['main', 'items', 0, 'label']), 'administrators keep every rendered setting');
+  const editor = editableOn({ can: (kind) => ['content', 'post', 'media'].includes(kind), fieldAt: field });
+  assert.ok(editor('settings', ['phone']));
+  assert.ok(!editor('settings', ['tracking']) && !editor('menus', ['main', 'label']));
+  assert.ok(editor('page:index', ['title']));
+  // The page's own data goes to the field lookup, so the editor needs not read the entry again.
+  const roots = [];
+  const theme = { blocks: {}, renderPage: (page, ctx) => ctx.html`<p>${ctx.settings.phone}</p>` };
+  pageRenderer({ site: {}, theme, editable: editableOn({ can: () => false, fieldAt: (source, path, root) => roots.push([source, root]) }) })(
+    { pages: [{ slug: 'index', sections: [] }], patterns: [], forms: [], settings: { phone: '1' }, menus: {} }, 'index');
+  assert.deepEqual(roots, [['settings', { phone: '1' }]]);
+});
+
 test('a page without sections opens', () => {
   const data = content();
   delete data.pages[0].sections;
   const result = pageRenderer({ site: {}, theme })(data, 'index');
   assert.match(unmark(result.html), /<main><\/main>/);
+});
+
+test('the editor renders placeholders for removed sections on a page and in a shared pattern', () => {
+  const data = content();
+  data.pages[0].sections.unshift({ type: 'removed', text: 'Keep this text' }, { type: 'pattern', pattern: 'shared' });
+  data.patterns.push({ slug: 'shared', sections: [{ type: 'constructor' }] });
+  const result = pageRenderer({ site: {}, theme })(data, 'index');
+  assert.match(result.html, /<!--werft-section:0--><p class="ve-unknown-section">Dieser Abschnitt wird nicht mehr angezeigt<\/p><!--\/werft-section-->/);
+  assert.match(result.html, /<!--werft-section:1--><p class="ve-unknown-section">Dieser Abschnitt wird nicht mehr angezeigt<\/p><!--\/werft-section-->/);
+  assert.match(result.html, /<!--werft-section:2--><section id="willkommen">/);
+  assert.deepEqual(data.pages[0].sections[0], { type: 'removed', text: 'Keep this text' });
+});
+
+test('an emptied text stays marked where the theme still renders its element, and only there', () => {
+  const blank = {
+    renderPage: (page, ctx) => html`<!doctype html><html><body><main><h1>${page.title}</h1>${page.subtitle ? html`<p class="sub">${page.subtitle}</p>` : ''}<a class="button">${page.button}</a></main></body></html>`,
+  };
+  const data = { pages: [{ slug: 'index', title: '', subtitle: '', button: '' }], posts: [], patterns: [], forms: [], settings: {}, menus: {}, redirects: [] };
+  const result = pageRenderer({ site: {}, theme: blank })(data, 'index');
+  const marked = new Set(result.texts.map((t) => t.path.join('.')));
+  // The heading and the button keep their element when empty, so they stay editable on the page.
+  assert.ok(marked.has('title'));
+  assert.ok(marked.has('button'));
+  // The theme leaves the subtitle out when it is empty: marking it would add an element.
+  assert.ok(!marked.has('subtitle'));
+  assert.equal(unmark(result.html), '<!doctype html><html><body><main><h1></h1><a class="button"></a></main></body></html>');
+});
+
+test('textOf keeps breaks between lines from contenteditable paste', () => {
+  const text = (data) => ({ nodeType: 3, data });
+  const element = (localName, ...childNodes) => ({ nodeType: 1, localName, childNodes });
+  assert.equal(textOf(element('h2', text('First'), element('div', text('second'), element('br'), text('third')), text('last'))),
+    'First\nsecond\nthird\nlast');
+  assert.equal(textOf(element('h2', element('div', text('First')), element('div', element('br')), element('div', text('last')))),
+    'First\n\nlast');
+});
+
+test('documentRect maps elements to document coordinates independent of scroll', () => {
+  const element = (left, top, width, height) => ({
+    isConnected: true,
+    getBoundingClientRect() { return { left, top, width, height, right: left + width, bottom: top + height }; },
+  });
+  const first = element(20, 120, 400, 180);
+  const second = element(10, 300, 360, 40);
+  const hidden = element(0, -500, 0, 0);
+  const detached = { isConnected: false };
+  // At scrollY = 0, overlay host is at (0, 0).
+  assert.deepEqual(documentRect([first, second, hidden, detached], { left: 0, top: 0 }), { left: 10, top: 120, width: 410, height: 220 });
+  // After scrolling down 250 px, both the elements and the overlay host shift by -250 px; the document rect is unchanged.
+  assert.deepEqual(
+    documentRect([element(20, 120 - 250, 400, 180), element(10, 300 - 250, 360, 40)], { left: 0, top: -250 }),
+    { left: 10, top: 120, width: 410, height: 220 },
+  );
+  // Without an origin, returns viewport coordinates.
+  assert.deepEqual(documentRect([first]), { left: 20, top: 120, width: 400, height: 180 });
+  assert.equal(documentRect([hidden, detached], { left: 0, top: 0 }), null);
 });

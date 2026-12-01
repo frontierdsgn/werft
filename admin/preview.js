@@ -3,6 +3,7 @@
 import { createContext, safeURL, html } from 'werft';
 import { postTypesOf } from 'werft/content';
 import { t, intlLocale } from './i18n.js';
+import { renderUnknownBlock } from './unknown-section.js';
 
 const replaceIn = (list, entry) => [...list.filter((e) => e.slug !== entry.slug), entry].sort((a, b) => (a.slug < b.slug ? -1 : 1));
 
@@ -37,13 +38,13 @@ export function disarm(doc) {
 // its data. Drafts and scheduled posts are shown as if published.
 // `type` is the post's type (the theme's first by default).
 export function postPreview(entry, content, { site, theme, media, type = postTypesOf(theme)[0] }) {
-  const post = { ...entry, status: 'published', publish_date: undefined };
+  const post = { ...entry, status: 'published', publish_date: undefined, unpublish_date: undefined };
   const { label, previewPage } = type;
   const title = post.title || post.slug;
   const first = type.name === postTypesOf(theme)[0]?.name;
   const others = (content.types?.[type.name] ?? (first ? content.posts : [])).filter((p) => p.slug !== post.slug);
   const withPost = replaceIn(others, post);
-  const contextWith = (posts) => createContext({ site, theme, content: { ...content, types: { ...content.types, [type.name]: posts }, ...(first && { posts }) }, media, now: new Date(), preview: true });
+  const contextWith = (posts) => createContext({ site, theme, content: { ...content, types: { ...content.types, [type.name]: posts }, ...(first && { posts }) }, media, now: new Date(), preview: true, renderUnknownBlock });
   const render = (posts, page) => theme.renderPage(page, contextWith(posts).for(page)).value;
   if (theme.renderPost && type.url) return { html: theme.renderPost(post, contextWith(withPost).for(post, 'post', { type: type.name })).value };
 
@@ -68,6 +69,7 @@ export function postPreview(entry, content, { site, theme, media, type = postTyp
   const value = (field) => {
     const v = post[field.name];
     if (field.widget === 'image' || v?.src) return html`<img src="${v?.src ?? v}" alt="" style="max-width:100%;max-height:50vh">`;
+    if (field.widget === 'embed' && v?.url) return v.url;
     if (field.widget === 'datetime') return new Date(v).toLocaleString(intlLocale(), { dateStyle: 'long', ...(field.time_format !== false && { timeStyle: 'short' }) });
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
   };
