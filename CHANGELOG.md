@@ -1,5 +1,86 @@
 # Changelog
 
+## [0.7.0](https://github.com/frontierdsgn/werft/compare/v0.6.0...v0.7.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* The npm package is `@phaseonebig/werft`. Install with `"werft": "npm:@phaseonebig/werft@^0.7.0"`, or keep installing from the git tag `github:frontierdsgn/werft#vX.Y.Z`.
+* **gateway:** Send base64 `content` as a string on create and update. Use `from_path` only on update, with the current source SHA. Keep JSON control bodies within 64 KiB, passwords within 1024 UTF-8 bytes, and `/file-contents` batches to 200 distinct paths. Collection write permissions apply only to direct `.json` files. Use GET on read routes, with HEAD also supported for raw files. User names must be nonempty, single-line and at most 100 characters. New accounts and password-reset requests require valid email addresses. Commit messages must be nonempty and free of control characters. JSON forms keep strings and string array elements, convert booleans to text, and treat numbers and objects as empty.
+* **editor:** one surface for page and content, in the Bühne look ([#226](https://github.com/frontierdsgn/werft/issues/226))
+* **gateway:** The file API (`POST /api/werft/api/v1/repos/<owner>/<repo>/contents`) now refuses an `update`, or a `delete` of a file outside the media directories, that has no `sha` (the blob SHA of the version the client read), answering 409 "Der Stand hat sich inzwischen geändert. Bitte neu laden." instead of overwriting. werft's own editor already sends the SHA, so sites using it need no change. Scripts or other clients that save through the gateway must read the SHA from `git/trees/<branch>` or `file-contents` and send it. Malformed JSON bodies, request paths and history parameters now get 400 instead of 500. A non-list `files`, an unknown `operation`, invalid base64 and file/folder collisions get 422. An unchanged save on local git storage now creates an empty commit, as on GitHub.
+* **forms:** take submissions only where a form opts in, redirect only within the site, guard the CSV ([#106](https://github.com/frontierdsgn/werft/issues/106))
+* every page's and post's address changes to a folder (kontakt/ instead of kontakt.html); the old addresses redirect with 301. Themes must build every path to assets and media with ctx.url(), ctx.asset() or ctx.img(), since pages now sit in folders. `urls: 'html'` in werft.config.js keeps the old addresses. Fixes #58
+
+### Features
+
+* add consent-gated third-party embeds ([#189](https://github.com/frontierdsgn/werft/issues/189)) ([6d022e1](https://github.com/frontierdsgn/werft/commit/6d022e1714ff2c32a11da952812f7ed50c4ade01))
+* add page templates and section rules ([#191](https://github.com/frontierdsgn/werft/issues/191)) ([c7cc237](https://github.com/frontierdsgn/werft/commit/c7cc2376eb32a4790f55835a3b7755fbe703b7af))
+* add special opening hours and business details to organization ([#177](https://github.com/frontierdsgn/werft/issues/177)) ([2474564](https://github.com/frontierdsgn/werft/commit/2474564f62506a5172f65ac826ef450cb76ccaad))
+* **admin:** texts per locale, German first ([#95](https://github.com/frontierdsgn/werft/issues/95)) ([a01b5cc](https://github.com/frontierdsgn/werft/commit/a01b5cc613eaee11d75d88686d23492cc5d9749d))
+* **admin:** the admin in English, chosen per user ([#98](https://github.com/frontierdsgn/werft/issues/98)) ([22b4275](https://github.com/frontierdsgn/werft/commit/22b4275b098241b76f20c9cbb2e5eaead8cf38ef))
+* **build:** HTTPS redirect and security headers for web space and Cloudflare Pages ([#107](https://github.com/frontierdsgn/werft/issues/107)) ([48a7a56](https://github.com/frontierdsgn/werft/commit/48a7a56054871ed064f0eda34253da78d10c0c81))
+* check rendered pages for accessibility issues ([#181](https://github.com/frontierdsgn/werft/issues/181)) ([3188f16](https://github.com/frontierdsgn/werft/commit/3188f16734a6e98d95c08bc5de7610a0f8ea760c))
+* **check:** validate content against the theme schema ([#175](https://github.com/frontierdsgn/werft/issues/175)) ([feb032b](https://github.com/frontierdsgn/werft/commit/feb032b51e95b6bf20310c23bb1d44d43dd64177))
+* clean page addresses and pages below a parent page ([#97](https://github.com/frontierdsgn/werft/issues/97)) ([e1e704a](https://github.com/frontierdsgn/werft/commit/e1e704afc84159600d9396dbcf169c2a627149aa))
+* **cli:** add werft init to scaffold a working site ([#192](https://github.com/frontierdsgn/werft/issues/192)) ([3a76530](https://github.com/frontierdsgn/werft/commit/3a7653071c08e6f5cbed0b3aed6b4b55819ddaa6))
+* **dev:** rebuild and refresh on source changes ([#176](https://github.com/frontierdsgn/werft/issues/176)) ([c6340a0](https://github.com/frontierdsgn/werft/commit/c6340a01ebdbe559614ec174c6020270c0e836c4))
+* **editor:** add help and site contact details ([#180](https://github.com/frontierdsgn/werft/issues/180)) ([f996406](https://github.com/frontierdsgn/werft/commit/f996406d04383007c51ee86500236f335fa5d444))
+* **editor:** choose links in a dialog instead of typing an address ([#187](https://github.com/frontierdsgn/werft/issues/187)) ([d4425a4](https://github.com/frontierdsgn/werft/commit/d4425a45d67095890c86db75a3117f7083823f55))
+* **editor:** one surface for page and content, in the Bühne look ([#226](https://github.com/frontierdsgn/werft/issues/226)) ([36119bf](https://github.com/frontierdsgn/werft/commit/36119bf4ccd75fb481ae485ec9affd23c5d42fc8))
+* **editor:** show whether the last save is online ([#174](https://github.com/frontierdsgn/werft/issues/174)) ([5081288](https://github.com/frontierdsgn/werft/commit/50812886e4047f001d7fe8b183984a15c5227546))
+* **editor:** support editing on a phone ([#194](https://github.com/frontierdsgn/werft/issues/194)) ([d7424e3](https://github.com/frontierdsgn/werft/commit/d7424e3012ac3ec222392936f38a2cce6075b785))
+* enforce field limits in the editor and in werft check ([#190](https://github.com/frontierdsgn/werft/issues/190)) ([1a45af8](https://github.com/frontierdsgn/werft/commit/1a45af8d0f26d06c8b573724ad9973b990318d54))
+* **forms:** add default form fields and rendering helpers ([#193](https://github.com/frontierdsgn/werft/issues/193)) ([0aa8cc3](https://github.com/frontierdsgn/werft/commit/0aa8cc3f01e14631fb673988d7c63e8de357ea1c))
+* **forms:** send submissions by email without storing them ([#182](https://github.com/frontierdsgn/werft/issues/182)) ([c53fe3b](https://github.com/frontierdsgn/werft/commit/c53fe3b90cb1f55d8b69be7fddfb990ecce0646d))
+* **gateway:** e-mail administrators when a save or scheduled entry did not go live ([#188](https://github.com/frontierdsgn/werft/issues/188)) ([9e3dd68](https://github.com/frontierdsgn/werft/commit/9e3dd6883beef462441abc7aeb2f817e5bccef7f))
+* hide entries, patterns and sections after an end date ([#178](https://github.com/frontierdsgn/werft/issues/178)) ([dd9fe95](https://github.com/frontierdsgn/werft/commit/dd9fe957c8c603e232a997e60a99f953d9463c7b))
+* let a theme open chosen settings and menus to editors ([#185](https://github.com/frontierdsgn/werft/issues/185)) ([82a2bfe](https://github.com/frontierdsgn/werft/commit/82a2bfe65099853b1b89e61c1e1c5e9b4346c4b3))
+* manage documents and downloads in the editor ([#173](https://github.com/frontierdsgn/werft/issues/173)) ([af6babb](https://github.com/frontierdsgn/werft/commit/af6babbc64142f8644d9f85834ceb983161712bb))
+* publish to npm as @frontierdsgn/werft and support patch releases from a release branch ([#183](https://github.com/frontierdsgn/werft/issues/183)) ([096b43e](https://github.com/frontierdsgn/werft/commit/096b43e1f262536b00a64d371e153d8039491979))
+* several post types, taxonomies with listing pages, and pagination ([#99](https://github.com/frontierdsgn/werft/issues/99)) ([70aa136](https://github.com/frontierdsgn/werft/commit/70aa136849103a4603a0de4d6e3cd044e85c5a79))
+* smoke-check a site gateway before updating werft ([#196](https://github.com/frontierdsgn/werft/issues/196)) ([77056bd](https://github.com/frontierdsgn/werft/commit/77056bdedc77a57afe3f78f2964aefb7e96486ab))
+* structured data for post types and blocks ([#184](https://github.com/frontierdsgn/werft/issues/184)) ([e121d89](https://github.com/frontierdsgn/werft/commit/e121d898088e0a04dfa62414eb39e28862fe9c77))
+* support menu sub-items ([#179](https://github.com/frontierdsgn/werft/issues/179)) ([08ff6db](https://github.com/frontierdsgn/werft/commit/08ff6dbd184fafd6df14d90dc8c65f315b1f3d27))
+
+
+### Bug Fixes
+
+* align Node routing and scheduled publishing with supported hosts ([#205](https://github.com/frontierdsgn/werft/issues/205)) ([b53b0f7](https://github.com/frontierdsgn/werft/commit/b53b0f7e2843da40fca5d8bc7dbb5aa4e7338e1a))
+* build, check and form findings from the QA round ([#229](https://github.com/frontierdsgn/werft/issues/229)) ([f7df7ab](https://github.com/frontierdsgn/werft/commit/f7df7abc890d558dc3bc35a51b2b2d86f0165f5a))
+* **build:** refuse an output folder that contains the site ([#201](https://github.com/frontierdsgn/werft/issues/201)) ([31c2e91](https://github.com/frontierdsgn/werft/commit/31c2e91aa1cf068624171f010797115be7aa2a36))
+* **build:** skip a broken link in the static files instead of dropping them all ([#105](https://github.com/frontierdsgn/werft/issues/105)) ([1e2c47f](https://github.com/frontierdsgn/werft/commit/1e2c47fd434f4d3e2efbe421963c361d1454e058))
+* **cli:** count build warnings in werft check ([#197](https://github.com/frontierdsgn/werft/issues/197)) ([4511cd1](https://github.com/frontierdsgn/werft/commit/4511cd1f67cdeb2eae28a92544a75932969a43b2))
+* **cli:** honor --out in dev and serve ([#200](https://github.com/frontierdsgn/werft/issues/200)) ([ede0fde](https://github.com/frontierdsgn/werft/commit/ede0fde083b59467533f48e1dd03fee549e449d7))
+* constrain Node redirects and request bodies ([#206](https://github.com/frontierdsgn/werft/issues/206)) ([0183631](https://github.com/frontierdsgn/werft/commit/018363112a5475cc524aec57cb0381cb252ab8bc))
+* detect redirect loops in werft check ([#199](https://github.com/frontierdsgn/werft/issues/199)) ([c5a1013](https://github.com/frontierdsgn/werft/commit/c5a1013f76a6acaf2d48007dbccb6211cd6981ed))
+* **editor:** findings from the QA round on the Bühne editor ([#233](https://github.com/frontierdsgn/werft/issues/233)) ([d4703d8](https://github.com/frontierdsgn/werft/commit/d4703d8f41c58fb50cce8abeee05aac83dbc62a2))
+* **editor:** hide the "Abgelaufen" badge on sections that are not expired ([#186](https://github.com/frontierdsgn/werft/issues/186)) ([7f4146b](https://github.com/frontierdsgn/werft/commit/7f4146b29c5903acaf5f450237e7ccebba1b2dea))
+* **editor:** keep overlay frames on their elements while the preview scrolls ([#234](https://github.com/frontierdsgn/werft/issues/234)) ([b6fc11f](https://github.com/frontierdsgn/werft/commit/b6fc11fede904adca924abe2c87c597b8f8368bf))
+* **editor:** keep preview hover aligned during scrolling ([#235](https://github.com/frontierdsgn/werft/issues/235)) ([356f3cd](https://github.com/frontierdsgn/werft/commit/356f3cd8868c48f666d4f7d422fee8cf8010dfc8))
+* **editor:** one overlay layer that scrolls with the page ([#236](https://github.com/frontierdsgn/werft/issues/236)) ([30447ad](https://github.com/frontierdsgn/werft/commit/30447ad8b86cb16e0e096eb21e76ef37b7b64708))
+* enforce post permissions for contributors and authors ([#204](https://github.com/frontierdsgn/werft/issues/204)) ([34fff15](https://github.com/frontierdsgn/werft/commit/34fff159c83775d9e71d323fa48520ae8eda38d1))
+* **forms:** take submissions only where a form opts in, redirect only within the site, guard the CSV ([#106](https://github.com/frontierdsgn/werft/issues/106)) ([10ed44e](https://github.com/frontierdsgn/werft/commit/10ed44ecabf5f0496d12f9bc3433e458baf7b6dd))
+* **forms:** validate submissions and deletion requests ([#207](https://github.com/frontierdsgn/werft/issues/207)) ([3bd1e4f](https://github.com/frontierdsgn/werft/commit/3bd1e4f3eec2e2541c471bc170843707db439056))
+* **gateway:** accept file paths in one spelling only ([#212](https://github.com/frontierdsgn/werft/issues/212)) ([fbbb3ed](https://github.com/frontierdsgn/werft/commit/fbbb3eda8a1a55a0647895bfe0b5ce9d2d40f7d9))
+* **gateway:** findings from the QA round ([#231](https://github.com/frontierdsgn/werft/issues/231)) ([0025427](https://github.com/frontierdsgn/werft/commit/00254278de4951e26852e69dd7cac5797086e03d))
+* **gateway:** validate requests and guard saves against stale edits ([#208](https://github.com/frontierdsgn/werft/issues/208)) ([3657a53](https://github.com/frontierdsgn/werft/commit/3657a53b5de482555347cf065b55f4bae1598f2d))
+* **html:** escape apostrophes and check URLs in single-quoted attributes ([#237](https://github.com/frontierdsgn/werft/issues/237)) ([308680b](https://github.com/frontierdsgn/werft/commit/308680bef6b2618b51d8c8ea6f78884c621e61eb))
+* make werft smoke handle real checkout layouts ([#210](https://github.com/frontierdsgn/werft/issues/210)) ([5b77713](https://github.com/frontierdsgn/werft/commit/5b77713eba35bcd1477249668b61155d94bf1518))
+* **php:** refuse PHP configuration files and keep done from claiming foreign files ([#102](https://github.com/frontierdsgn/werft/issues/102)) ([fdc9b85](https://github.com/frontierdsgn/werft/commit/fdc9b8574338704dd30a503e1d1597f0469d6b80))
+* **publish:** keep a restricted OPcache from breaking the PHP reply ([#224](https://github.com/frontierdsgn/werft/issues/224)) ([06a6e26](https://github.com/frontierdsgn/werft/commit/06a6e26fba0497d261f416d550452530d2241fcc))
+* refresh gateway settings and tolerate missing build metadata ([#209](https://github.com/frontierdsgn/werft/issues/209)) ([f1b5eda](https://github.com/frontierdsgn/werft/commit/f1b5eda218cc164eca4a7738650a2d68779a25bb))
+* refresh the PHP publish manifest after writes ([#202](https://github.com/frontierdsgn/werft/issues/202)) ([217dcf3](https://github.com/frontierdsgn/werft/commit/217dcf36a000cd35bafe0935ad7aebf9212cb772))
+* report invalid dates without field limits ([#198](https://github.com/frontierdsgn/werft/issues/198)) ([71d928b](https://github.com/frontierdsgn/werft/commit/71d928b82a9f4179cddca938073cf74086daf22a))
+* **update-sites:** hold back breaking upgrades ([#172](https://github.com/frontierdsgn/werft/issues/172)) ([d53c0d9](https://github.com/frontierdsgn/werft/commit/d53c0d9f9156bd7bb909525b18dc1aa645a1ea2f))
+* validate AVIF uploads and honor theme settings overrides ([#211](https://github.com/frontierdsgn/werft/issues/211)) ([40f7ec2](https://github.com/frontierdsgn/werft/commit/40f7ec27549c1c708cc52da250231dfe4fd91339))
+* validate user changes and handle session edge cases ([#203](https://github.com/frontierdsgn/werft/issues/203)) ([adc5b73](https://github.com/frontierdsgn/werft/commit/adc5b73add34e1067d113a3e2da8f1f3cf3c8907))
+
+
+### Miscellaneous Chores
+
+* publish to npm as @phaseonebig/werft ([#238](https://github.com/frontierdsgn/werft/issues/238)) ([93c7c5e](https://github.com/frontierdsgn/werft/commit/93c7c5e563b650f83feab053b1644507ae4ea8d0))
+
 ## [0.6.0](https://github.com/frontierdsgn/werft/compare/v0.5.0...v0.6.0) (2026-10-24)
 
 
