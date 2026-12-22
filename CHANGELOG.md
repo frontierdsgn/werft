@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/frontierdsgn/werft/compare/v0.10.1...v0.11.0) (2026-12-22)
+
+
+### Features
+
+* **editor:** introduce context-aware modules, revision restore and reliable saves ([#260](https://github.com/frontierdsgn/werft/issues/260)) ([58c9cae](https://github.com/frontierdsgn/werft/commit/58c9caec58f18800661c99b1467c7a5a03f65b47))
+
 ## [0.10.1](https://github.com/frontierdsgn/werft/compare/v0.10.0...v0.10.1) (2026-12-01)
 
 
