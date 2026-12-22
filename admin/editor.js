@@ -7,31 +7,40 @@
 // browser until "Speichern", which stores every changed file in one commit through the gateway and
 // then follows the site's build until the change is online.
 import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName } from 'werft/schema';
-import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isScheduled, isExpired } from 'werft';
+import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
-import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf, hasInvalidSchedule } from 'werft/content';
+import { siteLanguages, languageDir, localize, deepMerge, differences, pageFile, siteAddresses, postTypesOf, taxonomiesOf } from 'werft/content';
 import { requireUser, loadSite, api, signOut, useLocale } from './session.js';
 import { disarm, postPreview } from './preview.js';
 import { renderUnknownBlock } from './unknown-section.js';
 import { pageRenderer, editableOn, mapDocument, documentRect, getAt, setAt, textOf, unmark } from './visual-map.js';
 import { buildForm, emptyValue } from './visual-form.js';
 import { toMarkdown, trimRichText, formatBar, editableAsRich, restoreLinks } from './visual-rich.js';
+import { icon } from './icons.js';
+import { editorModules, contextOf, toolsFor } from './modules.js';
+import { createSidebar } from './sidebar.js';
+import { liveWatch } from './live-watch.js';
+import { resolveConflicts } from './conflict.js';
+import { createRevisions } from './revisions.js';
+import { effectiveStatus, statusLabel, statusClass } from './status.js';
+import { themeToolView } from './theme-tool.js';
 import { formView, mediaView, submissionsView, usersView, deletedView, accountView } from './form-view.js';
 import { retargetLink, retargetLinks, mentions, movedRedirects, retargetParents } from './rename.js';
 import { draftKey, collectDraft, changedSince, applyDraft } from './drafts.js';
 import { duplicatePage } from './duplicate.js';
 import { menuNames, menuEntry } from './menus.js';
 import { entryOf, deletedEntries, restoredEntry } from './deleted.js';
-import { textsOf, search } from './search.js';
 import { helpContent } from './help.js';
 import { chooseLink } from './link-dialog.js';
 import { entryTargets, NEW_WINDOW, isWebLink } from './links.js';
 import { t, locale, intlLocale, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from './limits.js';
 import { PHONE_BREAKPOINT, initialPhoneState, frameMetrics, cameraUploadAvailable, resolveImageTarget } from './phone.js';
-import { saveState, changeCount, newSince, cutToLength } from './changes.js';
-import { entryChanges, describeChanges, markedTargets, formMarks } from './unsaved.js';
+import { saveState, changeCount, newSubmissions, offersSubmissions, markSeen, readSeen, cutToLength } from './changes.js';
+import { entryChanges, describeChanges, markedTargets, formMarks, placeName, same, orderedAs } from './unsaved.js';
+import { onSite, mediaSaved } from './uploads.js';
+import { sectionExamples } from './examples.js';
 import { changeList, showCompare, markForm } from './change-view.js';
 
 const REPO = '/api/v1/repos/werft/site';
@@ -82,10 +91,9 @@ const button = (text, title, onClick, className = 've-tool') => {
 
 // ---- Content: every JSON file of the content directory, as stored and as edited ----
 const files = new Map(); // path → { sha, saved: text | null, data: object | null }
-// The last save in this tab and whether it is online: { commit, titles, state, since, reason,
-// until, tries, timer, busy }.
-let live = null;
 const canon = (data) => JSON.stringify(data);
+// Whether an entry holds what a saved text does.
+const holds = (data, saved) => canon(data) === saved || (data !== null && saved != null && same(data, JSON.parse(saved)));
 const fileText = (data) => `${JSON.stringify(data, null, 2)}\n`;
 const decodeBase64 = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
 function encodeBase64(bytes) {
@@ -140,14 +148,22 @@ for (const { path, size } of tree) {
 const uploads = new Map(); // site-relative path → { base64, url }
 const removed = new Set(); // media files to delete with the next save
 // Uploads from a field follow its content through undo and redo. Library uploads can stand alone.
+const mediaState = { uploads, removed, media };
 const uploadInUse = (path, upload) => upload?.saved || !upload?.attached || entriesWith(path).length > 0;
 const pendingUploads = () => [...uploads].filter(([path, upload]) => !upload.saved && uploadInUse(path, upload));
 const pendingMediaBytes = () => pendingUploads().reduce((total, [path]) => total + media[path].size, 0);
 const uploadLimitMessage = () => t('upload.totalTooLarge', { mb: mediaLimitMB(MAX_MEDIA_BYTES, intlLocale()) });
 
-const FOLDERS = { page: 'pages', pattern: 'patterns', form: 'forms',
-  ...Object.fromEntries(postTypes.map((t) => [postKind(t.name), t.name])), ...Object.fromEntries(taxonomies.map((t) => [`term.${t.name}`, t.name])) };
-const SETTINGS = { settings: 'site', menus: 'menus', redirects: 'redirects' };
+const buildModules = () => editorModules({
+  role: me.role, can, settingsFile, collection, theme, postTypes, taxonomies, newPage, newPost, newEntry,
+  hasSubmissions: (entry) => offersSubmissions({ files, dirs: languages.length ? languages.map(langDir) : [contentDir], inbox }, entry ? entry.split(':')[1] : null),
+  countMedia: () => mediaFiles().length, countSubmissions: () => newSubmissions(inbox || [], seenSubmissions()),
+  views: { media: mediaView, submissions: submissionsView, users: usersView, deleted: deletedView, account: accountView, theme: themeToolView },
+});
+let modules = buildModules();
+const moduleOf = (source) => modules.get(source.split(':')[0]);
+const FOLDERS = Object.fromEntries([...modules.values()].filter((m) => m.kind === 'collection').map((m) => [m.id, m.folder]));
+const SETTINGS = Object.fromEntries([...modules.values()].filter((m) => m.kind === 'settings').map((m) => [m.id, m.file]));
 const slugOf = (path) => path.split('/').pop().replace(/\.json$/, '');
 const slugsAt = (dir) => [...files].filter(([p, f]) => f.data && p.startsWith(`${dir}/`)).map(([p]) => slugOf(p));
 // A language's posts of a type: its own once it has some, else the default language's, shared by all.
@@ -176,7 +192,7 @@ function dataOf(source) {
   return files.get(path).data;
 }
 // A copy that was not changed is no change.
-const unchangedCopy = (path, f) => f.saved === null && f.data !== null && copies.get(path) === canon(f.data);
+const unchangedCopy = (path, f) => f.saved === null && f.data !== null && copies.has(path) && holds(f.data, copies.get(path));
 // The gateway supplies the edit decision for existing posts with ownership restrictions.
 function canEditEntry(source) {
   if (isPost(source)) {
@@ -184,10 +200,7 @@ function canEditEntry(source) {
     const file = files.get(fileOf(source));
     return can('post') && (file?.saved === null || file?.canEdit === true);
   }
-  if (source === 'settings') return !!settingsFile('site');
-  if (source === 'menus') return !!settingsFile('menus');
-  if (source === 'redirects') return can('structure');
-  return can('content');
+  return moduleOf(source).available;
 }
 // The slugs of a folder (pages, patterns, forms, the post type) in a language. A language shows
 // the default language's patterns and forms it has not translated.
@@ -244,7 +257,7 @@ function content(l = lang) {
 
 const changedPaths = () => {
   syncViews();
-  return [...files].filter(([p, f]) => (f.data === null ? f.saved !== null : canon(f.data) !== (f.saved ?? copies.get(p)))).map(([p]) => p);
+  return [...files].filter(([p, f]) => (f.data === null ? f.saved !== null : !holds(f.data, f.saved ?? copies.get(p)))).map(([p]) => p);
 };
 const isDirty = () => changedPaths().length > 0 || pendingUploads().length > 0 || removed.size > 0;
 
@@ -252,9 +265,7 @@ const isDirty = () => changedPaths().length > 0 || pendingUploads().length > 0 |
 function topFields(source, root) {
   const kind = source.split(':')[0];
   if (kind === 'page') return collection('pages')?.fieldsFor(root ?? dataOf(source));
-  if (kind === 'pattern') return collection('patterns')?.fields;
-  if (kind === 'form') return collection('forms')?.fields;
-  if (typeOfKind(kind) || taxonomyOfKind(kind)) return collection(FOLDERS[kind])?.fields;
+  if (FOLDERS[kind]) return collection(FOLDERS[kind])?.fields;
   return settingsFile(SETTINGS[kind])?.fields;
 }
 // `root`: the entry's data where the caller has it (the preview's), else it is read with dataOf().
@@ -320,17 +331,19 @@ let current = slugsIn('pages').includes('index') ? 'index' : slugsIn('pages')[0]
 // The page to open when the language has no page yet: the default language's home page, which the
 // panel offers to translate.
 const pageSource = () => `page:${current ?? (slugsIn('pages', defaultLang).includes('index') ? 'index' : slugsIn('pages', defaultLang)[0] ?? 'index')}`;
-// The entry open in the panel: a source (page:<slug>, post.<type>:<slug>, settings, …), or `media`,
-// `submissions`, `users` or `account`.
+// The entry open in the panel: a source (page:<slug>, post.<type>:<slug>, settings, …), or a tool
+// (`media`, `submissions`, `users`, `account`, tool.<id>), which can name the entry it was opened
+// from (submissions:form:<slug>).
 const phoneQuery = matchMedia(`(max-width: ${PHONE_BREAKPOINT}px)`);
 const isPhone = () => phoneQuery.matches;
 const initial = initialPhoneState({ width: innerWidth, hashOpen });
 let phoneScreen = initial.phoneScreen;
 let selection = pageSource();
-// On a phone the entry shows either its content (false) or the page ("Vorschau", true).
-let showPreview = initial.showPreview;
+let pane = 'content';
 let sideOpen = false;
-let device = 'desktop';
+// Beside the panel of a narrow window the desktop page would be too small to read.
+let device = !isPhone() && innerWidth < 900 ? 'mobile' : 'desktop';
+$('#ve-stage').dataset.device = device;
 let model = null; // what the page shows where: mapDocument's lookups plus texts and images
 let hover = {};
 let selected = null; // section index
@@ -338,8 +351,7 @@ let active = null; // { el, source, path, mode }
 const undoStack = [];
 const redoStack = [];
 // Entries without a page fill the panel's whole width; the others show the page beside it.
-const SHEETS = ['settings', 'menus', 'redirects', 'media', 'submissions', 'users', 'deleted', 'account'];
-const hasCanvas = (source = selection) => !SHEETS.includes(source) && !isTerm(source);
+const hasCanvas = () => !!moduleOf(selection).preview;
 // Texts are edited on the page where the page is shown beside the panel (not on a phone, whose
 // "Vorschau" shows the page and opens a tapped section in "Inhalt").
 const inlineOn = () => !isPhone() && hasCanvas() && canEditEntry(selection) && !!model;
@@ -375,7 +387,8 @@ function restore(snap) {
   visitObjects(entries, (object) => identities.set(object, snap.ids[index++]));
   const data = new Map(entries);
   removed.clear();
-  for (const path of snap.removed) removed.add(path);
+  // Undoing past a save: what it deleted is gone already.
+  for (const path of snap.removed) if (onSite(path, mediaState)) removed.add(path);
   for (const [path, f] of [...files]) {
     if (data.has(path)) f.data = data.get(path);
     else if (f.saved === null) files.delete(path);
@@ -386,6 +399,10 @@ function restore(snap) {
 function checkpoint() {
   undoStack.push(snapshot());
   if (undoStack.length > 100) undoStack.shift();
+  redoStack.length = 0;
+}
+function clearHistory() {
+  undoStack.length = 0;
   redoStack.length = 0;
 }
 // After a change outside a form: the page and the form are drawn again.
@@ -431,10 +448,10 @@ frameStyle.textContent = `html.ve-editing [data-werft-field][contenteditable]{cu
   html.ve-editing [data-werft-field]:is(:empty,[data-ve-empty]){min-width:6em;min-height:1lh}
   html.ve-editing span[data-werft-field]:is(:empty,[data-ve-empty]),html.ve-editing a[data-werft-field]:is(:empty,[data-ve-empty]){display:inline-block}
   html.ve-editing [data-werft-field]:is(:empty,[data-ve-empty])::before{content:attr(data-ve-placeholder);opacity:.5;font-style:italic;pointer-events:none}
-  html.ve-editing :is([data-werft-image],[data-werft-section]):focus-visible{outline:3px solid #2563eb!important;outline-offset:3px!important}
+  html.ve-editing :is([data-werft-image],[data-werft-section]):focus-visible{outline:3px solid #11654f!important;outline-offset:3px!important}
   .ve-preview-note,.ve-unknown-section{margin:0;padding:10px 16px;background:#1f1c19;color:#fff;font:600 15px/1.4 system-ui,sans-serif}
   .ve-preview-note{position:sticky;top:0;z-index:1000}
-  [data-werft-focus]{outline:4px solid #2563eb!important;outline-offset:4px}`;
+  [data-werft-focus]{outline:4px solid #11654f!important;outline-offset:4px}`;
 for (const node of [baseEl, frameStyle]) node.dataset.ve = '';
 
 // One overlay layer inside the preview document (Shadow DOM host on <html>, sibling of <body>):
@@ -446,12 +463,12 @@ overlayHost.id = 've-overlay-host';
 overlayHost.dataset.ve = '';
 const overlayShadow = overlayHost.attachShadow({ mode: 'open' });
 const overlayStyle = doc.createElement('style');
-overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;color-scheme:dark;
-  --ve-surface:#2a2e34;--ve-hover:#343940;--ve-ink:#eceef1;--ve-muted:#a4abb5;--ve-line-strong:#4a505a;
-  --ve-accent:#8fb0ff;--ve-accent-dark:#a9c2ff;--ve-accent-ink:#0f1626;--ve-warn:#f0b860;--ve-warn-soft:#3d3017;--ve-danger:#ff8a73;
-  --ve-mark:#3d6fff;--ve-mark-soft:rgba(61,111,255,.08);--ve-changed:#e08600;
+overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;color-scheme:light;
+  --ve-surface:#fff;--ve-hover:#e7f4ed;--ve-ink:#1d2926;--ve-muted:#5c6965;--ve-line-strong:#c5cfca;
+  --ve-accent:#11654f;--ve-accent-dark:#084936;--ve-accent-ink:#fff;--ve-warn:#86520b;--ve-warn-soft:#fff1d7;--ve-danger:#ad352c;
+  --ve-mark:#11654f;--ve-mark-soft:rgba(17,101,79,.08);--ve-changed:#e08600;
   --ve-sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--ve-radius-s:8px;--ve-control:36px;
-  --ve-shadow:0 8px 28px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.04)}
+  --ve-shadow:0 5px 16px #13282133}
   #ve-overlay{position:relative;width:0;height:0;overflow:visible;pointer-events:none;font:14px/1.4 var(--ve-sans);color:var(--ve-ink);-webkit-font-smoothing:antialiased}
   #ve-overlay>*{position:absolute;box-sizing:border-box}
   #ve-overlay button,#ve-overlay .ve-bar,#ve-overlay .ve-bridge{pointer-events:auto}
@@ -462,7 +479,7 @@ overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!
   .ve-section.ve-hover{outline:calc(1.5 * var(--ve-px,1px)) dashed var(--ve-mark);outline-offset:calc(-1.5 * var(--ve-px,1px))}
   .ve-item{outline:calc(1 * var(--ve-px,1px)) dashed var(--ve-mark);outline-offset:calc(2 * var(--ve-px,1px))}
   .ve-item.ve-invalid{outline-color:#d92d20}
-  .ve-field{outline:calc(1 * var(--ve-px,1px)) solid rgba(61,111,255,.6);outline-offset:calc(3 * var(--ve-px,1px))}
+  .ve-field{outline:calc(1 * var(--ve-px,1px)) solid rgba(17,101,79,.6);outline-offset:calc(3 * var(--ve-px,1px))}
   .ve-field-invalid{outline:calc(2 * var(--ve-px,1px)) solid #d92d20;outline-offset:calc(3 * var(--ve-px,1px));background:rgba(217,45,32,.05)}
   .ve-active{outline:calc(2 * var(--ve-px,1px)) solid var(--ve-mark);outline-offset:calc(3 * var(--ve-px,1px))}
   .ve-active.ve-invalid{outline-color:#d92d20}
@@ -486,7 +503,7 @@ overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!
   .ve-bar .ve-tool:hover:not(:disabled){background:var(--ve-hover)}
   .ve-section-bar .ve-tool span[aria-hidden]{font-size:15px;line-height:1}
   .ve-wide-tool{gap:5px}
-  .ve-field-bar{max-width:min(720px,calc(var(--ve-stage-w,720px) - 8px));flex-wrap:wrap}
+  .ve-field-bar{width:max-content;max-width:min(720px,calc(var(--ve-stage-w,720px) - 8px));flex-wrap:wrap}
   .ve-field-bar .ve-format{border-left:1px solid var(--ve-line-strong);padding-left:4px}
   .ve-field-bar .ve-format button{border-color:transparent;background:none}
   .ve-field-bar .ve-done{color:var(--ve-accent)}
@@ -501,7 +518,7 @@ overlayStyle.textContent = `:host{all:initial;position:absolute!important;top:0!
   .ve-format button:hover{background:var(--ve-hover)}
   .ve-format .ve-fmt-bold{font-weight:800}.ve-format .ve-fmt-italic{font-style:italic}
   .ve-add{border:0;background:var(--ve-mark);color:#fff;padding:5px 12px 5px 10px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.3);z-index:2;font-size:13px}
-  .ve-add:hover{background:#2552d9}
+  .ve-add:hover{background:#084936}
   .ve-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:auto;color:#5a5f68;outline:calc(2 * var(--ve-px,1px)) dashed #c9cdd4;outline-offset:calc(-16 * var(--ve-px,1px))}
   .ve-empty-inner{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;transform:scale(var(--ve-inv-scale,1))}
   .ve-empty-inner p{margin:0}
@@ -629,6 +646,9 @@ function draw() {
   bodyResizeObserver.observe(doc.body);
   doc.fonts?.ready.then(() => paint());
   model = { ...mapDocument(doc, result), texts: new Map(result.texts.map((t) => [t.id, t])), imageList: result.images };
+  // An iPhone turns a tap into a click only on an element that listens for one; the document's own
+  // listener, which opens the tapped section, does not count.
+  for (const els of model.sections.values()) for (const node of els) node?.addEventListener('click', () => {});
   win.scrollTo(0, scroll);
   // A post marked on its listing page comes into view when it is first shown, not on every change.
   const focus = doc.querySelector('[data-werft-focus]');
@@ -639,7 +659,7 @@ function draw() {
   applyMode();
   drawRibbon();
   drawBar();
-  drawPages();
+  sidebar.draw();
 }
 let focused = null;
 
@@ -866,12 +886,18 @@ doc.addEventListener('click', (event) => {
   if (isPhone()) {
     // "Vorschau" on a phone: a tapped section opens in "Inhalt".
     event.preventDefault();
-    if (index != null && onEntry) { showPreview = false; selected = index; layout(); drawBar(); formHandle?.reveal(['sections', index], { only: true }); }
+    if (index != null && onEntry && formHandle?.split) {
+      selected = index;
+      formHandle.reveal(['sections', index], { only: true });
+    }
     return;
   }
   if (!inlineOn()) return;
   // A click within a section selects it and opens its fields in the panel.
-  if (index != null && structureOn() && selected !== index) { selected = index; formHandle?.reveal(['sections', index], { only: true }); }
+  if (index != null && structureOn() && formHandle?.split && (selected !== index || pane !== 'content' || !panel.hidden || !formHandle.sectionOpen(index))) {
+    selected = index;
+    formHandle.reveal(['sections', index], { only: true });
+  }
   const image = node.closest?.('[data-werft-image]');
   const field = fieldOf(node);
   const part = node.closest?.('[data-werft-part]');
@@ -884,8 +910,7 @@ doc.addEventListener('click', (event) => {
     paint();
     return;
   }
-  if (index != null && structureOn()) formHandle?.reveal(['sections', index], { only: true });
-  else if (index == null) selected = null;
+  if (index == null) selected = null;
   paint();
 }, true);
 
@@ -1009,7 +1034,7 @@ function paintNow() {
     return `${label}${expired ? ` · ${t('status.expired')}` : ''}${isFixedSection(field, section) ? ` · ${t('section.fixed')}` : ''}`;
   };
   // The section under the pointer, outlined and named.
-  const hoverSection = structureOn() && hover.section != null && hover.section !== selected
+  const hoverSection = !active && structureOn() && hover.section != null && hover.section !== selected
     ? model.sections.get(hover.section) ?? [] : [];
   const hovered = rectOf(hoverSection);
   if (hovered && page.sections[hover.section]) {
@@ -1028,9 +1053,13 @@ function paintNow() {
     const section = page.sections[index];
     const def = schemaAt(`page:${current}`, ['sections', index]);
     const fixed = isFixedSection(field, section);
-    const chip = el('div', { className: 've-chip' }, sectionLabel(index));
-    overlay.append(chip);
-    place(chip, sectionRect.left + 8 * inv, sectionRect.top + 8 * inv);
+    const short = sectionRect.height * frameScale < 80;
+    const compact = short || sectionRect.width * frameScale < 500;
+    if (!short) {
+      const chip = el('div', { className: 've-chip' }, sectionLabel(index));
+      overlay.append(chip);
+      place(chip, sectionRect.left + 8 * inv, sectionRect.top + 8 * inv);
+    }
     const tool = (glyph, words, fn, { disabled = false, danger = false, wide = false } = {}) => {
       const b = button('', words, fn, `ve-tool${danger ? ' ve-danger' : ''}${wide ? ' ve-wide-tool' : ''}`);
       b.append(el('span', { ariaHidden: 'true' }, glyph));
@@ -1039,7 +1068,6 @@ function paintNow() {
       return b;
     };
     const bar = el('div', { className: 've-bar ve-section-bar', role: 'toolbar', ariaLabel: t('section') });
-    const compact = sectionRect.width * frameScale < 500;
     if (def) bar.append(tool('✎', t('section.edit'), () => editSection(index), { wide: !compact }));
     if (!fixed && field) {
       for (const [offset, glyph, words] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
@@ -1059,18 +1087,20 @@ function paintNow() {
     overlay.append(bar);
     const barW = bar.offsetWidth * inv;
     const barH = bar.offsetHeight * inv;
-    const top = compact ? sectionRect.top - barH - 22 * inv : sectionRect.top + 10 * inv;
+    const gap = (short ? 40 : 22) * inv;
+    const top = compact ? sectionRect.top - barH - gap : sectionRect.top + 10 * inv;
     const below = top < 4 * inv && compact;
     place(bar, sectionRect.left + sectionRect.width - barW - 10 * inv,
-      below ? sectionRect.top + sectionRect.height + 22 * inv : Math.max(top, 10 * inv),
+      below ? sectionRect.top + sectionRect.height + gap : Math.max(top, 10 * inv),
       { clampBottom: !below });
     if (compact) bridge(bar, sectionRect);
     for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
       if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
       const add = Object.assign(button(`+ ${t('section')}`, null, () => addSection(at), 've-add'), { title: t('section.addHere') });
       overlay.append(add);
-      place(add, sectionRect.left + sectionRect.width / 2 - (add.offsetWidth * inv) / 2,
-        (where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height) - (add.offsetHeight * inv) / 2);
+      const edge = where === 'top' ? sectionRect.top : sectionRect.top + sectionRect.height;
+      const offset = short ? (where === 'top' ? -add.offsetHeight - 4 : 4) : -add.offsetHeight / 2;
+      place(add, sectionRect.left + (sectionRect.width - add.offsetWidth * inv) / 2, edge + offset * inv);
     }
   }
 
@@ -1546,18 +1576,8 @@ async function pickLink(current, { source = selection, ...options } = {}) {
 
 // ---- Adding sections ----
 // Each kind of section is offered with an example from the site itself, as it looks there.
-function examples() {
-  const found = new Map();
-  for (const [path, f] of files) {
-    if (!f.data?.sections || !(path.includes('/pages/') || path.includes('/patterns/'))) continue;
-    for (const s of f.data.sections) if (s.type !== 'pattern' && !found.has(s.type)) {
-      const { unpublish_date: _, ...clean } = s;
-      delete clean.template_slot;
-      found.set(s.type, clean);
-    }
-  }
-  return found;
-}
+const examples = () => sectionExamples(files, [...new Set([lang, defaultLang, ...languages])].map((l) => ({ lang: l, dir: langDir(l) })),
+  (path) => unchangedCopy(path, files.get(path)));
 function pickerHTML(entry, onlySections = false) {
   const data = content();
   const page = JSON.parse(JSON.stringify(entry), mediaPaths(site));
@@ -1621,7 +1641,8 @@ function pickSection(field) {
   });
   const cards = field.types.filter(({ name }) => name !== 'pattern' && allowsSection(field, name)).map(({ name: type, label, fields }) => {
     const example = found.get(type);
-    return card(label ?? type, structuredClone(example ?? { type, ...emptyValue({ widget: 'object', fields }) }), example ? t('section.withExample') : null);
+    return card(label ?? type, structuredClone(example?.section ?? { type, ...emptyValue({ widget: 'object', fields }) }),
+      example ? (example.lang === lang ? t('section.withExample') : t('section.withExampleIn', { language: languageName(example.lang) })) : null);
   });
   if (field.types.some(({ name }) => name === 'pattern') && allowsSection(field, 'pattern')) {
     cards.push(...slugsIn('patterns').map((slug) => card(t('section.pattern', { title: titleOf('patterns', slug) }), { type: 'pattern', pattern: slug }, t('section.patternNote'))));
@@ -1692,43 +1713,31 @@ function promptDialog(title, label, value = '', { yes = t('create'), hint = '', 
 }
 
 // ---- Top bar ----
-const statusName = (status) => ({ draft: t('status.draft'), pending: t('status.pending'), published: t('status.published') })[status] ?? status;
-const statusOf = (entry) => {
-  const status = entry?.status ?? 'published';
-  if (status === 'published' && hasInvalidSchedule(entry)) return t('status.invalidSchedule');
-  if (status === 'published' && isExpired(entry)) return t('status.expired');
-  if (isScheduled(entry)) return t('status.scheduled');
-  return statusName(status);
-};
+// The status the top bar shows: what visitors see of a page or post now; of a pattern only that it
+// has expired.
+function shownStatus(source, data) {
+  if (!data) return null;
+  if (source.startsWith('page:') || isPost(source)) return effectiveStatus(data);
+  return source.startsWith('pattern:') && isExpired(data) ? 'expired' : null;
+}
 const pageURL = (slug) => `${siteURL}${siteAddresses({ site, theme, content: content(), preview: true }).page(slug, lang).url}`;
 
 // The name of a source and what it is, for the top bar and the sidebar.
 function describe(source) {
   const [kind, slug] = source.split(':');
-  const data = slug !== undefined ? dataOf(source) : null;
+  const module = modules.get(kind);
+  if (module.kind !== 'collection') return { kind: kind === 'account' ? t('account.kind') : t('site'), title: module.label };
+  const data = dataOf(source);
   // A page not translated yet is named as in the language it exists in.
-  const name = data?.title ?? (FOLDERS[kind] ? titleOf(FOLDERS[kind], slug) : slug);
-  return {
-    page: { kind: t('page'), title: (kind === 'page' && navNames(lang).get(slug)?.label) || name },
-    ...(typeOfKind(kind) && { [kind]: { kind: typeOfKind(kind).singular ?? t('post'), title: name } }),
-    ...(taxonomyOfKind(kind) && { [kind]: { kind: taxonomyOfKind(kind).singular ?? t('term'), title: name } }),
-    pattern: { kind: t('pattern'), title: name },
-    form: { kind: t('form'), title: name },
-    settings: { kind: t('site'), title: t('settings') },
-    menus: { kind: t('site'), title: t('menus') },
-    redirects: { kind: t('site'), title: t('redirects') },
-    media: { kind: t('site'), title: t('images') },
-    submissions: { kind: t('site'), title: t('submissions') },
-    users: { kind: t('site'), title: t('users') },
-    deleted: { kind: t('site'), title: t('deleted') },
-    account: { kind: t('account.kind'), title: t('account') },
-  }[kind];
+  const navLabel = kind === 'page' && navNames(lang).get(slug)?.label;
+  return { kind: module.singular, title: navLabel || (data?.title ?? titleOf(module.folder, slug)) };
 }
 
 // The language whose file a source is: none for what all languages share; the default language's
 // for posts of a language that has none of its own.
 function languageOf(source) {
-  if (!languages.length || /^(redirects|media|submissions|users|deleted|account)$/.test(source)) return null;
+  const module = moduleOf(source);
+  if (!languages.length || (module.kind !== 'collection' && !module.localized)) return null;
   return isPost(source) && postDir(lang, typeOf(source).name) === `${contentDir}/${typeOf(source).name}` ? defaultLang : lang;
 }
 
@@ -1802,7 +1811,7 @@ function markChanges(entries) {
 // the panel, its section and text on the page.
 function showChange(entry, change) {
   changesOpen = false;
-  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
+  if (isPhone()) { phoneScreen = 'edit'; selectPane('content'); }
   if (languages.length && entry.lang && entry.lang !== lang && entry.source !== 'redirects') switchLanguage(entry.lang, entry.source);
   else if (selection !== entry.source) open(entry.source);
   else { layout(); drawBar(); }
@@ -1828,40 +1837,55 @@ function compareChanges(entry) {
 
 const initials = (name) => String(name).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 let changesOpen = false;
+// Redraws the bar, also in the background (the website's state, kept changes): a button in it that had
+// the focus has it again.
 function drawBar() {
+  const parts = [$('#ve-top'), $('#ve-stage-tools'), $('#ve-phonebar'), $('#ve-pane-switch')];
+  const focused = parts.some((part) => part.contains(document.activeElement)) && document.activeElement;
+  const alike = () => parts.flatMap((part) => [...part.querySelectorAll('button, a')]).filter((b) => b.className === focused.className);
+  const at = focused ? alike().indexOf(focused) : -1;
+  buildBar();
+  if (at !== -1 && !focused.isConnected) alike()[at]?.focus({ preventScroll: true });
+}
+
+function buildBar() {
   keepDraft();
   const bar = $('#ve-top');
   const phone = isPhone();
   const shown = selection;
-  const { kind, title } = describe(shown) ?? {};
+  const { title } = describe(shown);
+  const module = moduleOf(shown);
   const language = languageOf(shown);
-  const data = /^(page|post(\.[^:]*)?|term\.[^:]*|pattern|form):/.test(shown) ? dataOf(shown) : null;
-  const entryStatus = data && (shown.startsWith('page:') || isPost(shown)) ? statusOf(data) : data && shown.startsWith('pattern:') && isExpired(data) ? t('status.expired') : '';
+  const data = module.kind === 'collection' ? dataOf(shown) : null;
+  const entryStatus = shownStatus(shown, data);
   const dirty = isDirty();
   const changes = dirty ? pendingChanges() : [];
   const count = changeCount(changes, dirty);
+  const canSave = !module.immediate && canEditEntry(shown);
+  const writing = !!saving || revisions.keeping;
+  const showSave = canSave || dirty || writing;
   if (!count) changesOpen = false;
   markChanges(changes);
 
-  const stateName = saveState({ saving: !!saving, dirty, live });
+  const stateName = saveState({ saving: writing, dirty, live });
   const state = el('span', { className: `ve-state ve-state-${stateName}` });
   if (stateName === 'saving') state.append(el('span', { className: 've-spin', ariaHidden: 'true' }), t('saving'));
   else if (stateName === 'unsaved') state.append(t('state.unsaved'));
   else {
-    state.append(t('state.saved'));
-    const online = stateName !== 'saved' && liveText();
-    if (online) state.append(' · ', el('span', { className: `ve-live ve-live-${live.state}`, title: live.state === 'stopped' ? stoppedText() : '' }, online));
+    state.append(icon('check'), t('state.saved'));
+    const online = stateName !== 'saved' && live.text();
+    if (online) state.append(' · ', el('span', { className: `ve-live ve-live-${live.state}`, title: live.state === 'stopped' ? live.stoppedText() : '' }, online));
   }
   const makeSave = () => {
-    const b = button(saving ? t('saving') : count > 1 ? t('save.count', { count }) : t('save'), t('save.shortcut'), save, 've-primary ve-save');
-    b.disabled = !dirty || !!saving;
+    const b = button(writing ? t('saving') : count > 1 ? t('save.count', { count }) : t('save'), t('save.shortcut'), save, 've-primary ve-save');
+    b.disabled = !dirty || writing;
     return b;
   };
   const makeUndoRedo = () => {
     const undoButton = button('', t('undo.shortcut'), undo);
     const redoButton = button('', t('redo.shortcut'), redo);
-    undoButton.append(el('span', { ariaHidden: 'true' }, '↶'));
-    redoButton.append(el('span', { ariaHidden: 'true' }, '↷'));
+    undoButton.append(icon('undo'));
+    redoButton.append(icon('redo'));
     undoButton.disabled = !undoStack.length;
     redoButton.disabled = !redoStack.length;
     return [undoButton, redoButton];
@@ -1871,72 +1895,128 @@ function drawBar() {
   if (phone) {
     const back = button('', null, () => {
       phoneScreen = 'list';
-      showPreview = false;
       layout();
-      drawPages();
+      sidebar.draw();
       drawBar();
-      $('#ve-pages button[aria-current="page"]')?.focus();
+      $('#ve-side nav button[aria-current="page"]')?.focus();
     }, 've-tool ve-top-back');
-    back.append(el('span', { ariaHidden: 'true' }, '←'), el('span', {}, t('side.label')));
+    back.append(el('span', { ariaHidden: 'true' }, '←'), el('span', {}, t('side.menu')));
     left.append(back);
   } else {
-    const side = el('button', { type: 'button', className: 've-tool ve-side-toggle', title: t('side.toggleTitle') }, el('span', { className: 've-burger', ariaHidden: 'true' }), el('span', {}, t('pages')));
+    const side = button('', null, () => setSide(!sideOpen), 've-tool ve-side-toggle');
+    side.title = t('side.toggleTitle');
+    side.append(icon('panel'), t('side.menu'));
     side.setAttribute('aria-expanded', String(sideOpen));
     side.setAttribute('aria-controls', 've-side');
-    side.addEventListener('click', (event) => { event.stopPropagation(); setSide(!sideOpen); });
-    left.append(side, el('div', { className: 've-site-id' }, el('strong', {}, site.name), el('small', {}, new URL(siteURL).host)));
+    left.append(el('span', { className: 've-brand', ariaHidden: 'true' }, 'W'), el('strong', { className: 've-site-id', title: site.name }, site.name), side);
   }
   const center = el('div', { className: 've-top-center' },
-    el('span', { className: 've-crumb-kind' }, `${kind ?? ''}${language ? ` · ${languageName(language)}` : ''}`),
-    el('strong', { className: 've-crumb-title' }, title ?? ''),
-    entryStatus ? el('span', { className: `ve-tag ve-tag-${isScheduled(data) ? 'scheduled' : data?.status ?? 'published'}` }, entryStatus) : null);
+    el('strong', { className: 've-crumb-title', title }, title),
+    language && el('span', { className: 've-language' }, languageName(language)));
+  let status = null;
+  if (entryStatus) {
+    const label = statusLabel(entryStatus);
+    status = !phone && canEditEntry(shown) && topFields(shown)?.some((f) => f.name === 'status')
+      ? button(label, `${t('visibility')}: ${label}`, () => {
+        selectPane('settings');
+        $('.ve-status input:checked')?.focus();
+      }, statusClass(entryStatus))
+      : el('span', { className: statusClass(entryStatus) }, label);
+    if (!phone) center.append(status);
+  }
 
   // The view tools: below the page on a large screen, in the top bar on a phone and for entries
   // without a page.
   const dock = el('div', { className: 've-dock', role: 'group', ariaLabel: t('dock.label') });
   if (hasCanvas()) {
     const devices = el('div', { className: 've-seg ve-devices', role: 'group', ariaLabel: t('device.label') });
-    for (const [name, icon, label] of [['desktop', t('device.desktop'), t('device.desktopTitle')], ['mobile', t('device.mobile'), t('device.mobileTitle')]]) {
-      const b = button(icon, label, () => { device = name; $('#ve-stage').dataset.device = name; drawBar(); setTimeout(fitFrame, 50); }, 've-tool');
+    for (const [name, text, label] of [['desktop', t('device.desktop'), t('device.desktopTitle')], ['mobile', t('device.mobile'), t('device.mobileTitle')]]) {
+      const b = button(text, label, () => { device = name; $('#ve-stage').dataset.device = name; drawBar(); setTimeout(fitFrame, 50); }, 've-tool');
       b.setAttribute('aria-pressed', String(device === name));
+      b.prepend(icon(name));
       devices.append(b);
     }
     dock.append(devices);
   }
-  dock.append(el('div', { className: 've-history' }, ...makeUndoRedo()));
-  if (shown.startsWith('page:') && data) dock.append(el('a', { href: pageURL(shown.slice(5)), target: '_blank', rel: 'noopener', className: 've-tool ve-view-live', title: t('page.viewTitle') }, t('page.view')));
+  if (canSave || dirty || redoStack.length) dock.prepend(el('div', { className: 've-history' }, ...makeUndoRedo()));
+  if (shown.startsWith('page:') && data && isPublic(data)) dock.append(el('a', { href: pageURL(shown.slice(5)), target: '_blank', rel: 'noopener', className: 've-tool ve-view-live', title: t('page.viewTitle') }, t('page.view')));
 
   const saveArea = el('div', { className: 've-save-area' });
   if (count) {
-    const pill = button(t('changes.count', { count }), null, () => { changesOpen = !changesOpen; drawBar(); }, 've-pill');
+    const pill = button(phone ? String(count) : t('changes.count', { count }), t('changes.count', { count }), () => {
+      changesOpen = !changesOpen;
+      drawBar();
+      $(changesOpen ? '#ve-changes button' : '.ve-pill')?.focus();
+    }, 've-pill');
     pill.setAttribute('aria-expanded', String(changesOpen));
     pill.setAttribute('aria-controls', 've-changes');
     saveArea.append(pill);
   }
-  saveArea.append(state, makeSave());
+  const keepButton = !saving && revisions.canKeep(shown) && button(t('revision.keep'), t('revision.keepTitle'), () => revisions.keep(shown), 've-tool ve-keep');
+  const showState = showSave || live.watching;
+  if (showState && !phone) saveArea.append(state);
+  if (keepButton && !phone) saveArea.append(keepButton);
+  if (showSave) saveArea.append(makeSave());
   const help = button(t('help'), null, toggleHelp, 've-tool ve-help-btn');
+  help.prepend(icon('help'));
   help.setAttribute('aria-expanded', String($('#ve-help').open));
   const avatar = button(initials(me.name || me.email), t('account'), () => open('account'), 've-avatar');
   avatar.title = `${me.name ?? me.email} · ${t('account')}`;
-  const right = el('div', { className: 've-top-right' }, dock, saveArea, help, avatar);
+  const onStage = !phone && hasCanvas();
+  $('#ve-stage-tools').replaceChildren(...(onStage ? [dock] : []));
+  const right = el('div', { className: 've-top-right' }, !onStage && dock, saveArea, help, avatar);
   const pop = changesOpen && count ? el('div', { id: 've-changes', className: 've-changes', role: 'region', ariaLabel: t('changes.title') },
     el('h3', {}, t('changes.title')), changeList(changes, { show: showChange, compare: compareChanges }), el('p', { className: 've-hint' }, t('changes.hint')),
-    el('div', { className: 've-actions-row' }, button(t('changes.discard'), null, discardAll, 've-tool ve-danger'))) : null;
-  bar.replaceChildren(left, center, right, ...(pop ? [pop] : []));
+    el('div', { className: 've-actions-row' }, phone && keepButton, button(t('changes.discard'), null, discardAll, 've-tool ve-danger'))) : null;
+  // A phone has no room for them beside the title: a line of their own says what visitors see and
+  // whether everything is saved.
+  const facts = phone && (status || showState) ? [el('div', { className: 've-top-facts' }, status, showState && state)] : [];
+  bar.replaceChildren(left, center, right, ...facts, ...(pop ? [pop] : []));
 
-  // The phone's bottom bar: the content, the page, and "Speichern".
-  const tab = (preview, text) => {
-    const b = button(text, null, () => {
-      showPreview = preview;
-      if (showPreview && drawSoon) { clearTimeout(drawSoon); drawSoon = null; draw(); }
-      layout();
-      drawBar();
-      paint();
+  $('#ve-phonebar').replaceChildren(...(showSave ? [makeSave()] : []));
+  drawTabs();
+}
+
+function drawTabs() {
+  const tabs = [];
+  const tab = (name, label, symbol) => {
+    const b = button(label, null, () => {
+      selectPane(name);
+      document.getElementById(b.id)?.focus({ preventScroll: true });
     }, 've-tab');
-    b.setAttribute('aria-pressed', String(showPreview === preview));
-    return b;
+    b.prepend(icon(symbol));
+    b.id = `ve-tab-${name}`;
+    b.setAttribute('aria-pressed', String(pane === name));
+    tabs.push(b);
   };
-  $('#ve-phonebar').replaceChildren(tab(false, t('phone.content')), ...(hasCanvas() ? [tab(true, t('preview.short'))] : []), makeSave());
+  if (formHandle?.split || (isPhone() && hasCanvas())) tab('content', t('phone.content'), 'layers');
+  if (formHandle?.split) tab('settings', t('panel.details'), 'settings');
+  if (isPhone() && hasCanvas()) tab('preview', t('preview.short'), 'eye');
+  $('#ve-pane-switch').replaceChildren(...(isPhone() ? [] : tabs));
+  const phone = $('#ve-phonebar');
+  for (const old of phone.querySelectorAll('.ve-tab')) old.remove();
+  if (isPhone()) phone.prepend(...tabs);
+}
+
+// How far each pane of the open entry is scrolled, for the way back from another one.
+let paneScroll = { content: 0, settings: 0 };
+function selectPane(name) {
+  closePanel();
+  if (pane === name) return;
+  const form = $('#ve-form');
+  if (pane !== 'preview') paneScroll[pane] = form.scrollTop;
+  pane = name;
+  formHandle?.showPane?.(pane);
+  if (pane === 'preview' && drawSoon) {
+    clearTimeout(drawSoon);
+    drawSoon = null;
+    draw();
+  }
+  layout();
+  // Hidden behind the preview, the form has no scroll position to keep.
+  if (pane !== 'preview') form.scrollTop = paneScroll[pane];
+  drawTabs();
+  paint();
 }
 
 const showErrorsFor = (source) => validatedPaths.has(fileOf(source));
@@ -1955,17 +2035,33 @@ function sourceOfPath(path) {
 
 function revealError(error) {
   if (!error?.source) return;
-  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
+  if (isPhone()) { phoneScreen = 'edit'; selectPane('content'); }
   if (languages.length && error.lang && error.lang !== lang) switchLanguage(error.lang, error.source);
   else if (selection !== error.source) open(error.source);
   else { layout(); drawForm(); drawBar(); }
   formHandle?.revealField?.(error.fieldPath);
 }
 
+// The bytes of the files a save deletes, read while the site still has them, so undo can bring back
+// an entry together with the file it shows. One that cannot be read is deleted all the same.
+async function keepDeleted(changes) {
+  await Promise.all(changes.filter(({ operation, path }) => operation === 'delete' && removed.has(path) && !uploads.has(path)).map(async ({ path }) => {
+    try {
+      const response = await fetch(mediaURL(path));
+      const bytes = response.ok && new Uint8Array(await response.arrayBuffer());
+      if (!bytes || !matchesMediaType(bytes, mediaType(path))) return;
+      uploads.set(path, { base64: encodeBase64(bytes), url: URL.createObjectURL(new Blob([bytes], { type: mediaType(path) })), saved: true, attached: true });
+    } catch { /* offline: the save says so */ }
+  }));
+}
+
 let saving = null;
 async function save() {
+  // A shortcut during "Keep for later" must never publish the entry being put aside.
+  if (revisions.keeping) return;
   // One save at a time; a click during a save saves what changed meanwhile once it is done.
   if (saving) { await saving; return save(); }
+  if ($('#ve-confirm').open) return;
   if (pendingMediaBytes() > MAX_MEDIA_BYTES) { toast(uploadLimitMessage(), true); return; }
   const changed = changedPaths();
   const toValidate = [];
@@ -1989,7 +2085,7 @@ async function save() {
   const errors = collectSaveErrors(toValidate, validateFields);
   if (errors.length) {
     for (const error of errors) validatedPaths.add(error.path);
-    const preferred = !['media', 'submissions', 'users', 'account', 'deleted'].includes(selection) ? fileOf(selection) : null;
+    const preferred = moduleOf(selection).kind === 'tool' ? null : fileOf(selection);
     const { first, text } = saveBlockedMessage(errors, preferred);
     toast(text, true, true);
     revealError(first);
@@ -2000,9 +2096,10 @@ async function save() {
   const sent = new Map();
   for (const path of changed) {
     const f = files.get(path);
-    sent.set(path, f.data === null ? null : canon(f.data));
-    if (f.data === null) changes.push({ operation: 'delete', path, sha: f.sha });
-    else changes.push({ operation: f.saved === null ? 'create' : 'update', path, ...(f.sha && { sha: f.sha }), content: encodeBase64(new TextEncoder().encode(fileText(f.data))) });
+    const data = f.saved ? orderedAs(JSON.parse(f.saved), f.data) : f.data;
+    sent.set(path, data === null ? null : canon(data));
+    if (data === null) changes.push({ operation: 'delete', path, sha: f.sha });
+    else changes.push({ operation: f.saved === null ? 'create' : 'update', path, ...(f.sha && { sha: f.sha }), content: encodeBase64(new TextEncoder().encode(fileText(data))) });
   }
   for (const [path, u] of pendingUploads()) changes.push({ operation: 'create', path, content: u.base64 });
   for (const path of removed) changes.push({ operation: 'delete', path });
@@ -2013,21 +2110,21 @@ async function save() {
   }
   const titles = changes.filter((c) => c.path.endsWith('.json')).map((c) => {
     const data = files.get(c.path)?.data ?? JSON.parse(files.get(c.path)?.saved ?? '{}');
-    return data.title ?? describe(Object.keys(SETTINGS).find((k) => fileOf(k) === c.path) ?? '')?.title ?? c.path.split('/').pop().replace(/\.json$/, '');
+    return data.title ?? modules.get(Object.keys(SETTINGS).find((k) => fileOf(k) === c.path))?.label ?? c.path.split('/').pop().replace(/\.json$/, '');
   });
   const images = changes.filter((c) => !c.path.endsWith('.json')).map((c) => c.path.split('/').pop());
   toast(t('saving'));
   const named = [...new Set(titles), ...images].join(', ');
   const message = `Geändert: ${named}`;
-  const request = api(`${REPO}/contents`, { method: 'POST', body: { branch, message, files: changes } });
+  const request = keepDeleted(changes).then(() => api(`${REPO}/contents`, { method: 'POST', body: { branch, message, files: changes } }));
   saving = request.catch(() => {});
   changesOpen = false;
   drawBar();
+  let conflicts = [];
   try {
     const result = await request;
     for (const [i, c] of changes.entries()) {
-      if (uploads.has(c.path)) { uploads.get(c.path).saved = true; continue; }
-      if (removed.has(c.path)) { removed.delete(c.path); delete media[c.path]; continue; }
+      if (!sent.has(c.path)) { mediaSaved(c, mediaState); continue; }
       const f = files.get(c.path);
       if (!f) continue;
       if (c.operation === 'delete') {
@@ -2036,12 +2133,14 @@ async function save() {
       } else Object.assign(f, { saved: sent.get(c.path), canEdit: true, sha: result.files?.[i]?.sha ?? f.sha });
     }
     validatedPaths.clear();
+    revisions.published(changed);
     toast(t('saved'));
-    watchLive(result.commit?.sha, named);
+    live.watch(result.commit?.sha, named);
   } catch (error) {
     if (error.status === 409) {
       keepNow();
       toast(t('save.conflict'), true);
+      conflicts = error.conflicts ?? [];
     } else if (error.network) toast(t('save.network'), true);
     else if (error.status >= 500 && !error.hasMessage) toast(t('save.server'), true);
     else toast(error.status === 403 ? t('save.denied', { message: error.message }) : t('save.failed', { message: error.message }), true);
@@ -2049,80 +2148,31 @@ async function save() {
     saving = null;
   }
   drawBar();
-  drawPages();
+  sidebar.draw();
   if (selection === 'media') drawForm();
+  if (conflicts.length) await conflictOf(conflicts);
 }
 
-// ---- Whether the last save is online (gateway/live.js) ----
-// Asked after a save until it is online or stopped, sooner at first, for at most LIVE_WATCH, and
-// once more whenever the tab comes back into view; not while the tab is hidden.
-const LIVE_WATCH = 15 * 60 * 1000;
-const timeOf = (iso) => {
-  const at = new Date(iso);
-  const today = at.toDateString() === new Date().toDateString();
-  return at.toLocaleString(intlLocale(), today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' });
-};
-const liveText = () => {
-  if (!live?.state) return '';
-  if (live.state === 'online') return live.since ? t('live.online', { time: timeOf(live.since) }) : '';
-  return { publishing: t('live.publishing'), waiting: t('live.waiting'), stopped: t('live.stopped') }[live.state] ?? '';
-};
-// Names what was saved: the message may come while another entry is open.
-const stoppedText = () => {
-  const titles = live?.titles ?? '';
-  return ({ check: t('live.stopped.check', { titles }), deploy: t('live.stopped.deploy', { titles }), build: t('live.stopped.build', { titles }) }[live?.reason?.kind] ?? t('live.stopped.other', { titles }));
-};
-
-function watchLive(commit, titles) {
-  if (!commit) return;
-  clearTimeout(live?.timer);
-  live = { commit, titles, state: null, until: Date.now() + LIVE_WATCH, tries: 0 };
-  drawBanner();
-  checkLive();
+// Names of places in an entry, as the list of changes names them.
+function placesOf(path, places, data) {
+  const { source } = sourceOfPath(path) ?? {};
+  const names = source && data ? places.map((at) => (at.length ? placeName(topFields(source, data), at, data)?.join(' › ') : null)) : [];
+  return [...new Set(names.filter(Boolean))];
 }
-
-async function checkLive() {
-  const watched = live;
-  if (!watched || watched.busy || document.hidden) return;
-  clearTimeout(watched.timer);
-  watched.busy = true;
-  let status;
-  try { status = await api(`/live?commit=${watched.commit}`); } catch { status = null; } finally { watched.busy = false; }
-  if (live !== watched) return;
-  const before = watched.state;
-  if (status) Object.assign(watched, { state: status.state === 'unknown' ? null : status.state, since: status.since ?? null, reason: status.reason ?? null, shows: status.live?.built_at ?? null });
-  if (watched.state === 'stopped' && before !== 'stopped') watched.dismissed = false;
-  if (watched.state === 'online' && before !== 'online' && watched.since) toast(t('live.onlineToast', { time: timeOf(watched.since), titles: watched.titles }), false, true);
-  drawBar();
-  drawBanner();
-  // Also on `unknown`: the first build that names its commit may be the one this save started.
-  if (['online', 'stopped'].includes(watched.state) || Date.now() > watched.until) return;
-  watched.timer = setTimeout(checkLive, Math.min(15, 3 * 2 ** watched.tries++) * 1000);
-}
-
-// A save whose build failed stays in view, above the page, until it is online or put away: what
-// stays saved, what the website shows meanwhile, and asking again once the cause is fixed.
-function drawBanner() {
-  const banner = $('#ve-banner');
-  const show = live?.state === 'stopped' && !live.dismissed;
-  banner.hidden = !show;
-  if (!show) { banner.replaceChildren(); return; }
-  banner.replaceChildren(el('span', { className: 've-banner-icon', ariaHidden: 'true' }, '!'),
-    el('p', {}, el('strong', {}, stoppedText()), ' ', live.shows ? t('live.shows', { time: timeOf(live.shows) }) : t('live.showsEarlier')),
-    Object.assign(button(t('live.retry'), null, retryLive, 've-tool'), { title: t('live.retryTitle') }),
-    button(t('live.dismiss'), null, () => { live.dismissed = true; drawBanner(); }, 've-tool'));
-}
-function retryLive() {
-  if (!live) return;
-  clearTimeout(live.timer);
-  Object.assign(live, { state: null, tries: 0, until: Date.now() + LIVE_WATCH, dismissed: false });
-  drawBanner();
-  drawBar();
-  checkLive();
-}
-
-// Not on the window's focus: it returns from the preview's frame on every click there.
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLive(); });
+const conflictOf = (paths) => resolveConflicts(paths, {
+  files, placesOf, confirmDialog, toast,
+  readSaved: async (list) => (await readFiles(list, branch)).map((f, i) => ({ path: list[i], sha: f?.sha, data: f ? JSON.parse(decodeBase64(f.content)) : null })),
+  nameOf: (path, data) => entryTitle(path, data ?? {}) ?? slugOf(path),
+  // Undoing past this would bring back an entry without the other person's changes, unnoticed.
+  take(entries) {
+    syncViews();
+    views.clear();
+    for (const { path, sha, saved, data } of entries) Object.assign(files.get(path), { sha, saved: saved && canon(saved), data });
+    clearHistory();
+    if (!hasCanvas() || dataOf(selection)) refresh(); else open(pageSource());
+    sidebar.draw();
+  },
+});
 
 // Drops every unsaved change after asking (from the list of changes).
 async function discardAll() {
@@ -2132,10 +2182,9 @@ async function discardAll() {
   removed.clear();
   views.clear();
   validatedPaths.clear();
-  undoStack.length = 0;
-  redoStack.length = 0;
+  clearHistory();
   changesOpen = false;
-  if (!hasCanvas() || dataOf(selection) || SHEETS.includes(selection)) refresh(); else open(pageSource());
+  if (!hasCanvas() || dataOf(selection)) refresh(); else open(pageSource());
   toast(t('changes.discarded'));
 }
 
@@ -2156,7 +2205,7 @@ function keepNow() {
   if (!isDirty()) { if (!draftOffered) localStorage.removeItem(DRAFT); return; }
   draftOffered = null;
   const pending = pendingUploads().map(([path, u]) => ({ path, base64: u.base64, size: media[path] ?? {}, ...(u.attached && { attached: true }) }));
-  const draft = collectDraft({ files, changed: changedPaths(), uploads: pending, removed });
+  const draft = { ...collectDraft({ files, changed: changedPaths(), uploads: pending, removed }), revisions: revisions.continued() };
   try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch {
     // Too large for the browser's storage: the texts at least.
     try { localStorage.setItem(DRAFT, JSON.stringify({ ...draft, uploads: [], uploads_dropped: pending.length })); } catch { /* nothing more to keep */ }
@@ -2179,6 +2228,7 @@ async function offerDraft(draft) {
   ].filter(Boolean).join(' '), t('restore'), { other: t('discard'), cancel: t('later') });
   if (choice === 'other') { draftOffered = null; localStorage.removeItem(DRAFT); return; }
   if (!choice) return;
+  revisions.resume(draft.revisions);
   change(() => {
     views.clear();
     applyDraft(draft, files);
@@ -2233,25 +2283,29 @@ document.addEventListener('keydown', (event) => {
   const undoAddition = field?.hasAttribute('data-undo-addition') && !event.shiftKey && event.key.toLowerCase() === 'z';
   shortcuts(event, !!field && !undoAddition);
 });
-document.addEventListener('click', (event) => {
-  if (changesOpen && !event.target.closest?.('.ve-changes, .ve-pill')) { changesOpen = false; drawBar(); }
-});
+function dismissChanges(event) {
+  if (!changesOpen || event.target.closest?.('.ve-changes, .ve-pill')) return;
+  changesOpen = false;
+  drawBar();
+}
+document.addEventListener('click', dismissChanges, true);
+doc.addEventListener('click', dismissChanges, true);
 window.addEventListener('beforeunload', (event) => { if (!signingOut && isDirty()) event.preventDefault(); });
 document.addEventListener('werft:reload', (event) => { if (saving || isDirty()) event.preventDefault(); });
 $('#ve-stage').addEventListener('click', (event) => { if (event.target.id === 've-stage') { selected = null; paint(); } });
 
-// ---- Sidebar: a drawer beside the entry ("Seiten"), the first screen on a phone ----
+// ---- Sidebar (sidebar.js): a drawer beside the entry ("Menü"), the first screen on a phone ----
 function setSide(next) {
   sideOpen = next && !isPhone();
   changesOpen = false;
   layout();
   drawBar();
-  if (sideOpen) ($('#ve-pages button[aria-current="page"]') ?? searchBox).focus({ preventScroll: true });
+  if (sideOpen) sidebar.focus();
   else $('.ve-side-toggle')?.focus();
 }
 $('#ve-side').addEventListener('keydown', (event) => {
   if (!sideOpen || event.key !== 'Tab') return;
-  const first = $('#ve-languages:not([hidden]) button') ?? searchBox;
+  const first = $('#ve-side-close');
   const last = $('#ve-side .ve-signout');
   if (event.target !== (event.shiftKey ? first : last)) return;
   event.preventDefault();
@@ -2259,10 +2313,12 @@ $('#ve-side').addEventListener('keydown', (event) => {
 });
 // Strg K: the search in the sidebar.
 function searchFor() {
+  changesOpen = false;
   if (isPhone()) { phoneScreen = 'list'; layout(); drawBar(); } else if (!sideOpen) setSide(true);
-  searchBox.focus();
-  searchBox.select();
+  sidebar.search();
 }
+$('#ve-side-close').addEventListener('click', () => setSide(false));
+$('.ve-search').prepend(icon('search'));
 $('#ve-scrim').addEventListener('click', () => setSide(false));
 
 function openPage(slug) {
@@ -2270,22 +2326,26 @@ function openPage(slug) {
 }
 
 // Opens a source (page:<slug>, post.<type>:<slug>, pattern:<slug>, form:<slug>, settings, menus,
-// redirects) or `media` / `submissions` / `users` / `deleted` / `account`, and closes the sidebar.
+// redirects) or a tool, and closes the sidebar.
 function open(source) {
   const [kind, slug] = source.split(':');
   // Chosen from the sidebar or the list: the keyboard goes on in the panel.
   const fromList = sideOpen || (isPhone() && phoneScreen === 'list');
-  clearSearch();
+  sidebar.clearSearch();
+  changesOpen = false;
   if (kind === 'page') current = slug;
   selection = source;
+  pane = 'content';
+  paneScroll = { content: 0, settings: 0 };
+  if (moduleOf(source).kind === 'collection') sidebar.expand(kind);
   selected = null;
-  if (isPhone()) { phoneScreen = 'edit'; showPreview = false; }
+  if (isPhone()) phoneScreen = 'edit';
   sideOpen = false;
   closePanel();
   win.scrollTo(0, 0);
   draw();
   drawForm();
-  if (source === 'submissions') seeSubmissions();
+  if (kind === 'submissions') seeSubmissions();
   if (fromList) {
     const heading = $('#ve-form h1');
     if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
@@ -2297,21 +2357,21 @@ function layout() {
   const app = $('#ve-app');
   app.dataset.phone = phoneScreen;
   app.dataset.canvas = String(hasCanvas());
-  app.dataset.tab = showPreview && hasCanvas() ? 'preview' : 'content';
+  app.dataset.tab = pane === 'preview' ? 'preview' : 'content';
   app.dataset.side = sideOpen ? 'open' : 'closed';
   $('#ve-side').inert = !isPhone() && !sideOpen;
-  $('#ve-body').inert = sideOpen;
+  $('#ve-main').inert = sideOpen;
   $('#ve-scrim').hidden = !sideOpen;
   history.replaceState(null, '', `#${encodeURIComponent(selection)}${isDefault() ? '' : `/${lang}`}`);
 }
 phoneQuery.addEventListener('change', () => {
-  showPreview = false;
+  if (pane === 'preview') pane = 'content';
   sideOpen = false;
   if (isPhone()) closePanel();
   applyMode();
   layout();
   drawBar();
-  drawPages();
+  sidebar.draw();
 });
 
 // The first visit: three steps above the content, until "Verstanden" (remembered in this browser).
@@ -2321,10 +2381,14 @@ function firstRunCard() {
   // On a phone and where no text of the page can be edited in place (the role, the entry), the
   // steps go through the panel.
   const inPlace = inlineOn() && [...(model?.fields.values() ?? [])].some((entries) => entries.some((e) => e.el?.isContentEditable));
-  const steps = isPhone() ? [t('firstRun.clickPhone'), t('firstRun.changePhone')] : inPlace ? [t('firstRun.click'), t('firstRun.change')] : [t('firstRun.clickPanel'), t('firstRun.change')];
+  const steps = [
+    inPlace ? t('firstRun.click') : t('firstRun.clickPanel'),
+    isPhone() ? t('firstRun.changePhone') : t('firstRun.change'),
+    t('firstRun.save'),
+  ];
   const card = el('section', { className: 've-card ve-firstrun', ariaLabel: t('firstRun.title') },
     el('h2', {}, t('firstRun.title')),
-    el('ol', {}, ...[...steps, t('firstRun.save')].map((step) => el('li', {}, step))));
+    el('ol', {}, ...steps.map((step) => el('li', {}, step))));
   card.append(button(t('firstRun.ok'), null, () => {
     try { localStorage.setItem(firstRunKey, '1'); } catch { /* shown again next time */ }
     card.remove();
@@ -2336,215 +2400,59 @@ let formHandle = null;
 let formShows = null;
 function drawForm() {
   const main = $('#ve-form');
-  const scroll = formShows === selection ? main.scrollTop : 0;
-  const pages = { media: mediaView, submissions: submissionsView, users: usersView, deleted: deletedView, account: accountView };
-  const show = Object.hasOwn(pages, selection) ? pages[selection] : formView;
-  formHandle = show(app, main);
-  if (hasCanvas() && canEditEntry(selection) && !firstRunSeen()) main.querySelector('.ve-form-head')?.after(firstRunCard());
+  const again = formShows === selection;
+  if (again && pane !== 'preview') paneScroll[pane] = main.scrollTop;
+  const module = moduleOf(selection);
+  const entry = module.kind === 'tool' ? contextOf(selection) : null;
+  formHandle?.dispose?.();
+  formHandle = (module.render ?? formView)(app, main, { entry });
+  if (entry) main.querySelector('.ve-form-head').after(contextBar(module, entry));
+  formHandle?.showPane?.(pane);
+  drawTabs();
+  drawNote();
+  if (formHandle?.split && !firstRunSeen()) main.querySelector('.ve-form-head').after(firstRunCard());
   markForm(main, panelMarks);
-  main.scrollTop = scroll;
   formShows = selection;
   layout();
+  if (pane !== 'preview') main.scrollTop = paneScroll[pane];
 }
 
-// Submissions that came in since this browser last showed them, counted on "Einsendungen".
+// The note about changes kept for later, on its own once they are loaded, so nobody is interrupted.
+function drawNote() {
+  $('#ve-form .ve-revision')?.remove();
+  const note = moduleOf(selection).kind === 'collection' && revisions.card(selection);
+  if (note) $('#ve-form .ve-form-head')?.after(note);
+}
+
+// A tool opened from an entry says which one it shows, and leads back to it and to the whole tool.
+function contextBar(module, entry) {
+  const { kind, title } = describe(entry);
+  return el('div', { className: 've-context', role: 'group', ariaLabel: t('context.label') },
+    button(t('context.back', { kind, title }), null, () => open(entry), 've-tool'),
+    module.showAll && button(module.showAll, null, () => open(module.id), 've-link'));
+}
+
+// Submissions that came in since this browser last showed them, counted on "Einsendungen". A form's
+// own are seen where only that form's are shown.
 const seenKey = `werft.submissionsSeen:${base}:${me.email.toLowerCase()}`;
-let unread = 0;
+let inbox = null; // null: not read yet, false: it could not be read
+let seenNow = null; // for a browser that keeps nothing
+function seenSubmissions() {
+  try { return readSeen(localStorage.getItem(seenKey)); } catch { return seenNow ?? readSeen(null); }
+}
 function seeSubmissions() {
-  try { localStorage.setItem(seenKey, new Date().toISOString()); } catch { /* counted again next time */ }
-  unread = 0;
-  drawPages();
+  seenNow = markSeen(seenSubmissions(), contextOf(selection)?.split(':')[1] ?? null);
+  try { localStorage.setItem(seenKey, JSON.stringify(seenNow)); } catch { /* counted again next time */ }
+  sidebar.draw();
 }
-async function countSubmissions() {
-  if (!can('content') || !slugsIn('forms').length) return;
-  let seen = null;
-  try { seen = localStorage.getItem(seenKey); } catch { /* all count as new */ }
-  try { unread = selection === 'submissions' ? 0 : newSince((await api('/submissions')).forms, seen); } catch { unread = 0; }
-  drawPages();
-}
-
-const postsOpen = new Set(); // the post types whose list is open in the sidebar
-let moreOpen = false;
-function drawPages() {
-  const list = $('#ve-pages');
-  const shown = selection;
-  const changed = new Set(changedPaths());
-  const order = (a, b) => (b.slug === 'index') - (a.slug === 'index') || String(a.data.title ?? a.slug).localeCompare(String(b.data.title ?? b.slug), locale());
-  // The home page first, then the pages in a menu in the menu's order, then the others.
-  const names = navNames(lang);
-  const menuRank = (slug) => names.get(slug)?.rank ?? Infinity;
-  const pageOrder = (a, b) => (b.slug === 'index') - (a.slug === 'index') || (menuRank(a.slug) > menuRank(b.slug)) - (menuRank(a.slug) < menuRank(b.slug)) || order(a, b);
-  const pages = slugsIn('pages').map((slug) => ({ slug, data: files.get(fileOf(`page:${slug}`)).data })).sort(pageOrder);
-  // Pages below their parent page, in the same order there, indented.
-  const listed = new Set(pages.map((p) => p.slug));
-  const addresses = siteAddresses({ site, theme, content: content(), preview: true });
-  const parentsOf = (slug) => addresses.ancestors(slug).filter((s) => listed.has(s));
-  const rank = new Map(pages.map((p, i) => [p.slug, i]));
-  const place = (slug) => [...parentsOf(slug), slug].map((s) => rank.get(s));
-  pages.sort((a, b) => {
-    const [x, y] = [place(a.slug), place(b.slug)];
-    const i = x.findIndex((n, j) => n !== y[j]);
-    return i < 0 || i >= y.length ? x.length - y.length : x[i] - y[i];
-  });
-  // The second line names only what is worth noticing: the home page, a status other than published.
-  const note = (...parts) => parts.filter(Boolean).join(' · ');
-  const unusual = (data) => (statusOf(data) === statusName('published') ? '' : statusOf(data));
-  // extra: a status or a count beside the title.
-  const item = (source, label, sub, extra = null) => {
-    const isCurrent = source === shown;
-    const row = el('li', { className: isCurrent ? 've-current' : '' });
-    const openButton = button('', null, () => open(source), 've-page');
-    const edited = /:/.test(source) && changed.has(fileOf(source));
-    openButton.append(el('span', { className: 've-page-title' }, el('span', {}, label), extra));
-    if (sub || edited) openButton.append(el('small', {}, sub, edited ? el('b', { className: 've-edited' }, `${sub ? ' · ' : ''}${t('changed')}`) : null));
-    if (isCurrent) openButton.setAttribute('aria-current', 'page');
-    row.append(openButton);
-    return row;
-  };
-  const tag = (data) => { const text = unusual(data); return text ? el('span', { className: `ve-tag ve-tag-${isScheduled(data) ? 'scheduled' : data.status ?? 'published'}` }, text) : null; };
-  const group = (title, ...children) => el('section', { className: 've-group' }, el('h2', {}, title), ...children);
-  const folded = (title, isOpen, onToggle, ...children) => {
-    const details = el('details', { className: 've-group ve-folded', open: isOpen }, el('summary', {}, title), ...children);
-    details.addEventListener('toggle', () => onToggle(details.open));
-    return details;
-  };
-  // While something is typed into the search, the sidebar lists what matches.
-  if (query) {
-    found = search(searchable(), query);
-    list.replaceChildren(group(t('search.results', { count: found.length }), found.length
-      ? el('ul', { className: 've-results' }, ...found.map((r) => item(r.source, r.title, `${r.kindName}${r.snippet ? ` · ${r.snippet}` : ''}`)))
-      : el('p', { className: 've-hint' }, t('search.none'))));
-    drawLanguages();
-    return;
-  }
-  const sections = [];
-  // The languages a page is missing in, worth noticing.
-  const missing = (slug) => {
-    const without = languages.filter((l) => l !== lang && !slugsIn('pages', l).includes(slug)).map(languageName);
-    return without.length ? t('page.missingIn', { languages: without.join(', ') }) : '';
-  };
-  if (can('content')) {
-    sections.push(group(t('pages'), el('ul', {}, ...pages.map(({ slug, data }) => {
-      // Named as the navigation names it, with the full title as a tooltip.
-      const label = names.get(slug)?.label ?? data.title ?? slug;
-      const row = item(`page:${slug}`, label, note(slug === 'index' && t('page.home'), missing(slug)), tag(data));
-      if (data.title && data.title !== label) row.firstChild.title = data.title;
-      if (parentsOf(slug).length) row.style.paddingInlineStart = `${parentsOf(slug).length * 16}px`;
-      return row;
-    })),
-    button(t('page.new'), null, newPage, 've-tool ve-wide')));
-    // Pages of other languages this one lacks, offered as a copy to translate.
-    const untranslatedPages = [...new Set(languages.filter((l) => l !== lang).flatMap((l) => slugsIn('pages', l)))].filter((slug) => !slugsIn('pages').includes(slug))
-      .map((slug) => ({ slug, data: { title: titleOf('pages', slug) } })).sort(order);
-    if (untranslatedPages.length) {
-      sections.push(group(t('untranslated'), el('p', { className: 've-hint' }, t('untranslated.hint', { language: languageName(lang) })),
-        el('ul', {}, ...untranslatedPages.map(({ slug, data }) => {
-          const row = item(`page:${slug}`, data.title, slug === 'index' ? t('page.home') : '');
-          row.append(button(t('translate'), t('translate.title', { title: data.title, language: languageName(lang) }), () => translate(slug), 've-tool'));
-          return row;
-        }))));
-    }
-  }
-  for (const postType of can('post') ? postTypes : []) {
-    const kind = postKind(postType.name);
-    const date = postType.date ?? 'publish_date';
-    const posts = slugsIn(postType.name).map((slug) => ({ slug, data: files.get(fileOf(`${kind}:${slug}`)).data }))
-      .sort((a, b) => String(b.data[date] ?? '').localeCompare(String(a.data[date] ?? '')));
-    const when = (data) => (data[date] ? new Date(data[date]).toLocaleDateString(intlLocale()) : '');
-    // A language without posts of its own shows the default language's; its first own post ends that.
-    const shared = !isDefault() && languageOf(`${kind}:`) !== lang;
-    // Own posts of the language that are not public yet: the site still shows the default ones.
-    const waiting = !isDefault() && !shared && !posts.some(({ data }) => isPublic(data));
-    // Starting own posts changes what the public site shows, so it is for roles that may publish.
-    const mayPublish = (me.statuses ?? []).includes('published');
-    sections.push(folded(`${postType.label} (${posts.length})`, postsOpen.has(postType.name) || shown.startsWith(`${kind}:`), (o) => { if (o) postsOpen.add(postType.name); else postsOpen.delete(postType.name); },
-      shared && el('p', { className: 've-hint' }, t('posts.shared', { label: postType.label, language: languageName(lang), defaultLanguage: languageName(defaultLang) })),
-      waiting && el('p', { className: 've-hint' }, t('posts.waiting', { label: postType.label, language: languageName(lang), defaultLanguage: languageName(defaultLang) })),
-      button(shared ? t('posts.newShared', { kind: postType.singular ?? t('post') }) : t('posts.new', { kind: postType.singular ?? t('post') }), null, () => newPost({ type: postType.name }), 've-tool ve-wide'),
-      shared && mayPublish && button(t('posts.startOwn', { label: postType.label, language: languageName(lang) }), null, () => newPost({ own: true, type: postType.name }), 've-tool ve-wide'),
-      el('ul', {}, ...posts.map(({ slug, data }) => item(`${kind}:${slug}`, data.title ?? slug, when(data), tag(data))))));
-  }
-  const siteList = el('ul', {});
-  if (settingsFile('site')) siteList.append(item('settings', t('settings'), t('settings.sub')));
-  if (settingsFile('menus')) siteList.append(item('menus', t('menus'), t('menus.sub')));
-  if (can('media')) siteList.append(item('media', t('images'), t('images.count', { count: mediaFiles().length })));
-  if (can('content') && slugsIn('forms').length) {
-    siteList.append(item('submissions', t('submissions'), t('submissions.sub'), unread ? el('span', { className: 've-count', title: t('submissions.new', { count: unread }) }, String(unread)) : null));
-  }
-  if (me.role === 'administrator') siteList.append(item('users', t('users'), t('users.sub')));
-  if (siteList.children.length) sections.push(group(t('site'), siteList));
-  const more = [];
-  if (can('content')) {
-    more.push(el('h3', {}, t('patterns')), el('p', { className: 've-hint' }, t('patterns.hint')),
-      el('ul', {}, ...slugsIn('patterns').map((slug) => item(`pattern:${slug}`, titleOf('patterns', slug), note(untranslated(`pattern:${slug}`) ? t('pattern.untranslated') : t('pattern'), isPatternExpired(slug) && t('status.expired'))))),
-      button(t('pattern.new'), null, () => newEntry('pattern'), 've-tool ve-wide'));
-    if (collection('forms')) {
-      more.push(el('h3', {}, t('forms')), el('ul', {}, ...slugsIn('forms').map((slug) => item(`form:${slug}`, titleOf('forms', slug), untranslated(`form:${slug}`) ? t('form.untranslated') : t('form')))),
-        button(t('form.new'), null, () => newEntry('form'), 've-tool ve-wide'));
-    }
-    // The terms of each taxonomy (categories, tags, …) that posts are given.
-    for (const taxonomy of taxonomies) {
-      const kind = `term.${taxonomy.name}`;
-      more.push(el('h3', {}, taxonomy.label), el('ul', {}, ...slugsIn(taxonomy.name).map((slug) => item(`${kind}:${slug}`, titleOf(taxonomy.name, slug), untranslated(`${kind}:${slug}`) ? t('term.untranslated', { kind: taxonomy.singular ?? t('term') }) : taxonomy.singular ?? t('term')))),
-        button(t('posts.new', { kind: taxonomy.singular ?? t('term') }), null, () => newEntry(kind), 've-tool ve-wide'));
-    }
-  }
-  if (can('structure')) more.push(el('h3', {}, t('redirects')), el('ul', {}, item('redirects', t('redirects'), t('redirects.sub'))));
-  if (can('content')) more.push(el('h3', {}, t('deleted')), el('ul', {}, item('deleted', t('deleted'), t('deleted.sub'))));
-  if (more.length) sections.push(folded(t('more'), moreOpen || /^(pattern|form:|term\.|redirects|deleted)/.test(shown), (o) => { moreOpen = o; }, ...more));
-  list.replaceChildren(...sections);
-  // The account at the bottom, for every role.
-  const account = item('account', t('account'), me.name || me.email);
-  $('#ve-side-foot').replaceChildren(el('ul', {}, account), button(t('signOut'), null, () => app.signOut(), 've-link ve-signout'));
-  drawLanguages();
-}
-
-// ---- Search in the sidebar ----
-// Titles and texts of what the user may edit, in the language being edited, and image names.
-let query = '';
-let found = [];
-function searchable() {
-  const out = [];
-  const add = (kind, folder) => {
-    for (const slug of slugsIn(folder)) {
-      const source = `${kind}:${slug}`;
-      // A pattern or form not translated yet shows the default language's.
-      const data = files.get(fileOf(source))?.data ?? files.get(fileOf(source, defaultLang))?.data;
-      if (data) out.push({ source, title: data.title ?? slug, kindName: kindName(kind), texts: textsOf(data) });
-    }
-  };
-  if (can('content')) add('page', 'pages');
-  if (can('post')) for (const type of postTypes) add(postKind(type.name), type.name);
-  if (can('content')) { add('pattern', 'patterns'); if (collection('forms')) add('form', 'forms'); for (const tax of taxonomies) add(`term.${tax.name}`, tax.name); }
-  if (can('media')) for (const path of mediaFiles()) out.push({ source: 'media', title: path.split('/').pop(), kindName: isImage(path) ? t('image') : t('file'), texts: [] });
-  return out;
-}
-const searchBox = $('#ve-search');
-function clearSearch() {
-  searchBox.value = query = '';
-  found = [];
-}
-searchBox.addEventListener('input', () => { query = searchBox.value.trim(); drawPages(); });
-searchBox.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && searchBox.value) {
-    event.preventDefault();
-    event.stopPropagation();
-    clearSearch();
-    drawPages();
-  }
-  if (event.key === 'Enter' && found.length) { event.preventDefault(); open(found[0].source); }
-});
-
-// The language switch at the top of the sidebar, for a site in several languages.
-function drawLanguages() {
-  const box = $('#ve-languages');
-  box.hidden = languages.length < 2;
-  box.querySelector('.ve-seg').replaceChildren(...languages.map((l) => {
-    const b = el('button', { type: 'button' }, languageName(l));
-    b.setAttribute('aria-pressed', String(l === lang));
-    b.addEventListener('click', () => switchLanguage(l));
-    return b;
-  }));
+async function loadInbox() {
+  if (!can('content')) return;
+  const tools = () => toolsFor(modules, selection).length;
+  const before = tools();
+  try { inbox = (await api('/submissions')).forms; } catch { inbox = false; }
+  sidebar.draw();
+  // An open form whose submissions turned up now offers them.
+  if (tools() !== before) drawForm();
 }
 
 // Edits another language: the same page, or what else is open, in that language where it exists.
@@ -2645,6 +2553,8 @@ async function renamePage(slug) {
   const below = (s) => before.ancestors(s).includes(slug);
   const parents = slugsIn('pages').filter((s) => !['index', '404', slug].includes(s) && !below(s))
     .map((s) => ({ value: s, label: `${titleOf('pages', s)} (${pageAddress(s, lang, before)})` })).sort((a, b) => a.label.localeCompare(b.label, locale()));
+  // Changes kept for later belong to an address; at the new one nobody would find them.
+  if ((languages.length ? languages : [lang]).some((l) => revisions.of(`page:${slug}`, l))) { toast(t('revision.moveFirst'), true); return; }
   const answer = await promptDialog(t('address.change'), t('address.new'), slug, {
     yes: t('change'),
     hint: `${t('address.hint')}${languages.length ? ` ${t('address.allLanguages')}` : ''}`,
@@ -2802,7 +2712,7 @@ async function newPost({ own = false, type = postTypes[0].name } = {}) {
 // compared in order (admin/deleted.js). Each commit's files are read once per visit.
 const historyTrees = new Map(); // commit sha → [{ path, sha }]
 const entryAt = (path) => entryOf(path, { contentDir, languages, folders: FOLDERS });
-const kindName = (kind) => ({ page: t('page'), pattern: t('pattern'), form: t('form') })[kind] ?? typeOfKind(kind)?.singular ?? taxonomyOfKind(kind)?.singular ?? t('post');
+const kindName = (kind) => modules.get(kind).singular;
 // limit: how many of the latest commits that changed the content are searched (the gateway gives
 // at most 100). Returns { entries, searched, more }.
 async function findDeleted(limit) {
@@ -2927,7 +2837,7 @@ function replaceFile(from, to) {
     });
     for (const [p, data] of result.changed) files.get(p).data = data;
     left = result.left;
-    if (!left && (!uploads.get(from) || uploads.get(from).saved)) removed.add(from);
+    if (!left && onSite(from, mediaState)) removed.add(from);
   });
   return left ? usesOf(from) : [];
 }
@@ -2941,8 +2851,10 @@ async function removeFile(path) {
 // What the form view, the image library and the user list use of the editor.
 const app = {
   site, theme, me, can, schema, branch, REPO, api, el, button,
+  get modules() { return modules; },
   get selection() { return selection; },
-  dataOf, describe, topFields, schemaAt, statusOf, sharedNote, fileOf, showErrorsFor, isPhone,
+  get lang() { return lang; },
+  dataOf, describe, topFields, schemaAt, sharedNote, fileOf, showErrorsFor, selectPane,
   savedText: (source) => files.get(fileOf(source))?.saved ?? null,
   // The file's content as it will be saved (for a language's settings: what differs).
   fileData: (source) => { syncViews(); return files.get(fileOf(source))?.data ?? null; },
@@ -2952,7 +2864,7 @@ const app = {
   snapshot, pushUndo: (snap) => { undoStack.push(snap); if (undoStack.length > 100) undoStack.shift(); redoStack.length = 0; },
   // After a change in a form: the top bar at once, the page as soon as typing pauses.
   changed() { drawBar(); drawRibbon(); clearTimeout(drawSoon); drawSoon = setTimeout(draw, 150); },
-  change, open, removeEntry, confirmDialog, toast, formContext, undo, canEditEntry,
+  change, open, removeEntry, slugsIn, confirmDialog, toast, formContext, undo, canEditEntry,
   // A section opened in the panel is selected on the page and brought into view.
   showSection(index) {
     if (!structureOn()) return;
@@ -2972,7 +2884,7 @@ const app = {
   mayDeleteMedia: ['administrator', 'editor'].includes(me.role),
   isUnsaved: (path) => uploads.has(path) && !uploads.get(path).saved,
   // The texts in the user's language (Mein Konto), drawn again.
-  useLocale: () => { useLocale(me); refresh(); },
+  useLocale: () => { useLocale(me); modules = buildModules(); refresh(); },
   // Ends this session ({ everywhere: true }: all of the user's) and leaves for the sign-in page; on
   // a failure it says so and stays.
   signOut: async (options) => {
@@ -2984,11 +2896,38 @@ const app = {
   },
 };
 
+const live = liveWatch({ api, toast, el, button, banner: $('#ve-banner'), onChange: () => drawBar() });
+const revisions = createRevisions({
+  api, el, button, files, fileOf, changedPaths, confirmDialog, toast, change, placesOf, conflict: conflictOf,
+  canEdit: canEditEntry, drawBar,
+  uploadsIn: (path) => pendingUploads().filter(([image]) => entriesWith(image).some(([p]) => p === path)),
+  // A kept version is shown on any device, so its images go into the library now.
+  async saveUploads(list) {
+    await api(`${REPO}/contents`, { method: 'POST', body: { branch, message: `Hochgeladen: ${list.map(([path]) => path.split('/').pop()).join(', ')}`,
+      files: list.map(([path, u]) => ({ operation: 'create', path, content: u.base64 })) } });
+    for (const [, u] of list) u.saved = true;
+  },
+  // The entry as visitors see it; earlier steps would bring the kept changes back as new ones.
+  backToSaved(path) { files.get(path).data = JSON.parse(files.get(path).saved); clearHistory(); },
+  compare(source, data) {
+    const before = dataOf(source);
+    const { kind, title } = describe(source);
+    showCompare($('#ve-compare'), { text: `${kind} „${title}“`, changes: describeChanges(entryChanges(before, data), { fields: (root) => topFields(source, root), before, after: data }) },
+      { lead: t('revision.compareLead'), mediaURL, onClose: () => $('.ve-revision .ve-tool')?.focus() });
+  },
+  redraw() { refresh(); drawBar(); sidebar.draw(); },
+  loaded() { drawNote(); drawBar(); sidebar.draw(); },
+});
+const sidebar = createSidebar(Object.assign(Object.create(app), {
+  languages, defaultLang, files, titleOf, changedPaths, navNames, content, languageOf, isDefault, newPost, untranslated, isPatternExpired,
+  switchLanguage, revisionOf: revisions.of,
+}));
+
 // "Hilfe": a drawer beside the work, with the site's contact person and the short guides.
 function toggleHelp() {
   const dialog = $('#ve-help');
   if (dialog.open) { closeHelp(); return; }
-  const { contact, guide } = helpContent(site, theme);
+  const { contact, guide } = helpContent(site, theme, modules);
   $('#ve-help-contact').hidden = !contact.length;
   $('#ve-help-contact ul').replaceChildren(...contact.map(({ label, href }) =>
     el('li', {}, href ? el('a', { href }, label) : label)));
@@ -3011,8 +2950,11 @@ function closeHelp() {
 $('#ve-help-close').addEventListener('click', closeHelp);
 $('#ve-app').hidden = false;
 function validEntry(source, language) {
-  if (SHEETS.includes(source)) return true;
+  if (modules.has(source)) return modules.get(source).kind !== 'collection';
   if (!source) return false;
+  // A tool with the entry it was opened from.
+  const entry = contextOf(source);
+  if (entry) return !!moduleOf(source)?.relatedTo?.includes(entry.split(':')[0]) && validEntry(entry, language);
   const [kind, slug] = source.split(':');
   if (!slug || !Object.hasOwn(FOLDERS, kind)) return false;
   return slugsIn(FOLDERS[kind], language).includes(slug)
@@ -3057,6 +2999,7 @@ phoneScreen = startScreen;
 layout();
 drawBar();
 if (draftOffered) offerDraft(draftOffered);
-countSubmissions();
+loadInbox();
+revisions.load();
 // Publishes due scheduled entries; administrators learn when the host cannot (e.g. a missing permission).
 api('/tick').catch((e) => { if (e.status === 502 && me.role === 'administrator') toast(e.message, true); });

@@ -2,7 +2,7 @@ import { t } from './i18n.js';
 
 const text = (value) => typeof value === 'string' ? value.trim() : '';
 
-export function helpContent(site, theme) {
+export function helpContent(site, theme, modules) {
   const { name, email, phone, url, hours } = site.support ?? {};
   const website = text(url);
   const contact = [
@@ -14,12 +14,12 @@ export function helpContent(site, theme) {
   ].filter(({ label }) => label);
   const guide = [
     { title: t('help.editText'), text: t('help.editText.steps') },
-    { title: t('help.addPage'), text: t('help.addPage.steps') },
-    { title: t('help.addPost'), text: t('help.addPost.steps') },
-    { title: t('help.changeImage'), text: t('help.changeImage.steps') },
+    (!modules || modules.get('page').available) && { title: t('help.addPage'), text: t('help.addPage.steps') },
+    (!modules || [...modules.values()].some((m) => m.post && m.available)) && { title: t('help.addPost'), text: t('help.addPost.steps') },
+    (!modules || modules.get('media').available) && { title: t('help.changeImage'), text: t('help.changeImage.steps') },
     { title: t('undo'), text: t('help.undo.steps') },
     { title: t('versions'), text: t('help.versions.steps') },
-  ];
+  ].filter(Boolean);
   for (const entry of Array.isArray(theme.help) ? theme.help : []) {
     const title = text(entry?.title);
     const body = text(entry?.text);

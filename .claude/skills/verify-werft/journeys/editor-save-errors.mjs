@@ -25,10 +25,15 @@ try {
     await save(page);
     await status('Jemand anderes hat die Seite geändert. Laden Sie die Seite neu. Ihre Änderungen bleiben als Entwurf erhalten.');
     assert.ok(j.failed.some((response) => response.startsWith('409 POST')));
+    const conflict = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Jemand anderes hat auch gespeichert' }) });
+    await conflict.getByRole('button', { name: 'Später', exact: true }).click({ timeout: 5000 });
+    await conflict.waitFor({ state: 'hidden' });
+    assert.equal(await title(page).inputValue(), 'Mein Entwurf');
     await page.reload();
     const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Nicht gespeicherte Änderungen' }) });
     await dialog.getByRole('button', { name: 'Wiederherstellen', exact: true }).click({ timeout: 5000 });
-    await page.getByRole('main').getByRole('heading', { name: 'Mein Entwurf', exact: true }).waitFor({ timeout: 5000 });
+    await dialog.waitFor({ state: 'hidden' });
+    await status('Änderungen wiederhergestellt. Prüfen Sie sie und klicken Sie dann auf „Speichern“.');
     assert.equal(await title(page).inputValue(), 'Mein Entwurf');
   });
   await j.step('a lost connection gets a German message', async (page) => {

@@ -15,7 +15,8 @@ import { mailFromEnv } from '../gateway/mail.js';
 import { smtpFromEnv } from '../gateway/mail-smtp.js';
 import { devReload } from './dev.js';
 
-const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', xml: 'application/xml', woff2: 'font/woff2', map: 'application/json', webmanifest: 'application/manifest+json' };
+const FONTS = { woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf' };
+const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', xml: 'application/xml', ...FONTS, map: 'application/json', webmanifest: 'application/manifest+json' };
 
 // The request's path and query on the listening origin; throws on a malformed request target.
 function requestURL(req, origin) {
@@ -49,7 +50,7 @@ async function send(res, response) {
 // Whether `file` lies inside `dir` (a prefix test would also accept a sibling such as _site-old).
 const inside = (dir, file) => { const rel = path.relative(dir, file); return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`); };
 
-async function serveFile(res, outDir, pathname, status = 200, inject) {
+async function serveFile(res, outDir, pathname, status = 200, inject, again = true) {
   let file = path.join(outDir, decodeURIComponent(pathname));
   if (!inside(outDir, file)) return false;
   try {
@@ -61,11 +62,16 @@ async function serveFile(res, outDir, pathname, status = 200, inject) {
     }
     const ext = path.extname(file).slice(1).toLowerCase();
     const data = await fs.readFile(file);
-    res.writeHead(status, { 'content-type': mediaType(file) ?? TYPES[ext] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    res.writeHead(status, { 'content-type': mediaType(file) ?? TYPES[ext] ?? 'application/octet-stream', 'cache-control': 'no-cache',
+      // Preview links and the editor's thumbnails run in a sandbox without an origin, and a browser
+      // loads fonts only with CORS. The site's fonts are public files; Cloudflare Pages sends this too.
+      ...(Object.hasOwn(FONTS, ext) && { 'access-control-allow-origin': '*' }) });
     res.end(inject && ext === 'html' ? inject(file, data.toString()) : data);
     return true;
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+    // The file may be missing only because a build was just replacing the site (buildToDisk). It does
+    // that without a pause, so it is done by now: look once more.
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return again && serveFile(res, outDir, pathname, status, inject, false);
     throw error;
   }
 }
@@ -134,13 +140,11 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
     })();
     return building;
   }
-  if (live) live.watch();
   await rebuild('start');
   starting = false;
-  if (unsafeOutput) {
-    if (live) live.close();
-    throw unsafeOutput;
-  }
+  if (unsafeOutput) throw unsafeOutput;
+  // The first import tells the watcher which output folders to leave out.
+  if (live) live.watch();
 
   const liveBuild = async () => {
     try { return JSON.parse(await fs.readFile(path.join(outDir, render.site.base ?? '', '_werft/build.json'), 'utf8')); } catch { return null; }
@@ -209,7 +213,14 @@ export async function serve({ dir = '.', port = 8787, host = '127.0.0.1', secret
         return res.end();
       }
       const inject = live ? live.injector(render.site.admin === false ? null : path.join(outDir, render.site.admin ?? 'admin')) : undefined;
+      const pending = building;
       if (await serveFile(res, outDir, url.pathname, 200, inject)) return;
+      // The editor can request a newly uploaded image as soon as the save commits,
+      // before the build containing that image has replaced the previous site.
+      if (pending && mediaType(url.pathname)) {
+        await pending;
+        if (await serveFile(res, outDir, url.pathname, 200, inject)) return;
+      }
       if (await serveNotFound(res, outDir, url.pathname, inject)) return;
       const ext = path.extname(url.pathname).toLowerCase();
       if (live && live.failed && (!ext || ext === '.html')) {

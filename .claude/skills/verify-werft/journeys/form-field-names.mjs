@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { journey, sidebar } from './lib.mjs';
+import { journey, collection } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'form-field-names');
 try {
   await j.signIn();
   await j.step('duplicate names stay marked after leaving the field', async (page) => {
-    const nav = await sidebar(page);
-    await nav.getByText('Weitere Inhalte', { exact: true }).click();
+    const nav = await collection(page, 'Formulare');
     await nav.getByRole('button', { name: /^Feldnamen prüfen/ }).click();
     const row = page.locator('details.ve-list-item').filter({ hasText: 'Zweites Feld' });
     if (await row.getAttribute('open') === null) await row.locator('summary').click();

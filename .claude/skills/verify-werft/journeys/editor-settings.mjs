@@ -55,6 +55,7 @@ try {
     expect(await form().getByLabel('Statistik-Code').count() === 0, 'the tracking code should be hidden from editors');
     expect(await form().getByLabel('Name der Website').count() === 0, 'werft’s own settings should be hidden from editors');
     expect(await (await sidebar()).getByRole('button', { name: /^Benutzer/ }).count() === 0, 'editors should not see users');
+    await page.keyboard.press('Escape');
     await form().getByLabel('Telefon').fill(phone);
     await save(page);
     expect(j.git('log', '-1', '--format=%ae').trim() === j.run.editor.email, 'the save should be the editor’s commit');

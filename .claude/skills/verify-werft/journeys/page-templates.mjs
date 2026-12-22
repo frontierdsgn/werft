@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { journey, expect, sidebar } from './lib.mjs';
+import { journey, expect, sidebar, pane } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'page-templates');
 const themeFile = path.join(j.run.site, 'theme/index.js');
@@ -75,6 +75,7 @@ export default theme;
     await dialog.getByLabel('Titel').fill(title);
     await dialog.getByRole('button', { name: 'Anlegen' }).click();
     const fixed = page.getByRole('group', { name: 'Abschnitte' }).locator('details').filter({ hasText: 'Fester Abschnitt' });
+    await fixed.first().waitFor(wait);
     expect(await fixed.count() === 2, 'both fixed sections should be marked');
     await fixed.first().locator('summary').click();
     // A section's move, duplicate and remove sit in its ⋯ menu; a fixed section has none.
@@ -105,7 +106,9 @@ export default theme;
     // A click selects the section (and edits its heading in place); Escape ends the text, the section stays selected.
     await frame.getByRole('heading', { name: 'Eigener Kopfbereich' }).click();
     await page.keyboard.press('Escape');
-    await frame.locator('#ve-overlay').getByText('Kopfbereich · Fester Abschnitt', { exact: true }).waitFor(wait);
+    // The section is too low for its name on the page; the panel marks it as selected and names it.
+    const marked = page.getByRole('group', { name: 'Abschnitte' }).locator('details.ve-selected');
+    await marked.locator('summary').filter({ hasText: 'Eigener Kopfbereich' }).getByText('Fester Abschnitt', { exact: true }).waitFor(wait);
     const tools = frame.locator('#ve-overlay .ve-section-bar');
     await tools.getByRole('button', { name: /Abschnitt bearbeiten/ }).waitFor(wait);
     expect(await tools.getByRole('button', { name: /Nach oben|Nach unten|Entfernen|Duplizieren/ }).count() === 0, 'the fixed section has layout controls');
@@ -118,6 +121,7 @@ export default theme;
   });
   await j.step('publish with the fixed section and allowed sections', async (page) => {
     await dialog.getByRole('button', { name: 'Text', exact: true }).click();
+    await pane(page, 'Details');
     await page.getByRole('radio', { name: /^Veröffentlicht/ }).check();
     await page.getByRole('button', save).click();
     await page.getByText(/^Online seit/).waitFor(wait);

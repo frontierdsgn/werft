@@ -12,6 +12,7 @@
 //   /api/werft/login/oauth/access_token   renews tokens (refresh-token grant)
 //   /api/werft/password/forgot, …/reset   "Passwort vergessen?": a link by e-mail, then a new password
 //   /api/werft/previews                   preview links of a page or post: list, create, revoke
+//   /api/werft/revisions                  changes to a live page or post kept for later (see revisions.js)
 //   /api/werft/preview/<token>            public: the page as saved, for someone without an account
 //
 // A session is an access token (12 hours, sent as "Authorization: token …") and a refresh token
@@ -33,6 +34,8 @@ import { USERS_FILE, DEFAULT_ITERATIONS, base64url, hashPassword, verifyPassword
 import { ROLES, denial, classify, editable, statuses } from './roles.js';
 import { submissions } from './submissions.js';
 import { previewTarget, renderPreview } from './preview.js';
+import { contentRules } from './validate.js';
+import { revisions, MAX_REVISION_BYTES } from './revisions.js';
 import { throttle, addressKey } from './throttle.js';
 import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes, recoveryHash } from './totp.js';
 import { loadContent, scheduleEvents, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
@@ -482,7 +485,24 @@ export function createGateway(options) {
 
   const readMany = (sha, paths) => (storage.readMany ? storage.readMany(sha, paths) : Promise.all(paths.map((p) => storage.read(sha, p))));
 
+  const rules = contentRules(options.render);
+  // Names the files someone else changed, so the editor can offer to put both versions together.
+  const conflict = (t, paths) => json({ message: t('conflict.save'), conflicts: paths }, 409);
+
+  // Someone else's save can move the branch between the checks and the commit. Then everything is
+  // checked again on the new commit: a change to other files goes through, one to the same file is
+  // a conflict. Where a save is limited to `maxFiles` files because each costs requests to the
+  // storage, only a small one has enough left for further attempts.
   async function changeFiles(t, user, body) {
+    const attempts = options.maxFiles && body.files?.length > options.maxFiles / 6 ? 1 : 3;
+    for (let attempt = 1; ; attempt++) {
+      const response = await changeOnce(t, user, body, attempt === attempts);
+      if (response) return response;
+    }
+  }
+
+  // null: the branch moved, try again (never on the last attempt).
+  async function changeOnce(t, user, body, last) {
     const maxMedia = mediaMaxBytes(site);
     if ((body.branch ?? branch) !== branch || body.new_branch) return error(422, `Only the ${branch} branch can be changed.`);
     if (!Array.isArray(body.files)) return error(422, '„files“ muss eine Liste sein.');
@@ -500,6 +520,7 @@ export function createGateway(options) {
     }
     for (const path of occupied) for (const parent of parents(path)) folders.add(parent);
     const changes = [];
+    const conflicts = [];
     const touched = new Set();
     for (const file of body.files) {
       const path = file?.path;
@@ -522,8 +543,8 @@ export function createGateway(options) {
       for (const p of new Set([source, path])) { if (touched.has(p)) return error(422, `${p} appears twice.`); touched.add(p); }
       const existing = blobOf(source);
       if (file.operation !== 'create') {
-        if (!existing) return error(404, `${source} does not exist.`);
-        if (file.sha && file.sha !== existing.sha) return error(409, t('conflict.save'));
+        if (!existing && !file.sha) return error(404, `${source} does not exist.`);
+        if (file.sha && file.sha !== existing?.sha) { conflicts.push(source); continue; }
       }
       // A new file, or a renamed one, must not replace a file that is already there.
       if ((file.operation === 'create' || source !== path) && blobOf(path)) return error(422, `${path} already exists.`);
@@ -546,7 +567,12 @@ export function createGateway(options) {
       }
       // The media library queues deletions by path alone.
       if (existing && !file.sha && (file.operation !== 'delete' || classify(source, site) !== 'media')) {
-        return error(409, t('conflict.save'));
+        conflicts.push(source);
+        continue;
+      }
+      if (data && path.startsWith(`${site.contentDir ?? 'content'}/`) && path.endsWith('.json')) {
+        const broken = await rules(path, decoder.decode(data), async () => (existing ? decoder.decode(await storage.read(head.sha, source)) : ''));
+        if (broken) return error(422, broken.json ? t('save.invalidJson', { path }) : t('save.rule', { path, field: broken.field }));
       }
       if (data) {
         const dirs = parents(path);
@@ -560,6 +586,7 @@ export function createGateway(options) {
       if (source !== path) changes.push({ path: source, data: null });
       changes.push({ path, data });
     }
+    if (conflicts.length) return conflict(t, conflicts);
     if (!await forms.validSettings(changes, files.map((f) => f.path), head.sha)) return error(422, t('submissions.mailRequired'));
     if (!changes.length) return error(422, 'No changes.');
     const requestedMessage = body.message === undefined ? 'Update content' : body.message;
@@ -571,7 +598,7 @@ export function createGateway(options) {
     try {
       result = await storage.commit({ branch, parent: head.sha, message, author: { name: user.name ?? user.email, email: user.email }, changes });
     } catch (e) {
-      if (e.status === 409) return error(409, t('conflict.save'));
+      if (e.status === 409) return last ? conflict(t, []) : null;
       if (e.invalidPath) return invalidPath(t, e.invalidPath);
       throw e;
     }
@@ -837,6 +864,23 @@ export function createGateway(options) {
     return json({ previews: await list() });
   }
 
+  const later = revisions({ storage, branch: SESSIONS_BRANCH, content: branch, site, now, mayChange });
+  async function revisionsApi(request, user) {
+    const t = say(request);
+    if (request.method === 'GET') return json({ revisions: await later.list(user) });
+    if (request.method !== 'POST') return methodNotAllowed(request, 'GET, POST');
+    const body = await readBody(request, MAX_REVISION_BYTES);
+    if (body === null) return error(413, t('body.tooLarge'));
+    try {
+      return json(await later.change(user, await jsonObject(body)));
+    } catch (e) {
+      if (e.conflicts) return conflict(t, e.conflicts);
+      if (e.refused) return error(e.refused.status, t(e.refused.key, e.refused.values));
+      if (e.status === 409) return error(409, t('conflict.retry'));
+      throw e;
+    }
+  }
+
   // The page for a preview link; anything that does not work, the same "no longer valid" page.
   async function showPreview(request, encoded) {
     // In the language the visitor's browser asks for.
@@ -1083,6 +1127,7 @@ export function createGateway(options) {
       if (path === '/me') return json({ ...publicUser(user), two_factor_required: mustUseTwoFactor(user), two_factor_mandatory: mustUseTwoFactor({ ...user, totp: null }), recovery_left: user.totp ? (user.recovery ?? []).length : null, editable: editable(user.role), statuses: statuses(user.role), roles: ROLES });
       if (path === '/users') return await usersApi(request, user);
       if (path === '/previews') return await previewsApi(request, url, user);
+      if (path === '/revisions') return await revisionsApi(request, user);
       if (path === '/submissions') return await forms.api(request, user);
       if (path.startsWith('/api/v1/')) return await gitea(request, url, user, path.slice(7));
       return error(404, 'Not found');

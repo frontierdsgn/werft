@@ -50,6 +50,12 @@ const settled = (field, want) => field.evaluate((n, value) => new Promise((resol
   check();
 }), want);
 const richHTML = (page) => page.getByRole('textbox', { name: 'Text', exact: true }).evaluate((node) => node.innerHTML);
+// The link is set once the dialog has closed.
+async function hasHTML(page, html) {
+  for (const until = Date.now() + 3000; Date.now() < until && !(await richHTML(page)).includes(html);) await page.waitForTimeout(50);
+  const now = await richHTML(page);
+  expect(now.includes(html), now);
+}
 
 try {
   await j.signIn();
@@ -74,7 +80,7 @@ try {
     await dialog(page).getByRole('button', { name: /Kontakt/ }).waitFor();
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    expect((await richHTML(page)).includes('<a href="kontakt.html">Kontakt</a>'), await richHTML(page));
+    await hasHTML(page, '<a href="kontakt.html">Kontakt</a>');
   });
   await j.step('link a word to a phone number typed with spaces', async (page) => {
     await selectAndOpen(page, 'Anrufen');
@@ -82,7 +88,7 @@ try {
     await page.keyboard.type('+49 (0)30 123 45-67');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    expect((await richHTML(page)).includes('<a href="tel:+49301234567">Anrufen</a>'), await richHTML(page));
+    await hasHTML(page, '<a href="tel:+49301234567">Anrufen</a>');
   });
   await j.step('a javascript: address is refused', async (page) => {
     await selectAndOpen(page, 'Website');
@@ -101,7 +107,7 @@ try {
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    expect((await richHTML(page)).includes('<a href="https://www.beispiel.de" target="_blank" rel="noopener">Website</a>'), await richHTML(page));
+    await hasHTML(page, '<a href="https://www.beispiel.de" target="_blank" rel="noopener">Website</a>');
   });
   await j.step('link a word to an e-mail address', async (page) => {
     await selectAndOpen(page, 'Schreiben');
@@ -109,7 +115,7 @@ try {
     await page.keyboard.type('info@beispiel.de');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    expect((await richHTML(page)).includes('<a href="mailto:info@beispiel.de">Schreiben</a>'), await richHTML(page));
+    await hasHTML(page, '<a href="mailto:info@beispiel.de">Schreiben</a>');
   });
   await j.step('link a word to the uploaded PDF', async (page) => {
     await selectAndOpen(page, 'Preisliste');
@@ -117,9 +123,7 @@ try {
     await page.keyboard.type(stamp);
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
-    // The link is set once the dialog has closed.
-    await page.getByRole('textbox', { name: 'Text', exact: true }).locator(`a[href="assets/img/${pdfName}"]`).waitFor({ timeout: 3000 }).catch(() => {});
-    expect((await richHTML(page)).includes(`<a href="assets/img/${pdfName}">Preisliste</a>`), await richHTML(page));
+    await hasHTML(page, `<a href="assets/img/${pdfName}">Preisliste</a>`);
   });
   await j.step('the menu item Start: a javascript: address typed there is refused, then a website in a new window', async (page) => {
     await (await sidebar(page)).getByRole('button', { name: /^Menüs/ }).click();
@@ -171,6 +175,8 @@ try {
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await dialog(page).waitFor({ state: 'hidden' });
+    // The link is set once the dialog has closed; then the focus is back.
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Link auswählen …');
     await address.fill('kontakt/');
     await choose.focus();
     await page.keyboard.press('Enter');

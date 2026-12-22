@@ -67,7 +67,12 @@ node .claude/skills/verify-werft/journeys/sections.mjs "$RUN"         # add, mov
 node .claude/skills/verify-werft/journeys/save-sequence.mjs "$RUN"    # change pill, saving → publishing → online, failed-publish banner
 node .claude/skills/verify-werft/journeys/sidebar.mjs "$RUN"          # the drawer, counts, Strg K, sheets without a page
 node .claude/skills/verify-werft/journeys/phone-layout.mjs "$RUN"     # list → panel → preview with the bottom bar
+node .claude/skills/verify-werft/journeys/save-conflict.mjs "$RUN"    # two people at once: put together, or take theirs
+node .claude/skills/verify-werft/journeys/keep-for-later.mjs "$RUN"   # changes to a live page kept, continued, published
+node .claude/skills/verify-werft/journeys/theme-tool.mjs "$RUN"       # the README's theme tool, without a change to werft
 node .claude/skills/verify-werft/journeys/languages.mjs "$RUN"        # two languages: translate offer, the language's own file
+node .claude/skills/verify-werft/journeys/media-same-session.mjs "$RUN"  # upload, delete, replace, undo and go on saving without a reload
+node .claude/skills/verify-werft/journeys/preview-fonts.mjs "$RUN"    # preview link and thumbnails in the site's font, still sandboxed
 ```
 
 The other journeys in `journeys/` cover the features in [features/README.md](features/README.md);
@@ -92,11 +97,11 @@ try {
 ```
 
 Handles in the admin (German UI, `locale: de-DE`): one surface, the page (the iframe `#ve-frame`)
-beside the content panel. The sidebar is a drawer behind `Seiten` in the toolbar (the first screen
+beside the content panel. The sidebar is a drawer behind `Menü` in the toolbar (the first screen
 on a phone): `await sidebar(page)` from `lib.mjs` opens it and returns `getByRole('navigation')`,
 with one button per entry, named by its title and its subtitle (`/^Start/`, `/^Einsendungen/`,
 `/^Benutzer/`); a choice closes it. The toolbar is `toolbar "Editor"` with `Speichern (Strg+S)` (on
-a phone in `toolbar "Inhalt, Vorschau und Speichern"`); the panel is `main` with textboxes by label
+a phone in `toolbar "Inhalt, Details, Vorschau und Speichern"`); the panel is `main` with textboxes by label
 (`Titel`, `Überschrift`); sections are in `group "Abschnitte"`, open on a click on their type
 (`Text`), with their tools in a ⋯ menu; on the page a click selects a section (`#ve-overlay .ve-section-bar` inside `#ve-frame`)
 and edits a text in place (`#ve-overlay .ve-field-bar` inside `#ve-frame`); messages appear in `role=status`

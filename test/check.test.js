@@ -634,3 +634,16 @@ test('content check rejects names reserved by form processing', () => {
   });
   assert.deepEqual(findings.map(({ severity, field }) => [severity, field]), names.slice(0, 4).map((_, i) => ['error', `fields[${i}].name`]));
 });
+
+test('schema checks the tools a theme adds to the editor', () => {
+  const theme = { blocks: {}, tools: [
+    { id: 'gut', label: 'Gut', render() {} },
+    { id: 'ohne-ansicht', label: 'Ohne Ansicht' },
+    { id: 'Falsche Kennung', label: 'X', render() {} },
+  ] };
+  const findings = checkContent({ site: {}, theme, sources: [] });
+  assert.equal(findings.length, 2, JSON.stringify(findings));
+  assert.ok(findings.every((f) => f.severity === 'error'));
+  assert.match(findings[0].message, /tools\[1\] "ohne-ansicht" needs a render/);
+  assert.match(findings[1].message, /tools\[2\] needs an id/);
+});

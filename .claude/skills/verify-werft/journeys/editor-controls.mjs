@@ -37,6 +37,7 @@ export default theme;
   }
   j.git('add', 'content/pages', 'theme/index.js');
   j.git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-m', 'Set up editor controls');
+  await j.built();
 
   await j.signIn();
   await j.step('a template that accepts no sections hides the add button', async () => {

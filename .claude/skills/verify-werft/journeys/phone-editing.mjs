@@ -1,5 +1,5 @@
 // Feature phone-editing (#119): verifies editing on a 390x844 phone viewport with touch emulation
-// (Chromium and WebKit): the list, then the entry's panel with Inhalt / Vorschau / Speichern in the
+// (Chromium and WebKit): the list, then the entry's panel with Inhalt / Details / Vorschau / Speichern in the
 // bottom bar; and repeats a 1440x900 desktop verification (the page beside the panel, the sidebar
 // as a drawer) to prove nothing is lost on desktop.
 //   node journeys/phone-editing.mjs [--engine chromium|webkit|all] <run-dir>
@@ -8,7 +8,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { expect } from './lib.mjs';
+import { expect, builtFrom } from './lib.mjs';
 
 const args = process.argv.slice(2);
 let engineArg = 'all';
@@ -220,7 +220,7 @@ async function runPhoneSuite(engineName, browser) {
     return m;
   };
   // "Speichern" sits in the bottom bar on a phone, beside "Inhalt" and "Vorschau".
-  const bottomBar = () => page.getByRole('toolbar', { name: 'Inhalt, Vorschau und Speichern' });
+  const bottomBar = () => page.getByRole('toolbar', { name: 'Inhalt, Details, Vorschau und Speichern' });
   const saveAndWait = async () => {
     const before = Number(git('rev-list', '--count', 'HEAD').trim());
     await bottomBar().getByRole('button', { name: 'Speichern (Strg+S)' }).tap();
@@ -231,12 +231,13 @@ async function runPhoneSuite(engineName, browser) {
     expect(Number(git('rev-list', '--count', 'HEAD').trim()) > before, `${engineName}: save did not commit`);
   };
   const backToList = async () => {
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Inhalte' }).tap();
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Menü' }).tap();
     await page.locator('#ve-side').waitFor({ state: 'visible', timeout: 10000 });
   };
 
   try {
     // Sign-in screen
+    await builtHead();
     await page.goto(`${run.url}/admin/`);
     await page.getByLabel('E-Mail').waitFor(wait);
     await snap('signin', { checkTouchTargets: true });
@@ -369,7 +370,7 @@ async function runPhoneSuite(engineName, browser) {
     // Task 2: Add a post (counted taps from start until title prompt input is visible)
     await backToList();
     resetTaps();
-    await tap(page.getByRole('navigation').locator('summary').filter({ hasText: /^Aktuelles/ }));
+    await tap(page.getByRole('navigation').getByRole('button', { name: /^Aktuelles/ }));
     await tap(page.getByRole('navigation').getByRole('button', { name: '+ Beitrag anlegen' }));
     await page.locator('#ve-prompt[open]').waitFor(wait);
     await page.locator('#ve-prompt input').waitFor({ state: 'visible', timeout: 10000 });
@@ -407,8 +408,8 @@ async function runPhoneSuite(engineName, browser) {
     // desktop sheet over the panel).
     await backToList();
     expect(await page.locator('#ve-pages .ve-icon').count() === 0, `${engineName}: desktop settings gears should stay hidden on phone`);
-    const postsSummary = page.getByRole('navigation').locator('summary').filter({ hasText: /^Aktuelles/ });
-    if (!(await postsSummary.locator('..').evaluate((d) => d.open))) await postsSummary.tap();
+    const postsSummary = page.getByRole('navigation').getByRole('button', { name: /^Aktuelles/ });
+    if (await postsSummary.getAttribute('aria-expanded') !== 'true') await postsSummary.tap();
     await page.getByRole('navigation').getByRole('button', { name: '+ Beitrag anlegen' }).tap();
     await page.locator('#ve-prompt[open]').waitFor(wait);
     const postFromVisual = `Aus-Ansicht ${stamp}`;
@@ -438,6 +439,9 @@ async function runPhoneSuite(engineName, browser) {
   }
 }
 
+// The pages an engine saved show their new images only once the site is built from the last save.
+const builtHead = () => builtFrom(run, git('rev-parse', 'HEAD').trim());
+
 async function runDesktopCheck(browser) {
   const dir = path.join(evidenceDir, 'desktop-1440');
   fs.mkdirSync(dir, { recursive: true });
@@ -447,19 +451,20 @@ async function runDesktopCheck(browser) {
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
   try {
+    await builtHead();
     await page.goto(`${run.url}/admin/`);
     await page.getByLabel('E-Mail').fill(run.admin.email);
     await page.getByLabel('Passwort', { exact: true }).fill(run.admin.password);
     await page.getByRole('button', { name: 'Anmelden' }).click();
     await page.locator('#ve-app:not([hidden])').waitFor(wait);
 
-    // The sidebar is a drawer behind "Seiten"; the page stands beside the panel.
+    // The sidebar is a drawer behind "Menü"; the page stands beside the panel.
     expect(await page.locator('#ve-side').isHidden(), 'desktop sidebar should be a closed drawer at the start');
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true }).click();
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Menü', exact: true }).click();
     await page.locator('#ve-side').waitFor({ state: 'visible', timeout: 10000 });
     const sideBox = await page.locator('#ve-side').boundingBox();
-    // 304 px and its 1 px border.
-    expect(Math.round(sideBox.width) === 305, `desktop drawer width expected 305, got ${sideBox.width}`);
+    // 366 px and its 1 px border.
+    expect(Math.round(sideBox.width) === 367, `desktop drawer width expected 367, got ${sideBox.width}`);
     await page.screenshot({ path: path.join(dir, '01-desktop-drawer.png') });
     await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
     await page.locator('#ve-side').waitFor({ state: 'hidden', timeout: 10000 });

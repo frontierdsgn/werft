@@ -18,7 +18,7 @@ evidence and cleanup.
 
 - Admin in headless Chromium through `journeys/lib.mjs` (`j.step`, `j.signIn`), with ARIA roles and
   accessible names; the admin is German. One surface: the page (`#ve-frame`) beside the content
-  panel (`main`); the sidebar is a drawer behind "Seiten" in `toolbar "Editor"`, opened by
+  panel (`main`); the sidebar is a drawer behind "Menü" in `toolbar "Editor"`, opened by
   `sidebar(page)` from `lib.mjs`; on a phone it is the first screen.
 - Order on one run: `form-email-only` first (it expects no stored submission yet), then the others
   (`languages` among them),
@@ -31,7 +31,9 @@ evidence and cleanup.
   1. `form-email-only`, `edit-page`, `sidebar`, `inline-editing`, `sections`, `schedule-validation`,
      `embed-validation`, `form-field-names`, `missing-preview`, `languages`, `editor-controls`,
      `editor-accessible-labels`, `editor-keyboard`, `upload-name-length`, `upload-undo`,
-     `editor-save-errors`, `roles`.
+     `editor-save-errors`, `roles`, `submissions-scope`, `theme-tool`, `save-conflict`,
+     `keep-for-later`, `media-same-session`, `section-examples`, `preview-fonts`, `unchanged-text`,
+     `submissions-offered`.
   2. `phone-layout`, `phone-editing`, `links`, `signout-draft`.
   3. `save-status`, `save-sequence`, `page-templates`.
 - Public pages through the same browser, and over HTTP where a script is the user (a bot posting).
@@ -53,7 +55,8 @@ evidence and cleanup.
   Journey `journeys/editor-help.mjs`.
 
 - [Edit and save a page](./edit-page.md): admin form, live preview, save → commit → rebuilt page.
-  Journey `journeys/edit-page.mjs`.
+  Journey `journeys/edit-page.mjs`. A text emptied and typed again is no change:
+  `journeys/unchanged-text.mjs`.
 - [Page templates](./page-templates.md): create from a template, keep its fixed sections in both
   views and check the saved page. Journey `journeys/page-templates.mjs`.
 - [Edit texts on the page](./inline-editing.md): a click edits in place with a bar of the field's name
@@ -65,26 +68,38 @@ evidence and cleanup.
   Veröffentlicht with the ribbon and "Zeitplan"; save → commit → online. Journey `journeys/sections.mjs`.
 - [Languages](./languages.md): switching to a language that lacks the open page offers
   "Übersetzen", also from the address; a translation saves into the language's own file. Journey
-  `journeys/languages.mjs`.
-- [The sidebar](./sidebar.md): a drawer behind "Seiten" (groups, number of files and new submissions,
+  `journeys/languages.mjs`. Examples in the language being edited: `journeys/section-examples.mjs`.
+- [Preview links](./preview-links.md): a saved page for people without an account, sandboxed, in the
+  site's font, as are the thumbnails of sections. Journey `journeys/preview-fonts.mjs`.
+- [The sidebar](./sidebar.md): a drawer behind "Menü" (groups, number of files and new submissions,
   account at the bottom), closes after a choice and on Escape, Strg K searches; sheets without a page.
   Journey `journeys/sidebar.mjs`.
 - [Edit the site on a phone](./phone-editing.md): 390 × 844 touch layout (full-screen list, the entry's
-  panel with Inhalt / Vorschau / Speichern below, >= 44 px touch targets, camera capture, five
+  panel with Inhalt / Details / Vorschau / Speichern below, >= 44 px touch targets, camera capture, five
   frequent tasks within two taps) and 1440 × 900 desktop regression check. Journey
   `journeys/phone-editing.mjs`; the layout alone: [phone-layout.md](./phone-layout.md), journey
   `journeys/phone-layout.mjs`.
 - [Menu sub-items](./menu-sub-items.md): add and reorder sub-items, save → commit → rebuilt navigation.
   Journey `journeys/menu-sub-items.mjs`.
 - [Documents](./documents.md): upload, link, replace and delete a PDF. Journey `journeys/documents.mjs`.
+  The same without a reload in between, and undo past the save: `journeys/media-same-session.mjs`.
 - [Links](./links.md): the link dialog in rich text, menu items and on the page, by keyboard; what it
   stores and where the built pages lead. Journey `journeys/links.mjs`.
 - [Form submissions](./form-submission.md): visitor form, redirect, `werft-submissions`, "Einsendungen",
   CSV, opt-in per form. Journey `journeys/form-submission.mjs`.
+  One form's own submissions: `journeys/submissions-scope.mjs`. When "Einsendungen" is offered:
+  `journeys/submissions-offered.mjs`.
 - [Email-only forms](./form-email-only.md). Journey `journeys/form-email-only.mjs`.
 - [What a save tells](./save-sequence.md): the change pill and "Speichern (2)", "Wird gespeichert …" →
   "Wird veröffentlicht …" → "Online seit", the message naming the entries; a failed publish as a
   banner that stays, "Noch einmal prüfen". Journey `journeys/save-sequence.mjs`.
+- [Two people at once](./save-conflict.md): other entries go through, the same one is put together or
+  taken after asking; the gateway refuses content the theme does not allow. Journey
+  `journeys/save-conflict.mjs`.
+- [Changes for later](./keep-for-later.md): changes to a live page kept without visitors seeing them,
+  gone on with by someone else, published or dropped. Journey `journeys/keep-for-later.mjs`.
+- [A theme's own tool](./theme-tool.md): the README's example in the menu and on a page, undo, one
+  commit, a failing tool, roles. Journey `journeys/theme-tool.mjs`.
 - [Whether a save is online](./save-status.md): after a save "Wird veröffentlicht …", "Online seit
   …", "Nicht veröffentlicht" when the build fails; no requests while merely open. Journey
   `journeys/save-status.mjs`.
@@ -107,7 +122,7 @@ evidence and cleanup.
   German messages in `status`, the state in `#ve-top .ve-state`, and the restored draft after a
   conflict and reload.
 - `upload-name-length`, `upload-undo`, `editor-accessible-labels`: open `Bilder und Dateien` in
-  the `Seiten` navigation. Check the file names in Git and the upload message in `status`.
+  the `Menü` navigation. Check the file names in Git and the upload message in `status`.
   For a photo attached to a section, use the labelled image group and the ⋯ menu to reorder.
 - `schedule-validation`, `embed-validation`, `form-field-names`: find dates under `Zeitplan`,
   start with the video section closed, and open the form from `Weitere Inhalte` in the drawer.

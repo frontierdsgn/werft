@@ -1,7 +1,8 @@
 # Publish to PHP web space
 
 `werft publish` sends the built site to `adapters/php/werft-publish.php` in a web space without Node,
-signed with `WERFT_PUBLISH_SECRET`: only changed files, deletions of removed ones, never the admin.
+signed with `WERFT_PUBLISH_SECRET`: only changed files, deletions of removed ones, never the admin. The files wait in `.werft-publish/`
+until all are there, then the site changes in one request.
 The receiver writes only files it published itself, keeps others, and refuses code, PHP
 configuration and `.htaccess` lines other than werft's own.
 
@@ -10,6 +11,9 @@ configuration and `.htaccess` lines other than werft's own.
 - `publish-first` the first publish writes the whole build without `admin/`, with `.htaccess` (redirects, `ErrorDocument 404`).
 - `publish-incremental` a second publish without changes sends nothing.
 - `publish-foreign` a file the receiver did not write stays untouched.
+- `publish-interrupted`, `publish-overlap` an interrupted upload leaves the site as it was. A new
+  run resumes the upload or finishes a partial installation. The older of two concurrent publishes
+  stops. See `test/publish.test.js` for these cases.
 - `publish-refuse` a signed `put` of `x.php` gets 422 and writes nothing.
 - `publish-https` `https`/`headers` in `werft.config.js` reach `.htaccess` and are accepted (not in the journey; `test/publish.test.js` covers it, a real Apache run is manual).
 

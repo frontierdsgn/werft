@@ -72,7 +72,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 | WordPress | werft |
 |---|---|
 | Login at /admin, users, roles | Own e-mail/password logins, no GitHub account needed. Roles Administrator, Redakteur, Autor, Mitarbeiter with WordPress's rules ([roles.js](gateway/roles.js)), enforced by the gateway; a theme can open chosen site settings and menus to Redakteure and hide technical ones (see [Install](#install)). "Benutzer" in the editor for administrators; "Mein Konto" for everyone. |
-| Pages and posts | Pages built from sections (the theme's blocks), plus the theme's post types (e.g. news and events), each in the sidebar, and its taxonomies (categories, tags) under "Weitere Inhalte"; a post's terms are boxes to tick (see [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings)). Add, delete, reorder sections. "Seite duplizieren" (at the end of a page's panel) copies a page in the language being edited as a draft under a new title and address, without its publishing date and SEO title. "Adresse ändern …" in a page's panel changes its address and the page it sits below ("Unter der Seite", see [Addresses](#addresses)); administrators only, since it adds redirects: in one save the page and its translations are renamed, links in the content follow, every published page whose address changed (the page and those below it) redirects from its old address, and what still names the old address (a full URL) is listed. The sidebar shows pages below their parent page. |
+| Pages and posts | Pages built from sections (the theme's blocks), plus the theme's post types (e.g. news and events), each in the sidebar, and its taxonomies (categories, tags) under "Weitere Inhalte"; a post's terms are boxes to tick (see [Post types, taxonomies and pages of listings](#post-types-taxonomies-and-pages-of-listings)). Add, delete, reorder sections. "Seite duplizieren" (at the bottom of the page’s "Details") copies a page in the language being edited as a draft under a new title and address, without its publishing date and SEO title. "Adresse ändern …" in the same tab changes its address and the page it sits below ("Unter der Seite", see [Addresses](#addresses)); administrators only, since it adds redirects: in one save the page and its translations are renamed, links in the content follow, every published page whose address changed (the page and those below it) redirects from its old address, and what still names the old address (a full URL) is listed. The sidebar shows pages below their parent page. |
 | Draft, pending review, publish, schedule | Status per entry; a future publish date schedules it and an optional end date ("Ausblenden am", also on patterns and single sections) hides it again (see [Scheduling](#scheduling)). Contributors can change their own drafts and posts pending review. They are offered only "Entwurf" and "Zur Prüfung"; when the gateway refuses a change for the editor's role, the admin says so instead of "try again later". Authors and contributors start at a post they may edit, or at their account if they have none. An entry they cannot change opens read-only. |
 | Visual editing, preview | One surface in the [editor](#editor): the page, rendered by the site's own theme, beside a content panel with the entry's fields; a click on a section opens it in the panel, a click on a text edits it in place, and the panel's changes show on the page at once. A post without a page of its own (no `renderPost` in the theme) is previewed marked on the page that lists it, else alone in the theme's listing section, else as a card of its fields. |
 | Media library, alt text | "Bilder und Dateien" lists [images and documents](#files) with where each is used. Search by file name, alternative text and page, or filter by unused files or images without alternative text ("Ohne Alternativtext auf: …"). |
@@ -83,15 +83,23 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 
 ### Editor
 
-`/admin` is one app with one surface: the page, as the site's theme renders it, lit in the middle,
-and the content panel docked beside it with the entry's fields. There is no view to choose and no
-mode to enter; what is open shows in the address (`#page:kontakt`, `#page:kontakt/en` for another
-language).
+In `/admin` the page appears in the site's own theme beside its editable fields. Pick a section
+on the page to open its fields under "Inhalt". Choose "Details" for publishing, search
+engines and earlier versions; the site's own settings are in the menu under "Website". The address identifies the entry and language (`#page:kontakt`,
+`#page:kontakt/en`) whichever tab is open.
 
-- **The sidebar** opens as a drawer with "Seiten" at the top left and closes after a choice or
-  with Escape. It is a map: the pages as a tree with their status, each named as the navigation
-  names it (the text of the first menu item that leads to the page, the full title as a tooltip)
-  and the pages in a menu first, in the menu's order; each post type, "Website"
+Each [editor module](admin/modules.js) declares where it appears, who can see it and whether
+it needs a preview. The editor builds the drawer, search and help from the available modules.
+Theme post types and taxonomies join the built-in collections automatically, and a theme can add
+[tools of its own](#tools-in-the-editor). The entry's fields determine which controls appear. A tool
+opened from an entry shows that entry only: "Einsendungen" on a form lists that form's messages
+(`#submissions:form:anfrage`, also after a reload), with a way back to the form and to all of them.
+
+- **The sidebar** opens with "Menü" at the top left and closes after a choice or with Escape.
+  Expand one collection at a time to see its entries and add new ones. The page tree shows each
+  page's status and navigation label (the text of the first menu item that leads to the page,
+  with the full title as a tooltip). It puts the home page first
+  and follows the menu order for linked pages. The drawer also lists each post type, "Website"
   (settings, menus, "Bilder und Dateien" with the number of files, "Einsendungen" with the number
   of submissions this browser has not shown yet, users) and "Weitere Inhalte" (patterns, forms,
   terms, redirects, deleted entries); "Mein Konto" and "Abmelden" at the bottom. Its search
@@ -111,14 +119,15 @@ language).
   link address, a value the theme turns into a class or an anchor) open in the panel. A link to
   another page of the site opens that page (Ctrl+click on a link that is also a text to edit).
   "Desktop" draws the page 1200 px wide, scaled down to the room; "Mobil" at 390 px.
-- **The panel**: title and main fields, the sections as a list to open (each with a ⋯ menu to move,
-  duplicate or remove it; "Abschnitt hinzufügen" shows the theme's blocks and patterns with
-  thumbnails), "Sichtbarkeit" as one choice of Entwurf, Zur Prüfung and Veröffentlicht with one
-  sentence under it and the dates folded under "Zeitplan" (a draft or a page under review carries
-  a ribbon above the page), SEO folded, "Frühere Versionen". Settings, menus, redirects, images,
-  submissions, users and the account have no page and fill the whole width. Every removal asks
-  first; the message after it offers "Rückgängig". A card with three steps greets the first visit
-  until "Verstanden" (remembered in the browser).
+- **The panel** opens on "Inhalt" with the title, main fields and sections. Each section has
+  a ⋯ menu to move, duplicate or remove it. "Abschnitt hinzufügen" shows the theme's blocks and
+  patterns with thumbnails, filled with an example from the site in the language being edited (from
+  another language, which the card names, where it has none). "Details" holds the publishing status, dates under "Zeitplan",
+  the page address, SEO and earlier versions where available. Click the status in the top bar
+  to jump to "Sichtbarkeit" and choose Entwurf, Zur Prüfung or Veröffentlicht. A ribbon above
+  the page marks drafts and pages under review. Site settings, menus, redirects, images,
+  submissions, users and the account use the full width. Every removal asks first and the
+  message afterwards offers "Rückgängig".
 - **Saving**: a pill counts the unsaved changes ("2 Änderungen") and lists them, with "Alle
   Änderungen verwerfen …". Each entry in the list opens it, and below it the changed places are
   named with the fields' labels ("Abschnitte › 2. Text › Überschrift", "Hinzugefügt: …",
@@ -129,14 +138,29 @@ language).
   sidebar. "Speichern (2)" (Ctrl+S) writes every changed file and upload in one
   commit, then the state beside it goes "Wird gespeichert …", "Wird veröffentlicht …", "Online seit
   14:32", and the message names the entries (see [Whether a save is online](#whether-a-save-is-online)).
-  If someone else saves the same entry first, reload to see the new version. The editor offers
-  to restore your local draft.
+- **Two people at once**: a save goes through when someone else changed other entries meanwhile.
+  When they changed the same one, nothing is saved and a dialog offers "Zusammenführen": what only
+  one side changed is kept from both, places both changed keep your version and are named. The
+  result is an unsaved change to look over. "Meine Änderungen verwerfen" takes their version of
+  these entries, "Später" changes nothing; after a reload the editor offers your local draft.
+- **Changes for later**: "Für später sichern" beside "Speichern" (on a phone in the list of
+  changes) keeps the changes to a published page or post without visitors seeing them, for everyone
+  who may change it (authors see their own). The entry shows its live version again with a note:
+  "Weiterbearbeiten" makes them unsaved changes, together with what was published since,
+  "Unterschiede" compares, "Verwerfen …" drops them. "Speichern" publishes them like any other
+  change. Each entry has one such version; another person's is replaced only after asking. New
+  images in it go into "Bilder und Dateien" at once. The address of a page can be changed once they
+  are published or dropped. They are stored on the branch `werft-sessions` ([Personal data](#personal-data)),
+  so no build contains them; a [preview link](#preview-links) shows the entry as saved, without them.
 - **On a phone** (up to 700 px wide): the sidebar is the first screen, a full-screen list; an entry
-  shows its panel with "Inhalt", "Vorschau" and "Speichern" at the bottom, touch targets of at
-  least 44 px, and camera upload ("Foto aufnehmen …") on image pickers and the media library.
+  with a preview has "Inhalt", "Details", "Vorschau" and "Speichern" at the bottom, and its status
+  and whether everything is saved below its title.
+  Touch targets are at least 44 px. Image pickers and the media library offer camera upload
+  ("Foto aufnehmen …").
   "Vorschau" shows the page; a tapped section opens in "Inhalt". Texts are edited in the panel there.
-- The look ("Bühne"): graphite around the lit page, 14 px system font, 36 px controls; actions carry
-  words, only the move and remove tools are symbols with their words as tooltips.
+- The graphite background frames the page. A light toolbar and panel use 14 px system type
+  and teal for the selected tab and primary action. Undo, redo and device controls sit below
+  the preview on larger screens.
 - Links: "Link" in the bar of rich text, and "Link auswählen …" beside the address of a link field
   (`fields.link()`, menu items, a theme's own text field with `link: true`), open a dialog that
   chooses where the link leads, by keyboard too: a page or post in the language of the entry being
@@ -181,7 +205,8 @@ shows open).
 ### Help in the editor
 
 “Hilfe” (“Help”) at the top right opens a drawer beside the work with short guides in the admin's
-language, German or English. On the first visit (per account and site in the current browser) a
+language, German or English. Guides for creating pages, adding posts and changing images appear
+when those tools are available. On the first visit (per account and site in the current browser) a
 card above the content shows three steps until "Verstanden".
 
 To show who can help with the site, add `support` to `werft.config.js`:
@@ -203,6 +228,56 @@ browsers, so use contact details that can be public.
 A theme may add `help: [{ title: 'Edit the opening hours', text: 'Open the Opening hours section and choose a day.' }]`
 to its export. Entries follow the built-in guides. The title and text are plain strings and appear
 as written, like the site's contact details.
+
+### Tools in the editor
+
+A theme can add tools to the editor beside werft's own ("Einsendungen", "Bilder und Dateien"),
+without a change to werft. This one lists the pages without a description for search engines and
+lets people fill it in:
+
+```js
+tools: [
+  {
+    id: 'beschreibungen', label: 'Beschreibungen', hint: 'Seiten ohne Text für Suchmaschinen', icon: 'search', relatedTo: ['pages'],
+    render(root, { el, button, entry, entries, update, open }) {
+      const pages = (entry ? [entry] : entries('pages')).filter((page) => page.canEdit && !page.data.seo?.description);
+      const row = (page) => {
+        const text = el('input', { type: 'text', ariaLabel: `Beschreibung für ${page.title}` });
+        const take = () => update(page, (data) => { data.seo = { ...data.seo, description: text.value.trim() }; });
+        return el('li', {}, button(page.title, null, () => open(page), 've-link'), text, button('Übernehmen', `Beschreibung für ${page.title} übernehmen`, take));
+      };
+      root.append(pages.length ? el('ul', {}, ...pages.map(row)) : el('p', {}, 'Hier fehlt keine Beschreibung.'));
+    },
+  },
+],
+```
+
+- `id` (lower-case letters, digits, hyphens) names it in the address (`#tool.beschreibungen`),
+  `label` and `hint` in the menu; `icon` is one of [icons.js](admin/icons.js), else a wrench.
+- `group`: `'more'` ("Weitere Inhalte", default) or `'site'` ("Website").
+- `roles` says who gets it (default `['administrator', 'editor']`). This only hides it: what a tool
+  changes goes through the same checks as every other edit, in the editor and in the gateway.
+- `relatedTo` names collections (`'pages'`, `'patterns'`, `'forms'`, a post type, a taxonomy) whose
+  entries offer the tool above their fields. Opened there, `tool.entry` is that entry
+  (`#tool.beschreibungen:page:index`).
+- `render(root, tool)` draws into `root`, may be async, and is called again after each change.
+  A mistake in it shows a message in its place; the rest of the editor goes on.
+
+`tool` offers:
+
+| | |
+|---|---|
+| `entry` | The entry it was opened from, or `null`. |
+| `entries(collection)` | The entries in the language being edited: `{ collection, slug, title, canEdit, data }`. `data` is a copy. |
+| `update(entry, (data) => { … })` | Changes an entry as one unsaved change with undo, saved with "Speichern". `false` when it is gone or the user may not change it. |
+| `open(entry)` | Opens an entry in the editor. |
+| `el(tag, props, ...children)`, `button(text, title, onClick, className)` | Elements in the editor's look. |
+| `toast(text, { error })`, `confirm(title, text, yes)` | A message, and a question answered with `true` or `false`. |
+| `language`, `locale`, `signal` | The language being edited, the admin's language, and an `AbortSignal` that ends when the tool is left. |
+
+A tool is part of the theme and runs in the browser of everyone who opens it, so add only code you
+trust, as for the rest of the theme. It gets no access to the session, and the gateway never runs it.
+`werft check` names mistakes in the declaration.
 
 ### Whether a save is online
 
@@ -368,11 +443,13 @@ show every part.
      The editor shows character and item counts while typing (on the page a text stops at its
      `maxLength`), marks violations and blocks saving with one message naming the entry and field (`recommendedLength` only warns and does
      not block saving); existing content that breaks a new limit still opens in the editor and saves
-     once fixed. `werft check` enforces the same rules before deploy; the gateway does not.
+     once fixed. `werft check` enforces the same rules before deploy. The gateway refuses a save that
+     adds a violation or is not valid JSON, whatever the client; an entry that broke a rule before can
+     be repaired bit by bit.
    - `renderPage(page, ctx)`: the page frame around `ctx.blocks(page.sections)`. Render sections
      through `ctx.blocks()` (and check block types with `ctx.uses()`), which omit expired sections
      and patterns.
-   - Optional: [`templates`](#page-templates-and-section-rules), [`help`](#help-in-the-editor), [`menus`](#menus), `settingsFields`, `formFields`, `postType`
+   - Optional: [`templates`](#page-templates-and-section-rules), [`help`](#help-in-the-editor), [`tools`](#tools-in-the-editor), [`menus`](#menus), `settingsFields`, `formFields`, `postType`
      (`{ name, label, singular, fields, date }`), `staticDir` (CSS, JS, fonts copied as they are; a link
      is copied as what it leads to, a broken one is skipped and named).
    - Site settings and menus are the administrators'. A theme can replace a built-in site setting
@@ -383,7 +460,7 @@ show every part.
      without it opens only its fields that have it. `show: 'administrator'` keeps a field (and
      everything inside it) for administrators and hides it from everyone else, also inside an
      opened group, e.g. for a tracking code only the maintainer sets. Editors find what is opened
-     to them under "Einstellungen" ("Website", "Menüs") and on the page; nothing else of the
+     to them under "Website" in the menu ("Website-Einstellungen", "Menüs") and on the page; nothing else of the
      settings, no redirects and no users. The gateway compares an editor's save of
      `settings/site.json` or `settings/menus.json` (in any language) with the file before, key by
      key, and refuses it if it changes anything not opened (werft's own settings such as the site's
@@ -801,7 +878,14 @@ and pushed there:
    with `npm run build && npx werft publish`.
 
 `werft publish` sends only changed files, signed with HMAC-SHA256 (requests older than 5 minutes are
-refused). The receiver only writes and deletes files it published itself, refuses PHP and other
+refused). They wait in `.werft-publish/` in the web root, which is closed to visitors, and the site
+changes only once all have arrived. The receiver installs images and styles first, then pages, then
+removes obsolete files. An interrupted upload leaves the site as it was, and the next upload resumes
+where it stopped. The final request replaces individual files in order. If the host interrupts that
+request, visitors can see a mix of versions until you rerun `werft publish`. Of two publishes at the same
+time the one that began last counts; the other stops with an error. With a `werft-publish.php` from
+werft 0.10 or older, files are replaced one after the other as before, and `werft publish` says so:
+copy the current file there and set the secret again. The receiver only writes and deletes files it published itself, refuses PHP and other
 code files (also as an inner extension, as in `x.php.html`) and PHP configuration (`php.ini`,
 `.user.ini`, any `.ini`), accepts `.htaccess` only with redirect lines and a local `ErrorDocument 404 /….html`
 (see [Not-found page](#not-found-page)), the lines of [HTTPS and security headers](#https-and-security-headers)
@@ -862,7 +946,7 @@ headers: {    // sent with every file
   lines and nothing that sets a handler, `php_value`, `Options`, `SetEnv`, an expression or another
   rewrite.
 - Before switching them on: copy the current `werft-publish.php` to the web space (an older one
-  refuses the new `.htaccess` with 422, the publish protocol is unchanged), make sure the domain
+  refuses the new `.htaccess` with 422), make sure the domain
   has a certificate, and set `WERFT_PUBLISH_URL` to `https://…`. Once the `.htaccess` is out, a
   publish to `http://` stops with "… redirects to https://…; set WERFT_PUBLISH_URL to that
   address." `Strict-Transport-Security` makes browsers use https:// for the domain for a year, even
@@ -1400,8 +1484,13 @@ entry creates a link (valid 1, 7 or 30 days), copies it and revokes it there.
   entry's folder on the site, so stylesheets, images and links work.
 - It runs in a sandbox (`Content-Security-Policy: sandbox`, without `allow-same-origin`): it is
   served on the admin's host, and a script in a draft must not act there for whoever opens the
-  link. In the sandbox the page has no origin, so what the browser loads only with CORS, the
-  site's own web fonts and `type="module"` scripts, may be missing from the preview.
+  link. In the sandbox the page has no origin, so the browser loads the site's own web fonts and
+  `type="module"` scripts only with CORS. For fonts (`.woff2`, `.woff`, `.ttf`, `.otf`) `werft dev`
+  and `werft serve` send `Access-Control-Allow-Origin: *`; Cloudflare Pages
+  [sends it](https://developers.cloudflare.com/pages/configuration/serving-pages/#headers) with every
+  static file, unless a `_headers` file removes it. A proxy in front has to keep it. The editor's
+  thumbnails of sections and templates load their fonts the same way. Module scripts may be
+  missing from a preview on a Node server.
 - The token is signed, ends with its date, and is listed in `.werft/sessions.json` on the branch
   `werft-sessions` (see [Sessions](#sessions)) until it expires or is revoked. Every view reads
   the list, so a revoked link stops at once. Creating and revoking are one commit each there.
@@ -1528,7 +1617,8 @@ submissions through it. werft 0.6 took submissions for every form: after updatin
 for each form that posts to the gateway. By default the gateway commits each submission as
 `.werft/submissions/<form>/<time>-<random>.json` to the branch `werft-submissions`, which it creates
 with the first one; the site's own branch and history stay untouched. Administrators and editors
-read them in the editor under "Einsendungen" (shown when the site has a form), download them as
+read them in the editor under "Einsendungen" (in the menu, and on a form, when a form takes submissions or
+some are still kept; `#submissions` in the address opens it at any time), download them as
 CSV and delete them. In the CSV, a cell that begins with a tab or line break, or whose
 first non-whitespace character is `=`, `+`, `-` or `@`, gets a leading `'`, so a visitor's text never becomes a
 spreadsheet formula. Submissions hold personal data: keep the
@@ -1716,7 +1806,7 @@ external requests or cookies.
 |---|---|---|
 | Sign-in and account details | The gateway checks passwords and two-factor codes. The site's git branch stores names, e-mail addresses, roles, language, password hashes and, when enabled, encrypted two-factor secrets and hashed recovery codes in `.werft/users.json`. Editor saves record the editor's name and e-mail as commit author. | Accounts stay until removed. Past versions and authors remain in git history. |
 | Active sessions | The browser's open editor holds the access token. The browser holds the refresh token in the `werft_refresh` cookie, scoped to `/api/werft/`. The tokens contain the account's e-mail address. | Access token valid for 12 hours, refresh token for 30 days. Renewal issues new tokens. |
-| Sign-outs, preview links and alerts | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, consumed two-factor tickets, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address; `.werft/alerts.json` on the same branch holds keys of reported publish failures. | The next write drops expired session and preview entries and keeps at most the 50 newest alert keys. All-device sign-outs count for 365 days and preview links last 1, 7 or 30 days unless revoked sooner. Past records remain in git history. |
+| Sign-outs, preview links and alerts | `.werft/sessions.json` on `werft-sessions` holds ended session IDs, consumed two-factor tickets, e-mail addresses and times for sign-outs on all devices, and preview link records with the creator's address; `.werft/revisions/` holds changes kept for later with the name and e-mail address of who kept them; `.werft/alerts.json` on the same branch holds keys of reported publish failures. | The next write drops expired session and preview entries and keeps at most the 50 newest alert keys. All-device sign-outs count for 365 days and preview links last 1, 7 or 30 days unless revoked sooner. Changes kept for later stay until published or dropped. Past records remain in git history. |
 | Editor browser data | Local storage holds the remembered e-mail addresses and device tokens, editor preferences and unsaved edits. | Device tokens are valid for 365 days. The browser can keep their records and preferences until its site data is cleared. Saving, discarding or signing out removes the corresponding unsaved edits. |
 | Accepted form submissions with storage enabled | The gateway commits the form name, time and submitted fields to `.werft/submissions/` on `werft-submissions`. The saved file excludes the request's IP address and referrer. A file name can include a short keyed hash of the visitor's e-mail for confirmations. | Until deleted by an editor or administrator. Deleting rewrites the branch without its old history. Clones, CSV downloads, e-mails and old git objects can still hold copies. |
 | Confirmations for email-only forms | Only the UTC day and a keyed hash of that day and the lowercase address, as an empty file on `werft-submissions`. | Until the first successful submission or cleanup tick after the UTC day ends. Unreachable Git objects and clones can still hold the marker. |

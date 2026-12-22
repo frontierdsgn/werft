@@ -11,11 +11,11 @@
 </head>
 <body>
 <div id="ve-app" hidden data-side="closed">
-<aside id="ve-side" aria-label="Inhalte" data-t-label="side.label">
-  <header><strong id="ve-site"></strong><span id="ve-user"></span></header>
+<aside id="ve-side" aria-label="Menü" data-t-label="side.menu">
+  <header><div><strong id="ve-site"></strong><span id="ve-user"></span></div><button id="ve-side-close" type="button" class="ve-tool" data-t="close">Schließen</button></header>
   <div id="ve-languages" class="ve-languages" hidden><span id="ve-languages-label" data-t="side.language">Sprache</span><div class="ve-seg" role="group" aria-labelledby="ve-languages-label"></div></div>
   <div class="ve-search"><input id="ve-search" type="search" placeholder="Suchen …" aria-label="Inhalte durchsuchen" data-t-placeholder="search.placeholder" data-t-label="search.label" autocomplete="off" spellcheck="false"><kbd data-t="search.key">Strg K</kbd></div>
-  <nav aria-label="Seiten" data-t-label="pages"><div id="ve-pages"></div><footer id="ve-side-foot"></footer></nav>
+  <nav aria-label="Menü" data-t-label="side.menu"><div id="ve-side-list"><div id="ve-pages"></div><div id="ve-side-tools"></div></div><footer id="ve-side-foot"></footer></nav>
 </aside>
 <div id="ve-scrim" hidden></div>
 <div id="ve-main">
@@ -29,11 +29,15 @@
           <iframe id="ve-frame" title="Vorschau der Seite" data-t-title="frame.title"></iframe>
         </div>
       </div>
+      <div id="ve-stage-tools"></div>
     </div>
-    <main id="ve-form"></main>
-    <aside id="ve-panel" hidden aria-label="Einstellungen" data-t-label="panel.label"></aside>
+    <div id="ve-inspector">
+      <div id="ve-pane-switch" class="ve-pane-switch"></div>
+      <main id="ve-form"></main>
+    </div>
+    <aside id="ve-panel" hidden aria-label="Bearbeiten" data-t-label="edit"></aside>
   </div>
-  <div id="ve-phonebar" role="toolbar" aria-label="Inhalt, Vorschau und Speichern" data-t-label="phonebar.label"></div>
+  <div id="ve-phonebar" role="toolbar" aria-label="Inhalt, Details, Vorschau und Speichern" data-t-label="phonebar.label"></div>
 </div>
 <div id="ve-toast" role="status" hidden></div>
 

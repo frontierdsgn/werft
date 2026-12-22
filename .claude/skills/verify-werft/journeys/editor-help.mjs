@@ -16,13 +16,15 @@ try {
     expect(await card.getByRole('listitem').count() === 3, 'three steps');
     await page.getByRole('button', { name: 'Hilfe', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Hilfe' });
-    expect(await help.locator('summary').count() === 6, 'six built-in guides');
+    // The guides are about what this site and role have: there is no post type here to add a post to.
+    const guides = await help.locator('summary').allTextContents();
+    expect(JSON.stringify(guides) === JSON.stringify(['Einen Text ändern', 'Eine Seite anlegen', 'Ein Bild austauschen', 'Rückgängig', 'Frühere Versionen']), `built-in guides: ${JSON.stringify(guides)}`);
     expect(await help.getByText('Ansprechperson für Ihre Website').isHidden(), 'empty contact stays hidden');
     await help.getByText('Einen Text ändern').click();
-    await help.getByText(/Klicken Sie auf der Seite auf den Text/).waitFor();
+    await help.getByText(/Klicken Sie in der Vorschau auf den Text/).waitFor();
   });
   await j.step('"Verstanden" is remembered after a reload; help opens as a drawer beside the work', async (page) => {
-    await page.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Hilfe' }).getByRole('button', { name: 'Schließen', exact: true }).click();
     await page.getByRole('region', { name: 'So bearbeiten Sie Ihre Website' }).getByRole('button', { name: 'Verstanden' }).click();
     await page.reload();
     await page.getByRole('textbox', { name: 'Titel', exact: true }).waitFor();
@@ -31,8 +33,9 @@ try {
     await page.getByRole('dialog', { name: 'Hilfe' }).waitFor();
     // A drawer, not a modal dialog: the content panel stays usable beside it.
     expect(await page.getByRole('textbox', { name: 'Titel', exact: true }).isEditable(), 'the panel stays usable with help open');
-    await page.getByRole('button', { name: 'Schließen', exact: true }).click();
-    expect(await page.getByRole('button', { name: 'Hilfe', exact: true }).evaluate((n) => document.activeElement === n), 'the focus is not back on "Hilfe"');
+    await page.getByRole('dialog', { name: 'Hilfe' }).getByRole('button', { name: 'Schließen', exact: true }).click();
+    // The toolbar can redraw as the saved revisions arrive. Check the current Help button.
+    await page.getByRole('button', { name: 'Hilfe', exact: true }).and(page.locator(':focus')).waitFor({ timeout: 5000 });
   });
 
   await j.page.goto('about:blank');
@@ -67,7 +70,7 @@ try {
     const head = j.git('rev-parse', 'HEAD');
     await title.fill('Noch nicht gespeichert');
     await page.getByRole('button', { name: 'Hilfe', exact: true }).click();
-    await page.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Hilfe' }).getByRole('button', { name: 'Schließen', exact: true }).click();
     expect(await title.inputValue() === 'Noch nicht gespeichert', 'edit still present');
     expect(await page.getByRole('button', { name: 'Speichern (Strg+S)' }).isEnabled(), 'edit still unsaved');
     expect(j.git('rev-parse', 'HEAD') === head, 'help did not save');
@@ -76,16 +79,20 @@ try {
   await j.step('The account language changes the help to English', async (page) => {
     await (await sidebar(page)).getByRole('button', { name: /^Mein Konto/ }).click();
     await page.getByLabel('Sprache der Redaktion').selectOption('en');
+    // Storing the language is a commit, which werft dev builds and then reloads the editor for: not
+    // before the message was seen.
+    await page.evaluate(() => document.addEventListener('werft:reload', (event) => event.preventDefault()));
     await page.getByRole('button', { name: 'Sprache speichern' }).click();
     await page.getByRole('status').filter({ hasText: /Language saved|Sprache gespeichert/ }).waitFor();
-    // Storing the language is a commit, which werft dev builds and then reloads the editor for.
-    await page.waitForTimeout(2000);
+    await j.built();
+    await page.waitForTimeout(1500);
+    await page.reload();
     await page.locator('#ve-app:not([hidden])').waitFor();
     await page.getByRole('button', { name: 'Help', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Help' });
     await help.getByRole('heading', { name: 'Your website contact' }).waitFor();
     await help.getByText('Change text', { exact: true }).click();
-    await help.getByText(/Click the text on the page and type/).waitFor();
+    await help.getByText(/Click the text in the preview and type/).waitFor();
     await help.getByText('Den Textabschnitt nutzen').waitFor();
     await help.getByRole('link', { name: 'help@example.test' }).waitFor();
   });

@@ -14,11 +14,46 @@ export function changeCount(items, dirty) {
   return dirty ? Math.max(1, items.length) : 0;
 }
 
-// How many submissions are newer than the last look (an ISO time; none: all are new).
-export function newSince(forms = [], seen = null) {
-  const since = seen ? Date.parse(seen) : NaN;
-  return forms.flatMap((form) => form.submissions ?? [])
-    .filter((s) => Number.isNaN(since) || Date.parse(s.received_at) > since).length;
+// What this browser last showed of the submissions, kept as text: when all of them were shown, and
+// when a form's own were. Earlier versions kept only the time of the first.
+export function readSeen(text) {
+  try {
+    const seen = JSON.parse(text);
+    if (seen && typeof seen === 'object') return { all: seen.all ?? null, forms: { ...seen.forms } };
+  } catch { /* a time by itself */ }
+  return { all: Number.isNaN(Date.parse(text)) ? null : text, forms: {} };
+}
+
+// form: the slug of the form whose submissions are shown; none: all.
+export const markSeen = (seen, form = null, now = new Date()) => (form
+  ? { ...seen, forms: { ...seen.forms, [form]: now.toISOString() } }
+  : { all: now.toISOString(), forms: {} });
+
+// Whether "Einsendungen" has something to show, on the site or (slug) for one form: a form takes
+// submissions, or some are kept from a form that no longer does. A form is what its first file says,
+// the default language's before a translation (gateway/submissions.js).
+// files: Map path → { data }; dirs: the languages' content folders, the default language's first;
+// inbox: the gateway's answer (null: not read yet, false: it could not be read, so every form counts).
+export function offersSubmissions({ files, dirs, inbox }, slug = null) {
+  const forms = new Map();
+  for (const dir of dirs) {
+    for (const [path, f] of files) {
+      if (!f.data || !path.startsWith(`${dir}/forms/`)) continue;
+      const name = path.slice(dir.length + 7, -5);
+      if (!forms.has(name)) forms.set(name, f.data.receive === true);
+    }
+  }
+  const asked = (name) => slug === null || name === slug;
+  return [...forms].some(([name, receives]) => asked(name) && (receives || inbox === false))
+    || (inbox || []).some((form) => asked(form.slug) && form.submissions?.length > 0);
+}
+
+// How many submissions are newer than the last look at them (never looked: all are new).
+export function newSubmissions(forms = [], seen = readSeen(null)) {
+  return forms.reduce((count, form) => {
+    const since = Math.max(...[seen.all, seen.forms[form.slug]].map((time) => Date.parse(time) || 0));
+    return count + (form.submissions ?? []).filter((s) => Date.parse(s.received_at) > since).length;
+  }, 0);
 }
 
 // Cuts a text typed on the page to a field's maximum length, counted as the field counts it

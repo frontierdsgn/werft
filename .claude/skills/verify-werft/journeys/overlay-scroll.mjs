@@ -99,14 +99,13 @@ function findBandTop(img, x0, x1, y0, y1, match, { minFrac = 0.4, minHeight = 12
   return null;
 }
 
-// Match #3d6fff (61, 111, 255) specifically so default browser link blue (#0000ee) never matches.
-const isOverlayBlue = (r, g, b) => r >= 35 && r <= 110 && g >= 80 && g <= 155 && b >= 200;
-const isToolbarDark = (r, g, b) =>
-  (Math.abs(r - 42) <= 14 && Math.abs(g - 46) <= 14 && Math.abs(b - 52) <= 14)
-  || (Math.abs(r - 74) <= 16 && Math.abs(g - 80) <= 16 && Math.abs(b - 90) <= 16);
+// The editor's mark #11654f (17, 101, 79), its white lettering's edges included. The photo's teal
+// #355c67 has more blue than green, the browser's link blue no green at all.
+const isOverlayMark = (r, g, b) => r <= 140 && g - r >= 40 && g - b >= 8;
+const isToolbarWhite = (r, g, b) => Math.min(r, g, b) >= 244;
 const isPhotoTeal = (r, g, b) => Math.abs(r - 53) <= 22 && Math.abs(g - 92) <= 22 && Math.abs(b - 103) <= 22;
 
-// Finds the photo's top edge (transition into teal #355c67, allowing a 2px blue outline) and blue outline.
+// Finds the photo's top edge (transition into teal #355c67, allowing a 2px outline) and the outline.
 function findPhotoTopAndOutline(img, x0, x1, y0, y1) {
   let yPhoto = null;
   let yOutline = null;
@@ -118,13 +117,24 @@ function findPhotoTopAndOutline(img, x0, x1, y0, y1) {
   }
   if (yPhoto !== null) {
     for (let y = Math.max(y0, yPhoto - 8); y <= Math.min(y1 - 1, yPhoto + 4); y++) {
-      let blue = 0;
-      for (let x = x0; x < x1; x++) if (isOverlayBlue(...rgbAt(img, x, y))) blue++;
-      if (blue / total > 0.5) { yOutline = y; break; }
+      let mark = 0;
+      for (let x = x0; x < x1; x++) if (isOverlayMark(...rgbAt(img, x, y))) mark++;
+      if (mark / total > 0.5) { yOutline = y; break; }
     }
   }
   return { yPhoto, yOutline };
 }
+
+// The section's tool bar: white on the photo, or above a narrow section white on the white page,
+// where its border shows as a line darker than what is two rows above and below it.
+function findBorder(img, x0, x1, y0, y1) {
+  const light = (y) => { let sum = 0; for (let x = x0; x < x1; x++) sum += rgbAt(img, x, y).reduce((a, b) => a + b) / 3; return sum / (x1 - x0); };
+  for (let y = y0 + 2; y < y1 - 2; y++) if (light(y) < light(y - 2) - 8 && light(y) < light(y + 2) - 8) return y;
+  return null;
+}
+const findBar = (img, bar, yPhoto, onPhoto, y0, y1) => (onPhoto
+  ? findBandTop(img, Math.round(bar.left + 6), Math.round(bar.right - 6), yPhoto + 2, y1, isToolbarWhite, { minHeight: 20 })
+  : findBorder(img, Math.round(bar.left + 6), Math.round(bar.right - 6), y0, yPhoto - 2));
 
 async function prepareDomSamples(page, { delta, wheel }) {
   await page.evaluate(({ delta, wheel }) => {
@@ -258,10 +268,11 @@ try {
       const stripX1 = Math.max(stripX0 + 10, Math.round(geom.add.left - 6));
       const rest = {
         ...findPhotoTopAndOutline(restPng, stripX0, stripX1, y0, y1),
-        chip: findBandTop(restPng, Math.round(geom.chip.left + 3), Math.round(geom.chip.right - 3), y0, y1, isOverlayBlue),
-        add: findBandTop(restPng, Math.round(geom.add.left + 6), Math.round(geom.add.right - 6), y0, y1, isOverlayBlue),
-        bar: findBandTop(restPng, Math.round(geom.bar.left + 6), Math.round(geom.bar.right - 6), y0, y1, isToolbarDark, { minHeight: 20 }),
+        chip: findBandTop(restPng, Math.round(geom.chip.left + 3), Math.round(geom.chip.right - 3), y0, y1, isOverlayMark),
+        add: findBandTop(restPng, Math.round(geom.add.left + 6), Math.round(geom.add.right - 6), y0, y1, isOverlayMark),
       };
+      const onPhoto = geom.bar.top > rest.yPhoto;
+      rest.bar = findBar(restPng, geom.bar, rest.yPhoto, onPhoto, y0, y1);
       expect(rest.yPhoto !== null && rest.chip !== null && rest.add !== null && rest.bar !== null, `rest detection failed: ${JSON.stringify({ rest, geom })}`);
       const offsets = {
         outline: rest.yOutline !== null ? rest.yOutline - rest.yPhoto : null,
@@ -294,9 +305,9 @@ try {
         const img = decodePng(buf);
         const { yPhoto, yOutline } = findPhotoTopAndOutline(img, stripX0, stripX1, y0, y1);
         if (yPhoto === null) continue;
-        const yChip = findBandTop(img, Math.round(geom.chip.left + 3), Math.round(geom.chip.right - 3), y0, y1, isOverlayBlue);
-        const yAdd = findBandTop(img, Math.round(geom.add.left + 6), Math.round(geom.add.right - 6), y0, y1, isOverlayBlue);
-        const yBar = findBandTop(img, Math.round(geom.bar.left + 6), Math.round(geom.bar.right - 6), y0, y1, isToolbarDark, { minHeight: 20 });
+        const yChip = findBandTop(img, Math.round(geom.chip.left + 3), Math.round(geom.chip.right - 3), y0, y1, isOverlayMark);
+        const yAdd = findBandTop(img, Math.round(geom.add.left + 6), Math.round(geom.add.right - 6), y0, y1, isOverlayMark);
+        const yBar = findBar(img, geom.bar, yPhoto, onPhoto, y0, y1);
         pixelErrors.push({
           yPhoto,
           outline: yOutline !== null && offsets.outline !== null ? Math.abs((yOutline - yPhoto) - offsets.outline) : null,
@@ -313,9 +324,9 @@ try {
       const navTop = Math.round(geom.frame.top + 3);
       const navBottom = Math.round(geom.frame.top + Math.max(12, geom.navHeight - 3));
       const overStickyHeader = {
-        chip: findBandTop(deepPng, Math.round(geom.chip.left + 3), Math.round(geom.chip.right - 3), navTop, navBottom, isOverlayBlue, { minHeight: 4 }),
-        add: findBandTop(deepPng, Math.round(geom.add.left + 6), Math.round(geom.add.right - 6), navTop, navBottom, isOverlayBlue, { minHeight: 4 }),
-        bar: findBandTop(deepPng, Math.round(geom.bar.left + 6), Math.round(geom.bar.right - 6), navTop, navBottom, isToolbarDark, { minHeight: 4 }),
+        chip: findBandTop(deepPng, Math.round(geom.chip.left + 3), Math.round(geom.chip.right - 3), navTop, navBottom, isOverlayMark, { minHeight: 4 }),
+        add: findBandTop(deepPng, Math.round(geom.add.left + 6), Math.round(geom.add.right - 6), navTop, navBottom, isOverlayMark, { minHeight: 4 }),
+        bar: findBorder(deepPng, Math.round(geom.bar.left + 6), Math.round(geom.bar.right - 6), navTop, navBottom),
       };
       const headerTop = await section.evaluate((node) => node.ownerDocument.querySelector('nav').getBoundingClientRect().top);
       j.record(`${label}-pixels.json`, { frameCount: frames.length, offsets, pixelErrors, overStickyHeader, headerTop });

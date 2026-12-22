@@ -1,6 +1,8 @@
 // Feature phone-layout: on a 390 × 844 screen the editor is the list, then the entry's panel with a
-// bottom bar Inhalt / Vorschau / Speichern; "Vorschau" shows the page with the unsaved change, a
-// tapped section opens in "Inhalt", "Speichern" commits, "← Inhalte" goes back to the list. Every
+// bottom bar Inhalt / Details / Vorschau / Speichern; the line below the title says what visitors see
+// and whether everything is saved; "Vorschau" shows the page with the unsaved change, a tapped
+// section opens in "Inhalt", and each part comes back scrolled as it was left; "Speichern" commits,
+// "← Menü" goes back to the list. Every
 // target is at least 44 px and nothing scrolls sideways. (phone-editing drives the frequent tasks
 // with touch in Chromium and WebKit; this is the layout in the journey harness.)
 //   node journeys/phone-layout.mjs <run-dir>
@@ -10,7 +12,8 @@ const j = await journey(process.argv[2], 'phone-layout');
 const stamp = Date.now().toString(36);
 const heading = `Willkommen Handy ${stamp}`;
 const wait = { timeout: 15000 };
-const bar = j.page.getByRole('toolbar', { name: 'Inhalt, Vorschau und Speichern' });
+const facts = j.page.locator('#ve-top .ve-top-facts');
+const bar = j.page.getByRole('toolbar', { name: 'Inhalt, Details, Vorschau und Speichern' });
 // Buttons, fields and summaries on screen below 44 px, and sideways scrolling.
 const measure = (page) => page.evaluate(() => {
   const small = [...document.querySelectorAll('button, a[href], summary, input:not([type=file]):not([type=checkbox]):not([type=radio]), select, textarea')]
@@ -30,21 +33,20 @@ try {
     j.record('list.json', m);
     expect(!m.small.length && m.sideways <= 0, `list: ${JSON.stringify(m)}`);
   });
-  await j.step('a tap on Start opens its panel with Inhalt / Vorschau / Speichern below', async (page) => {
+  await j.step('a tap on Start opens its panel with Inhalt / Details / Vorschau / Speichern below', async (page) => {
     await page.getByRole('navigation').getByRole('button', { name: /^Start/ }).click();
     await page.getByRole('heading', { name: 'Start', level: 1 }).waitFor(wait);
     const buttons = await bar.getByRole('button').evaluateAll((nodes) => nodes.map((n) => ({ text: n.textContent, pressed: n.getAttribute('aria-pressed'), height: Math.round(n.getBoundingClientRect().height) })));
     const box = await bar.boundingBox();
     j.record('bottom-bar.json', { buttons, box });
-    expect(buttons.map((b) => b.text).join('|') === 'Inhalt|Vorschau|Speichern' && buttons[0].pressed === 'true', `bar: ${JSON.stringify(buttons)}`);
+    expect(buttons.map((b) => b.text).join('|') === 'Inhalt|Details|Vorschau|Speichern' && buttons[0].pressed === 'true', `bar: ${JSON.stringify(buttons)}`);
     expect(Math.round(box.y + box.height) === 844, `the bar is not at the bottom: ${JSON.stringify(box)}`);
     expect(await page.locator('#ve-side').isHidden() && await page.locator('#ve-stage').isHidden(), 'the list or the page is shown beside the panel');
     // The texts point to "Vorschau" below, not to a page beside the panel.
-    const lead = await page.getByRole('main').locator('.ve-lead').first().textContent();
     const steps = await page.getByRole('region', { name: 'So bearbeiten Sie Ihre Website' }).getByRole('listitem').allTextContents();
-    j.record('phone-texts.json', { lead, steps });
-    expect(lead.includes('„Vorschau“ unten') && !lead.includes('Links'), `lead: ${lead}`);
-    expect(steps[0] === 'Öffnen Sie hier einen Abschnitt und ändern Sie Text oder Bild.' && steps[1].includes('„Vorschau“ unten'), `steps: ${JSON.stringify(steps)}`);
+    j.record('phone-texts.json', { steps });
+    expect(steps[0] === 'Öffnen Sie einen Abschnitt, um Text oder Bilder zu bearbeiten.' && steps[1] === 'Prüfen Sie die Seite unter „Vorschau“.', `steps: ${JSON.stringify(steps)}`);
+    expect(await facts.textContent() === 'VeröffentlichtAlles gespeichert' && await facts.isVisible(), `the line below the title: ${await facts.textContent()}`);
     const m = await measure(page);
     j.record('panel.json', m);
     expect(!m.small.length && m.sideways <= 0, `panel: ${JSON.stringify(m)}`);
@@ -52,6 +54,7 @@ try {
   await j.step('change the heading of the text section in the panel', async (page) => {
     await page.getByRole('group', { name: 'Abschnitte' }).locator('summary').filter({ hasText: 'Text' }).first().click();
     await page.getByRole('textbox', { name: 'Überschrift' }).fill(heading);
+    await facts.getByText('Nicht gespeichert').waitFor(wait);
   });
   await j.step('"Vorschau" shows the page with the unsaved heading', async (page) => {
     await bar.getByRole('button', { name: 'Vorschau' }).click();
@@ -76,8 +79,27 @@ try {
     j.record('index.json', file);
     expect(file.sections[0].heading === heading, `stored heading ${file.sections[0].heading}`);
   });
-  await j.step('"← Inhalte" goes back to the list', async (page) => {
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Inhalte' }).click();
+  await j.step('Inhalt and Details come back from the preview and from each other scrolled as they were left', async (page) => {
+    const form = page.locator('#ve-form');
+    const scrolled = () => form.evaluate((n) => Math.round(n.scrollTop));
+    const scrollTo = (top) => form.evaluate((n, top) => { n.scrollTop = top; return Math.round(n.scrollTop); }, top);
+    const choose = (name) => bar.getByRole('button', { name, exact: true }).click();
+    const content = await scrollTo(160);
+    await choose('Details');
+    expect(await scrolled() === 0, 'Details does not start at its top');
+    const details = await scrollTo(420);
+    await choose('Vorschau');
+    await choose('Details');
+    const back = { details: await scrolled() };
+    await choose('Vorschau');
+    await choose('Inhalt');
+    back.content = await scrolled();
+    j.record('scroll.json', { left: { content, details }, back });
+    expect(content > 0 && details > 0, `nothing to scroll: ${content}, ${details}`);
+    expect(back.content === content && back.details === details, `left ${content}/${details}, back ${back.content}/${back.details}`);
+  });
+  await j.step('"← Menü" goes back to the list', async (page) => {
+    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Menü' }).click();
     await page.getByRole('navigation').waitFor({ state: 'visible' });
     expect(await page.locator('#ve-main').isHidden(), 'the entry stays beside the list');
   });

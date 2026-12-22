@@ -8,7 +8,7 @@
 // be seen, and a page with a block the theme lacks makes it fail; both are removed again.
 import fs from 'node:fs';
 import path from 'node:path';
-import { journey, expect, sidebar } from './lib.mjs';
+import { journey, expect, sidebar, pane } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'save-sequence');
 const stamp = Date.now().toString(36);
@@ -32,7 +32,10 @@ async function waitForBuild(head) {
 }
 const cleanUp = () => {
   const left = [...bulk, broken].filter((file) => fs.existsSync(path.join(pagesDir, file)));
-  if (left.length) outside('Aufgeräumt', () => { for (const file of left) fs.rmSync(path.join(pagesDir, file)); });
+  if (!left.length) return;
+  outside('Aufgeräumt', () => { for (const file of left) fs.rmSync(path.join(pagesDir, file)); });
+  // A build that began before the commit names the commit before: a touched page asks for another one.
+  fs.utimesSync(path.join(pagesDir, 'index.json'), new Date(), new Date());
 };
 const state = (page) => page.locator('#ve-top .ve-state');
 const saveButton = (page) => page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Speichern (Strg+S)' });
@@ -54,10 +57,11 @@ try {
     await page.getByRole('textbox', { name: 'Titel', exact: true }).fill(`Kontakt ${stamp}`);
     const pill = page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: '2 Änderungen' });
     await pill.click();
-    const listed = await page.locator('#ve-changes li').allTextContents();
+    // Each changed entry by the name the navigation gives it, below it what changed in it.
+    const listed = await page.locator('#ve-changes .ve-change-list > li').evaluateAll((items) => items.map((li) => `${li.querySelector('.ve-change-entry').textContent}: ${[...li.querySelectorAll('.ve-change-fields li')].map((f) => f.textContent).join(', ')}`));
     const label = await saveButton(page).textContent();
     j.record('changes.json', { pill: await pill.textContent(), listed, button: label });
-    expect(JSON.stringify(listed.sort()) === JSON.stringify([`Seite „Kontakt ${stamp}“`, `Seite „Start ${stamp}“`]), `listed: ${JSON.stringify(listed)}`);
+    expect(JSON.stringify(listed.sort()) === JSON.stringify(['Seite „Kontakt“: Titel', 'Seite „Start“: Titel']), `listed: ${JSON.stringify(listed)}`);
     expect(label === 'Speichern (2)', `the button says ${label}`);
     await pill.click();
   });
@@ -138,6 +142,7 @@ try {
   });
   await j.step('a page deletion reports publishing and online from another entry', async (page) => {
     await open(page, 'Danke');
+    await pane(page, 'Details');
     await page.getByRole('button', { name: 'Seite löschen …' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
     await recordStates(page);

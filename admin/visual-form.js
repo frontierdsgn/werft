@@ -9,6 +9,7 @@ import { toMarkdown, formatBar, editableAsRich } from './visual-rich.js';
 import { NEW_WINDOW, isWebLink } from './links.js';
 import { t, fieldText } from './i18n.js';
 import { lengthStatus, listStatus, fieldIssues } from './limits.js';
+import { same } from './unsaved.js';
 import { autoOpenListCount, isPhoneViewport } from './phone.js';
 
 const seededLists = new WeakMap();
@@ -453,9 +454,11 @@ function control(field, holder, ctx, path, siblings = []) {
       return labelled(field, el('div', { className: 've-focus-field' }, area, none, reset));
     }
     case 'object': {
-      // A missing group joins the content on its first edit, so opening a form changes nothing.
+      // A missing group joins the content on its first edit, so opening a form changes nothing, and
+      // leaves it once it is empty again.
       const value = holder[name] ?? emptyValue(field) ?? {};
-      const inner = buildForm(field.fields ?? [], value, { ...ctx, inCollapsed: Boolean(ctx.inCollapsed || field.collapsed), onChange: () => { holder[name] ??= value; update(true); ctx.onChange(); } }, path);
+      const empty = holder[name] === undefined ? structuredClone(value) : null;
+      const inner = buildForm(field.fields ?? [], value, { ...ctx, inCollapsed: Boolean(ctx.inCollapsed || field.collapsed), onChange: () => { if (empty && same(value, empty)) delete holder[name]; else holder[name] ??= value; update(true); ctx.onChange(); } }, path);
       const labelNode = [fieldText(field.label) ?? name, field.required === true ? el('span', { className: 've-required', 'aria-hidden': 'true' }, ' *') : null];
       const container = field.collapsed
         ? el('details', { className: 've-details' }, el('summary', {}, ...labelNode), inner)

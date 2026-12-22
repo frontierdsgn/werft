@@ -10,6 +10,9 @@ page (`#ve-banner`, `role=alert`) that stays: what was not published, that the c
 "Die Website zeigt weiter den Stand von HH:MM.", "Noch einmal prüfen" (asks the host again, e.g.
 after the cause is fixed; werft cannot start a build without a new commit) and "Ausblenden".
 
+Two people at once: [save-conflict.md](./save-conflict.md). Changes nobody should see yet:
+[keep-for-later.md](./keep-for-later.md).
+
 Run `node journeys/save-sequence.mjs "$RUN"`. Like `save-status`, it commits 3000 small pages beside
 the editor so the build takes long enough to be seen, and a page with a block the theme lacks so
 the build fails; it removes both again (also when a step fails).

@@ -12,3 +12,7 @@ Run `node journeys/languages.mjs "$RUN"`. It adds `languages: ['de', 'en']` to t
 
 - **Proof.** `switched.json` (the top bar, the address, no title field), `saved.json` (the English
   file and the commit's files), a screenshot per step.
+
+`node journeys/section-examples.mjs "$RUN"` adds an English home page too: "+ Abschnitt hinzufügen"
+offers the sections of the language being edited ("mit Beispielinhalt"), and names the language where
+only another one has the kind of section ("mit Beispielinhalt (Englisch)"). Nothing is saved.

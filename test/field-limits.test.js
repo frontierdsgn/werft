@@ -7,12 +7,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { registerHooks } from 'node:module';
+import './admin-imports.js';
 import { fields } from '../lib/index.js';
 import { validateField, validateFields, schemaForContent, visibleLength, fieldLimits, allowsSection, canShiftSections } from '../lib/schema.js';
 import { checkContent } from '../lib/check.js';
-import { setLocale } from '../admin/i18n.js';
-import { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } from '../admin/limits.js';
+
+const { setLocale } = await import('../admin/i18n.js');
+const { lengthStatus, listStatus, fieldIssues, collectSaveErrors, saveBlockedMessage } = await import('../admin/limits.js');
 
 const cli = fileURLToPath(new URL('../bin/werft.js', import.meta.url));
 const werft = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
@@ -419,16 +420,6 @@ export default {
 });
 
 test('buildForm leaves a legacy non-string date blank without throwing and keeps the stored value until edited', async (t) => {
-  const libDir = new URL('../lib/', import.meta.url);
-  const hook = registerHooks({
-    resolve: (specifier, context, next) => {
-      if (specifier === 'werft') return next(new URL('index.js', libDir).href, context);
-      if (specifier.startsWith('werft/')) return next(new URL(`${specifier.slice(6)}.js`, libDir).href, context);
-      return next(specifier, context);
-    },
-  });
-  t.after(() => hook.deregister());
-
   const prevDocument = globalThis.document;
   const makeNode = (tag) => {
     const attrs = new Map();
