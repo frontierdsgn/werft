@@ -5,7 +5,7 @@
 - Gate: `npm test` (CI job `gate`, also the pre-push hook). Focused test: `node --test test/gateway.test.js`, or `node --test --test-name-pattern "<name>" test/*.test.js`.
 - Setup: `npm ci`, then `git config core.hooksPath .githooks` once per checkout.
 - Landing: PR, squash-merged on a green gate; agents land: yes
-- Release: release-please PR; agents release: no
+- Agents may merge release-please PRs after CI and independent review pass.
 - Outside issues and PRs: agents triage; outside PRs merge: owner approves
 - Sensitive paths: `gateway/`, `admin/session.js`, `lib/publish.js`, `adapters/`, `bin/werft.js`, `lib/index.js`, `lib/node.js`, `package.json`, `package-lock.json`, `scripts/release.js`, `.github/`, `release-please-config.json`, `.release-please-manifest.json`, `.githooks/`, `.agents/`, `AGENTS.md`, setup, hosting or contribution rules in `README.md` or `CONTRIBUTING.md`, and any change to the public interface (package exports, CLI, gateway API, theme API).
 
