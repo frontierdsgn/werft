@@ -9,6 +9,27 @@ import { t, fieldText } from './i18n.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const canon = (v) => JSON.stringify(v) ?? '';
+
+// Whether two values hold the same content. The order of an object's fields says nothing: a field
+// that was emptied and filled in again stands last.
+export function same(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => same(v, b[i]));
+  if (!isObject(a) || !isObject(b)) return false;
+  const keys = Object.keys(a).filter((k) => a[k] !== undefined);
+  return keys.length === Object.keys(b).filter((k) => b[k] !== undefined).length && keys.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
+}
+// The same content with each object's fields in the order they have in `saved`, new ones after them,
+// so a saved file shows only what changed. List entries are found again where they moved.
+export function orderedAs(saved, value) {
+  if (Array.isArray(value) && Array.isArray(saved)) {
+    const from = new Map(matchItems(saved, value).map(([i, j]) => [j, i]));
+    return value.map((item, j) => (from.has(j) ? orderedAs(saved[from.get(j)], item) : item));
+  }
+  if (!isObject(value) || !isObject(saved)) return value;
+  return Object.fromEntries([...new Set([...Object.keys(saved), ...Object.keys(value)])]
+    .filter((key) => Object.hasOwn(value, key)).map((key) => [key, orderedAs(saved[key], value[key])]));
+}
 const getAt = (root, path) => path.reduce((value, key) => value?.[key], root);
 const startsWith = (path, prefix) => prefix.length <= path.length && prefix.every((key, i) => path[i] === key);
 

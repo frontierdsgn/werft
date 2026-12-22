@@ -59,7 +59,7 @@ export async function api(path, { method = 'GET', body, raw = false } = {}, retr
   if (raw) return response;
   const data = (response.headers.get('content-type') ?? '').includes('json') ? await response.json() : await response.text();
   if (!response.ok) throw Object.assign(new Error(data?.message ?? response.statusText), {
-    status: response.status, hasMessage: typeof data?.message === 'string' && data.message.length > 0,
+    status: response.status, hasMessage: typeof data?.message === 'string' && data.message.length > 0, conflicts: data?.conflicts,
   });
   return data;
 }

@@ -4,7 +4,7 @@
 //   node journeys/missing-preview.mjs <run-dir>
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { journey, expect, sidebar } from './lib.mjs';
+import { journey, expect, sidebar, builtFrom } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'missing-preview');
 const wait = { timeout: 15000 };
@@ -12,14 +12,11 @@ const main = j.page.getByRole('main');
 const config = join(j.run.site, 'werft.config.js');
 const source = await fs.readFile(config, 'utf8');
 try {
+  const since = Date.now();
   await fs.writeFile(config, source.replace('export default {', "export default { languages: ['de', 'en'],"));
   // werft dev serves the changed configuration to the editor before it signs in.
-  for (let tries = 0; ; tries++) {
-    const response = await fetch(`${j.run.url}/admin/site/werft.config.js`);
-    if (response.ok && (await response.text()).includes("languages: ['de', 'en']")) break;
-    expect(tries < 50, 'werft dev does not serve the second language');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  await builtFrom(j.run, j.git('rev-parse', 'HEAD').trim(), 30000, since);
+  expect((await (await fetch(`${j.run.url}/admin/site/werft.config.js`)).text()).includes("languages: ['de', 'en']"), 'werft dev does not serve the second language');
   await j.signIn();
   await j.step('switch to a language with no home page', async (page) => {
     await sidebar(page);

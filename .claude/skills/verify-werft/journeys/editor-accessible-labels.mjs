@@ -18,7 +18,7 @@ try {
   await j.signIn();
   await j.step('the navigation and image field have accessible names', async (page) => {
     await sidebar(page);
-    const nav = page.getByRole('navigation', { name: 'Seiten' });
+    const nav = page.getByRole('navigation', { name: 'Menü' });
     await nav.getByRole('button', { name: /^Start/ }).click({ timeout: 5000 });
     const section = page.getByRole('group', { name: 'Abschnitte' }).locator('details').first();
     if (!(await section.evaluate((node) => node.open))) await section.locator('summary').click();

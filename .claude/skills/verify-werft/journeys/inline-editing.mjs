@@ -206,7 +206,7 @@ try {
   await j.step('"Alle Änderungen verwerfen …" brings the label and the text back, nothing is saved', async (page) => {
     const head = j.git('rev-parse', 'HEAD').trim();
     await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: /Änderung/ }).click();
-    const list = await page.locator('#ve-changes li').allTextContents();
+    const list = await page.locator('#ve-changes .ve-change-entry').allTextContents();
     j.record('changes.json', list);
     expect(list.length === 2 && list.some((c) => /^Seite „Start.*“$/.test(c)) && list.includes('Formular „Anfrage“'), `the list of changes: ${JSON.stringify(list)}`);
     await page.getByRole('button', { name: 'Alle Änderungen verwerfen …' }).click();

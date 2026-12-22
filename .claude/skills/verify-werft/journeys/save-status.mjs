@@ -18,7 +18,10 @@ const bulk = Array.from({ length: 3000 }, (_, i) => `bulk-${stamp}-${i}.json`);
 const built = () => JSON.parse(fs.readFileSync(path.join(j.run.site, '_site/_werft/build.json'), 'utf8'));
 const cleanUp = () => {
   const left = [...bulk, `kaputt-${stamp}.json`].filter((file) => fs.existsSync(path.join(pagesDir, file)));
-  if (left.length) outside('Aufgeräumt', () => { for (const file of left) fs.rmSync(path.join(pagesDir, file)); });
+  if (!left.length) return;
+  outside('Aufgeräumt', () => { for (const file of left) fs.rmSync(path.join(pagesDir, file)); });
+  // A build that began before the commit names the commit before: a touched page asks for another one.
+  fs.utimesSync(path.join(pagesDir, 'index.json'), new Date(), new Date());
 };
 const checks = [];
 j.page.on('request', (r) => { if (new URL(r.url()).pathname === '/api/werft/live') checks.push(Date.now()); });
@@ -37,7 +40,7 @@ try {
 
   await j.step('save: Wird veröffentlicht …', async (page) => {
     await saveTitle(page, `Start ${stamp}`);
-    await bar(page).getByText('Wird veröffentlicht …').waitFor({ timeout: 10000 });
+    await bar(page).getByText('Wird veröffentlicht …').waitFor({ timeout: 30000 });
   });
   await j.step('then: Online seit …', async (page) => {
     await bar(page).getByText(/^Online seit \d{1,2}:\d{2}$/).waitFor({ timeout: 60000 });

@@ -33,6 +33,7 @@ try {
   j.page.setDefaultTimeout(5000);
   await j.page.goto(new URL('/_werft/media.json', j.run.url).href);
   await j.page.waitForFunction(async () => (await (await fetch('/')).text()).includes('Bild Zwei'));
+  await j.built();
   await j.signIn();
   const camera = (page, heading) => page.locator('#ve-form .ve-list-item')
     .filter({ has: page.locator('summary .ve-list-title').getByText(heading, { exact: true }) });
@@ -78,7 +79,6 @@ try {
     expect(!j.git('ls-tree', '-r', '--name-only', 'HEAD').includes('ungespeichert.png'), 'the undone file was committed');
   });
   await j.step('save an upload from the media library without linking it', async (page) => {
-    await page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Inhalte', exact: true }).click();
     await (await sidebar(page)).getByRole('button', { name: /^Bilder und Dateien/ }).click();
     await page.locator('#ve-form .ve-primary.ve-upload input[type=file]').setInputFiles(photo(libraryPhoto));
     await page.getByText(libraryPhoto, { exact: true }).waitFor();

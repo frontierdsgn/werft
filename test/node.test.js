@@ -25,6 +25,7 @@ before(async () => {
   write('content/settings/redirects.json', '{"redirects":[{"from":"/old.v1/*","to":"/new/:splat","status":302}]}\n');
   write('static/api/werft-info.html', '<title>Werft info</title>');
   write('_site-secret/secret.txt', 'secret');
+  for (const file of ['a.woff2', 'a.WOFF', 'a.ttf', 'a.otf', 'a.css', 'a.woff2.html']) write(`static/fonts/${file}`, 'x');
   execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: root });
   execFileSync('git', ['add', 'content'], { cwd: root });
   execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@test', 'commit', '--quiet', '-m', 'init'], { cwd: root });
@@ -97,6 +98,17 @@ test('serves the site and nothing beside its output directory', async () => {
   assert.equal((await fetch(`${base}/linked/secret.txt`)).status, 404, 'no way out through a symbolic link');
 });
 
+test('the site\'s fonts load in sandboxed previews, nothing else is opened to other origins', async () => {
+  const origin = { headers: { origin: 'null' } };
+  for (const [file, type] of [['a.woff2', 'font/woff2'], ['a.WOFF', 'font/woff'], ['a.ttf', 'font/ttf'], ['a.otf', 'font/otf']]) {
+    const { statusCode, headers } = await request(`/fonts/${file}`, origin);
+    assert.deepEqual([statusCode, headers['content-type'], headers['access-control-allow-origin'], headers['access-control-allow-credentials']], [200, type, '*', undefined], file);
+  }
+  for (const address of ['/', '/fonts/a.css', '/fonts/a.woff2.html', '/fonts/none.woff2', '/admin/', '/admin/editor.js', '/_werft/build.json', '/api/werft/status', '/api/werft/me', '/api/werft/none.woff2']) {
+    assert.equal((await request(address, origin)).headers['access-control-allow-origin'], undefined, address);
+  }
+});
+
 test('rejects malformed URLs with 400 and ignores a malformed Host header', async () => {
   assert.equal((await fetch(`${base}/%ZZ`)).status, 400);
   assert.equal((await fetch(`${base}/%00`)).status, 400);
@@ -116,6 +128,46 @@ test('serves the supplied output directory in production mode', async (t) => {
   assert.equal(fs.readFileSync(path.join(root, 'other-build/index.html'), 'utf8'), '<title>Start</title>');
   fs.writeFileSync(path.join(root, 'other-build/index.html'), '<title>Other build</title>');
   assert.equal(await (await fetch(instance.url)).text(), '<title>Other build</title>');
+});
+
+test('the site is never missing while a rebuild replaces it', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-swap-'));
+  const site = await serve({ dir: root, port: 0, secret: 'x'.repeat(32), log: () => {}, out });
+  t.after(() => {
+    site.close();
+    fs.rmSync(out, { recursive: true, force: true });
+  });
+  const statuses = new Set();
+  let building = true;
+  const visitors = Array.from({ length: 4 }, async () => {
+    while (building) {
+      const response = await fetch(`http://127.0.0.1:${site.server.address().port}/admin/csv.js`);
+      await response.arrayBuffer();
+      statuses.add(response.status);
+    }
+  });
+  for (let i = 0; i < 8; i++) await site.rebuild('test');
+  building = false;
+  await Promise.all(visitors);
+  assert.deepEqual([...statuses], [200]);
+});
+
+test('a request for a new image during its build sees the image once it is ready', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-new-image-'));
+  const site = await serve({ dir: root, port: 0, secret: crypto.randomUUID(), log: () => {}, out });
+  t.after(async () => {
+    await site.close();
+    fs.rmSync(path.join(root, 'static/recent.gif'), { force: true });
+    fs.rmSync(out, { recursive: true, force: true });
+  });
+  const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  write('static/recent.gif', image);
+  const building = site.rebuild('new image');
+  const response = await fetch(new URL('/recent.gif', site.url));
+  await building;
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
+  assert.equal((await fetch(new URL('/missing.gif', site.url))).status, 404);
 });
 
 test('dev ignores writes to a relative output override', async (t) => {
@@ -271,6 +323,14 @@ test('dev rebuilds and signals browsers after source edits, including recovery f
     assert.notEqual(repaired.page, initial.page);
     assert.notEqual(repaired.admin, initial.admin);
     assert.match(await get(), /<title>Start after<\/title>/);
+
+    // Both the new directory and a later edit inside it must reach the running site.
+    put('static/styles/nested/color.css', 'body { color: blue }');
+    await next();
+    assert.equal(await get('/styles/nested/color.css'), 'body { color: blue }');
+    put('static/styles/nested/color.css', 'body { color: red }');
+    await next();
+    assert.equal(await get('/styles/nested/color.css'), 'body { color: red }');
 
     put('static/style.css', 'body { color: green }');
     const styled = await next();

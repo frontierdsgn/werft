@@ -5,7 +5,7 @@
 // with "Rückgängig" in the message and with Strg Z (Strg Umschalt Z redoes). Visibility is one
 // choice with one sentence; dates fold under "Zeitplan". The published page is one commit and online.
 //   node journeys/sections.mjs <run-dir>
-import { journey, expect, sidebar } from './lib.mjs';
+import { journey, expect, sidebar, pane } from './lib.mjs';
 
 const j = await journey(process.argv[2], 'sections');
 const stamp = Date.now().toString(36);
@@ -42,7 +42,9 @@ try {
     await page.locator('#ve-prompt').getByRole('textbox').fill(title);
     await page.locator('#ve-prompt').getByRole('button', { name: 'Anlegen' }).click();
     await page.getByRole('heading', { name: title, level: 1 }).waitFor(wait);
+    await pane(page, 'Details');
     expect(await page.getByRole('radio', { name: 'Entwurf' }).isChecked(), 'the new page is not a draft');
+    await pane(page, 'Inhalt');
     await page.locator('#ve-ribbon').getByText('Entwurf: nur hier im Editor zu sehen, nicht auf der Website.').waitFor(wait);
     await overlay.locator('.ve-empty').getByText('Diese Seite hat noch keine Abschnitte.').waitFor(wait);
   });
@@ -116,6 +118,7 @@ try {
     expect(JSON.stringify(await headingsOnPage()) === JSON.stringify([second, first]), `after redo: ${JSON.stringify(await headingsOnPage())}`);
   });
   await j.step('visibility: one choice with one sentence, the ribbon follows, dates under "Zeitplan"', async (page) => {
+    await pane(page, 'Details');
     const help = page.locator('.ve-status-help');
     const seen = {};
     for (const name of ['Zur Prüfung', 'Veröffentlicht']) {

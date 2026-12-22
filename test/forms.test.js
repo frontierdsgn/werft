@@ -2,7 +2,7 @@
 // CSV download of submissions safe to open in a spreadsheet.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import './admin-imports.js';
 import { createGateway } from '../gateway/core.js';
 import { githubStorage } from '../gateway/storage/github.js';
 import { fakeGitHub } from './fake-github.js';
@@ -10,16 +10,8 @@ import { csv } from '../admin/csv.js';
 import { build, createContext, fields } from '../lib/index.js';
 import { schema, nextFormFieldName, validateField, validateFields } from '../lib/schema.js';
 import { check, checkContent } from '../lib/check.js';
-import { fieldIssues, collectSaveErrors } from '../admin/limits.js';
 
-const libDir = new URL('../lib/', import.meta.url);
-registerHooks({
-  resolve: (specifier, context, next) => {
-    if (specifier === 'werft') return next(new URL('index.js', libDir).href, context);
-    if (specifier.startsWith('werft/')) return next(new URL(`${specifier.slice(6)}.js`, libDir).href, context);
-    return next(specifier, context);
-  },
-});
+const { fieldIssues, collectSaveErrors } = await import('../admin/limits.js');
 const { pageRenderer } = await import('../admin/visual-map.js');
 const { buildForm } = await import('../admin/visual-form.js');
 

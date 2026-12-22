@@ -1,13 +1,8 @@
 // Shared editor helpers for field limits: localized messages, live character/list counters,
 // and collecting blocking errors before saving. Uses lib/schema.js's validateField/validateFields
 // and visibleLength so the editor and `werft check` enforce the exact same rules.
+import { LIMIT_KINDS, blocksSave } from 'werft/schema';
 import { t, intlLocale, fieldText } from './i18n.js';
-
-export const LIMIT_KINDS = new Set([
-  'required', 'maxLength', 'recommendedLength', 'pattern',
-  'min', 'max', 'minDate', 'maxDate', 'date', 'minItems', 'maxItems',
-  'duplicateFieldName', 'reservedFieldName', 'scheduleOrder', 'embed',
-]);
 
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 
@@ -88,7 +83,7 @@ export function collectSaveErrors(entries, validateFields) {
   for (const entry of entries) {
     if (!entry.fields || entry.data == null) continue;
     validateFields(entry.data, entry.fields, (fieldPath, message, detail) => {
-      if (!LIMIT_KINDS.has(detail?.kind) || (detail.severity === 'warning' && detail.kind !== 'scheduleOrder')) return;
+      if (!blocksSave(detail)) return;
       errors.push({
         path: entry.path,
         source: entry.source,

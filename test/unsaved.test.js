@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { schema } from '../lib/schema.js';
 import { fields } from '../lib/index.js';
 import { setLocale } from '../admin/i18n.js';
-import { entryChanges, describeChanges, placeName, valueText, valueLines, wordDiff, markedTargets, formMarks } from '../admin/unsaved.js';
+import { entryChanges, describeChanges, placeName, valueText, valueLines, wordDiff, markedTargets, formMarks, same, orderedAs } from '../admin/unsaved.js';
 
 setLocale('de');
 const theme = {
@@ -162,4 +162,48 @@ test('the panel marks changed fields and the list entries holding them', () => {
   const { fields: changed, items } = formMarks(entryChanges(saved, edit((p) => { p.title = 'X'; p.sections[1].items[1].name = 'Steg'; p.sections[1].items.splice(0, 1); })));
   assert.deepEqual([...changed].sort(), ['["sections",1,"items",0,"name"]', '["sections",1,"items"]', '["title"]']);
   assert.deepEqual([...items].sort(), ['["sections",1,"items",0]', '["sections",1]']);
+});
+
+test('the order of fields is no difference, everything else is', () => {
+  assert.ok(same({ a: 1, b: { c: [1, { d: 2, e: 3 }] } }, { b: { c: [1, { e: 3, d: 2 }] }, a: 1 }));
+  assert.ok(same({ a: 1 }, { a: 1, b: undefined }), 'as JSON writes it');
+  for (const [a, b] of [[{ a: 1 }, { a: 1, b: '' }], [{ a: 1, b: null }, { a: 1 }], [[1, 2], [2, 1]], [{}, []], [{ a: undefined, b: 1 }, { a: 1, b: undefined }], [null, {}], ['1', 1], [{ 0: 'a' }, ['a']]]) {
+    assert.ok(!same(a, b) && !same(b, a), JSON.stringify([a, b]));
+  }
+});
+
+test('a text emptied and typed again leaves the file as it was, and an edit beside it changes one line', () => {
+  const again = edit((p) => { const { heading } = p.sections[0]; delete p.sections[0].heading; p.sections[0].heading = heading; });
+  assert.notEqual(JSON.stringify(again), JSON.stringify(saved));
+  assert.ok(same(again, saved));
+  assert.equal(JSON.stringify(orderedAs(saved, again)), JSON.stringify(saved));
+  // The same section also moved, with another text changed and a field added.
+  const more = structuredClone(again);
+  more.sections.reverse();
+  more.sections[2].body = 'Neu.';
+  more.sections[2].note = 'dazu';
+  assert.deepEqual(Object.keys(orderedAs(saved, more).sections[2]), ['type', 'heading', 'body', 'note']);
+});
+
+test('ordering a file changes nothing but the order of its fields', () => {
+  let seed = 7;
+  const random = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const value = (depth) => {
+    const kind = random(depth > 2 ? 3 : 5);
+    if (kind < 3) return ['', 'text', null, true, 3][random(5)];
+    if (kind === 3) return Array.from({ length: random(4) }, () => value(depth + 1));
+    return Object.fromEntries(Array.from({ length: random(5) }, () => ['abcdefg'[random(7)], value(depth + 1)]));
+  };
+  const shuffled = (v) => (Array.isArray(v) ? v.map(shuffled) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.entries(v).map((e) => [random(1000), e]).sort((x, y) => x[0] - y[0]).map(([, [k, x]]) => [k, shuffled(x)])) : v);
+  // The plain reference: both written with their fields sorted.
+  const sorted = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([m], [n]) => (m < n ? -1 : 1))) : x));
+  for (let i = 0; i < 3000; i++) {
+    const before = value(0), after = random(2) ? shuffled(before) : value(0);
+    assert.equal(same(before, after), sorted(before) === sorted(after), `${JSON.stringify(before)} ${JSON.stringify(after)}`);
+    const kept = JSON.stringify(after);
+    assert.equal(sorted(orderedAs(before, after)), sorted(after));
+    assert.equal(JSON.stringify(after), kept, 'the entry itself is left alone');
+    assert.equal(JSON.stringify(orderedAs(after, after)), kept);
+  }
 });

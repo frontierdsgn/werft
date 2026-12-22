@@ -1,12 +1,9 @@
 // The visual editor: which texts of a page it can mark for editing in place.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import './admin-imports.js';
 import { html } from '../lib/index.js';
 
-// The admin imports `werft`, which its import map points at the copied lib/; here it is lib/.
-const lib = new URL('../lib/index.js', import.meta.url).href;
-registerHooks({ resolve: (specifier, context, next) => next(specifier === 'werft' ? lib : specifier, context) });
 const { pageRenderer, editableOn, textOf, unmark, documentRect } = await import('../admin/visual-map.js');
 
 const theme = {

@@ -32,6 +32,7 @@ export default theme;
   j.git('-c', 'user.name=verify', '-c', 'user.email=verify@verify.test', 'commit', '-m', 'Set up keyboard editing');
 
   const opening = data.sections[0].heading;
+  await j.built();
   await j.signIn();
   await (await sidebar(j.page)).getByRole('button', { name: /^Start/ }).click();
   await j.step('moving and removing sections keeps focus in the list', async (page) => {
@@ -50,6 +51,16 @@ export default theme;
     await dialog.getByRole('button', { name: 'Entfernen', exact: true }).press('Enter');
     await page.locator(':focus').and(sections.getByRole('button', { name: /^Abschnitt verschieben.*: Foto/ })).waitFor({ timeout: 5000 });
     assert.equal(await rows.count(), 2);
+  });
+  await j.step('the bar is drawn again without losing the focus in it', async (page) => {
+    for (const name of ['Mobile Ansicht', 'Desktop-Ansicht']) {
+      const device = page.getByRole('button', { name, exact: true });
+      const before = await device.elementHandle();
+      await device.press('Enter');
+      assert.equal(await before.evaluate((node) => node.isConnected), false, 'the bar was not drawn again');
+      assert.equal(await device.getAttribute('aria-pressed'), 'true');
+      await page.locator(':focus').and(device).waitFor({ timeout: 5000 });
+    }
   });
   await j.step('undo removes a freshly added section and still undoes typing in a field', async (page) => {
     const addText = async () => {
@@ -77,7 +88,9 @@ export default theme;
     const frame = page.frameLocator('#ve-frame');
     const section = frame.locator('[data-werft-section]').filter({ has: frame.getByRole('img', { name: 'Testfoto' }) });
     const image = frame.getByRole('img', { name: 'Testfoto' });
-    const panel = page.getByRole('complementary', { name: 'Einstellungen' });
+    // The page is drawn again 150 ms after the typing above, and with it goes the focus in it.
+    await page.waitForTimeout(500);
+    const panel = page.getByRole('complementary', { name: 'Bearbeiten' });
     assert.equal(await section.getAttribute('tabindex'), '0');
     assert.equal(await image.getAttribute('tabindex'), '0');
     const row = sections.locator('details.ve-list-item').filter({ has: page.getByText('Foto', { exact: true }) });

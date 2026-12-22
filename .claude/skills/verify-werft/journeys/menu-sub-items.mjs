@@ -43,10 +43,13 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
     j.record('public-index.html', html);
+    await j.built();
     await page.goto(j.run.url);
     const submenu = page.getByRole('navigation').locator('li > ul');
     const links = submenu.getByRole('link');
-    expect(JSON.stringify(await links.allTextContents()) === JSON.stringify(['Bestätigung', 'Anfrage']), 'unexpected public sub-item order');
+    // `werft dev` reloads the open page after a build; read it again then.
+    const names = await links.allTextContents().catch(async () => { await page.waitForLoadState(); return links.allTextContents(); });
+    expect(JSON.stringify(names) === JSON.stringify(['Bestätigung', 'Anfrage']), 'unexpected public sub-item order');
   });
   await j.step('follow the Anfrage sub-item to Kontakt', async (page) => {
     await page.getByRole('navigation').getByRole('link', { name: 'Anfrage' }).click();

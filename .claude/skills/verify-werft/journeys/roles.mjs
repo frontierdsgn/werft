@@ -20,15 +20,6 @@ const signOut = async () => {
   await j.page.getByRole('button', { name: 'Anmelden', exact: true }).waitFor(wait);
 };
 
-async function waitForAdmin() {
-  const head = j.git('rev-parse', 'HEAD').trim();
-  for (const deadline = Date.now() + wait.timeout; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
-    const build = await fetch(`${j.run.url}/_werft/build.json`).then((response) => response.json()).catch(() => null);
-    if (build?.commit === head && (await fetch(`${j.run.url}/admin/werft/index.js`)).ok) return;
-    assert.ok(Date.now() < deadline, 'the admin modules for the role fixture are not ready');
-  }
-}
-
 // The journey controls when to reopen the editor after changing its fixture.
 await j.page.addInitScript(() => document.addEventListener('werft:reload', (event) => event.preventDefault()));
 
@@ -45,7 +36,7 @@ try {
   }
   j.git('add', 'theme/index.js', '.werft/users.json');
   j.git('commit', '-qm', 'Set up role fixture', '--', 'theme/index.js', '.werft/users.json');
-  await waitForAdmin();
+  await j.built();
 
   for (const user of identities) {
     if (user.role !== 'author') await signOut();
@@ -78,7 +69,7 @@ try {
   const post = path.join(posts, 'contributor.json');
   fs.writeFileSync(post, JSON.stringify({ title: own('contributor'), status: 'published' }));
   j.git('commit', '-qm', 'Publish the contributor post', '--', 'content/aktuelles/contributor.json');
-  await waitForAdmin();
+  await j.built();
   await j.signIn(identities[1]);
   await j.step('a contributor with no editable posts lands on Mein Konto', async (page) => {
     await page.getByRole('heading', { name: 'Mein Konto', level: 1 }).waitFor(wait);

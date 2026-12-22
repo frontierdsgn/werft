@@ -14,7 +14,7 @@ the save starts. Every save is one git commit by the signed-in user.
 
 ## How to get to it (user POV)
 
-- `/admin/`, sign in, "Seiten" in the top bar opens the sidebar (a drawer) → the page. The page
+- `/admin/`, sign in, "Menü" in the top bar opens the sidebar (a drawer) → the page. The page
   stands beside the content panel; there is no view to choose.
 - Editing a text on the page itself: [inline-editing.md](./inline-editing.md).
 - Saving: the toolbar's "Speichern" or Ctrl+S.
@@ -39,3 +39,7 @@ Preconditions:
 - The journey leaves its change committed (that is the proof); the next run starts from the new title,
   so it matches the page by prefix.
 - The admin answers `401 /api/werft/me` and `400 …/access_token` before sign-in; expected.
+
+`node journeys/unchanged-text.mjs "$RUN"`: an optional text emptied and typed again, or typed and
+emptied where there was none, leaves "Alles gespeichert"; with a new title beside it the commit
+changes that one line (`diff.txt`).

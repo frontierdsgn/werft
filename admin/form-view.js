@@ -7,6 +7,8 @@ import { buildForm, revealField, revealItem } from './visual-form.js';
 import { versionDiff, diffHTML } from './diff.js';
 import { setupTwoFactor, recoveryCodes } from './two-factor.js';
 import { t, locale, intlLocale, fieldText, LOCALES, browserLocale } from './i18n.js';
+import { entryPanels } from './modules.js';
+import { icon } from './icons.js';
 import { csv } from './csv.js';
 
 const el = (tag, props = {}, ...children) => {
@@ -16,18 +18,6 @@ const el = (tag, props = {}, ...children) => {
 };
 const dateTime = (iso) => new Date(iso).toLocaleString(intlLocale(), { dateStyle: 'long', timeStyle: 'short' });
 
-// What a kind of entry is, in a sentence, above its form.
-// phone: the page is behind "Vorschau" below, not beside the panel.
-const lead = (kind, phone) => ({
-  page: phone ? t('lead.pagePhone') : t('lead.page'),
-  post: phone ? t('lead.postPhone') : t('lead.post'),
-  term: t('lead.term'),
-  pattern: t('lead.pattern'),
-  form: t('lead.form'),
-  settings: t('lead.settings'),
-  menus: t('lead.menus'),
-  redirects: t('lead.redirects'),
-})[kind];
 const statusHelp = (status) => ({
   draft: t('status.draftHelp'),
   pending: t('status.pendingHelp'),
@@ -50,14 +40,14 @@ const roleHelp = (role) => ({
 // Which list entries are open, per entry, while the editor is open.
 const openByEntry = new Map();
 
-function head(app, kind, title, lead, note) {
+export function head(kind, title, lead, note) {
   return el('header', { className: 've-form-head' },
     el('p', { className: 've-kind' }, kind),
     el('h1', {}, title),
     lead ? el('p', { className: 've-lead' }, lead) : null,
     note ? el('p', { className: 've-note' }, note) : null);
 }
-const card = (title, lead, ...children) => el('section', { className: 've-card' }, title ? el('h2', {}, title) : null, lead ? el('p', { className: 've-hint' }, lead) : null, ...children);
+export const card = (title, lead, ...children) => el('section', { className: 've-card' }, title ? el('h2', {}, title) : null, lead ? el('p', { className: 've-hint' }, lead) : null, ...children);
 
 // One entry (page, post, pattern, form) or settings file. Returns { reveal(path) }, which opens and
 // shows a list entry, e.g. the section clicked in the preview.
@@ -65,22 +55,21 @@ export function formView(app, root) {
   const source = app.selection;
   const data = app.dataOf(source);
   const [full, slug] = source.split(':');
-  // post.<type> and term.<taxonomy> are posts and terms.
-  const type = full.split('.')[0];
+  const module = app.modules.get(full);
   const { kind, title } = app.describe(source);
   if (!app.canEditEntry(source)) {
-    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, kind, title, t('entry.readOnly'))));
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(kind, title, t('entry.readOnly'))));
     return { reveal() {} };
   }
   const from = !data && app.translatableFrom(source);
   if (from) {
     // A page of another language, not translated into the editor's language yet.
-    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, kind, title, t('translate.lead', { language: app.languageName(from) })),
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(kind, title, t('translate.lead', { language: app.languageName(from) })),
       card(null, null, el('div', { className: 've-actions-row' }, app.button(t('translate'), null, () => app.translate(slug), 've-primary')))));
     return { reveal() {} };
   }
   if (!data) {
-    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, kind, title, t('entry.deleted'))));
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(kind, title, t('entry.deleted'))));
     return { reveal() {} };
   }
   const fields = app.topFields(source) ?? [];
@@ -117,59 +106,55 @@ export function formView(app, root) {
     if (list === 'sections' && more === undefined) setTimeout(() => { if (summary.parentElement.open) app.showSection(index); });
   });
 
-  const named = (...names) => fields.filter((f) => names.includes(f.name));
-  const rest = fields.filter((f) => !['status', 'publish_date', 'unpublish_date', 'seo', 'sections'].includes(f.name));
-  page.append(head(app, kind, title, lead(type, app.isPhone()), app.sharedNote(source)));
-  page.append(card(null, null, buildForm(rest, data, ctx)));
-  if (type === 'page') page.append(card(null, null, app.addressCard(slug)));
-
-  if (named('sections').length) {
-    page.append(card(t('sections'), type === 'pattern' ? t('sections.patternLead') : type === 'post' ? t('sections.postLead') : (app.isPhone() ? t('sections.pageLeadPhone') : t('sections.pageLead')),
-    buildForm(named('sections'), data, ctx)));
+  const panels = entryPanels(app.modules, source, fields);
+  const header = head(kind, title, module.lead, app.sharedNote(source));
+  const content = el('div', { className: 've-entry-content' }, header);
+  const settings = el('div', { className: 've-entry-settings' });
+  const render = {
+    fields: ({ fields }) => card(null, null, buildForm(fields, data, ctx)),
+    sections: ({ fields }) => card(t('sections'), null, buildForm(fields, data, ctx)),
+    tools: ({ tools }) => el('div', { className: 've-actions-row ve-entry-tools' }, ...tools.map((tool) => {
+      const open = app.button(tool.label, null, () => app.open(`${tool.id}:${source}`));
+      open.prepend(icon(tool.icon));
+      return open;
+    })),
+    visibility: ({ fields }) => visibilityPanel(fields, data, ctx, () => { last = app.snapshot(); started = false; }),
+    address: () => card(null, null, app.addressCard(slug)),
+    seo: ({ fields }) => buildForm(fields, data, ctx),
+    versions: () => versions(app, source),
+    previewLinks: () => previewLinks(app, source),
+    actions: ({ duplicate, remove }) => card(null, null, el('div', { className: 've-actions-row' },
+      duplicate && app.button(t('page.duplicateMore'), null, () => app.duplicate(slug)),
+      remove && app.button(t('delete.kindMore', { kind }), null, () => app.removeEntry(source), 've-tool ve-danger'))),
+  };
+  for (const panel of panels) {
+    const target = panel.pane === 'settings' ? settings : content;
+    target.append(render[panel.id](panel));
   }
-
-  // Visibility as one choice with one sentence under it; dates fold under "Zeitplan".
-  const status = named('status')[0];
-  const schedule = named('publish_date', 'unpublish_date');
-  if (status || schedule.length) {
-    const help = el('p', { className: 've-hint ve-status-help' });
-    const group = status && el('div', { className: 've-seg ve-status', role: 'radiogroup', ariaLabel: t('visibility') });
-    if (status) {
-      const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
-      const shown = () => { help.textContent = statusHelp(data.status ?? 'published') ?? ''; };
-      for (const o of options) {
-        const input = el('input', { type: 'radio', name: 've-status', checked: (data.status ?? 'published') === o.value });
-        input.addEventListener('change', () => { last = app.snapshot(); started = false; data.status = o.value; shown(); ctx.onChange(); });
-        group.append(el('label', { className: 've-seg-option' }, input, el('span', {}, fieldText(o.label))));
-      }
-      shown();
-    }
-    const dated = () => schedule.some((f) => data[f.name]);
-    const summary = el('small', { className: 've-hint' }, dated() ? t('schedule.set') : t('schedule.none'));
-    const plan = schedule.length && el('details', { className: 've-fold ve-schedule', open: dated() },
-      el('summary', {}, t('schedule'), summary),
-      buildForm(schedule, data, { ...ctx, onChange() {
-        ctx.onChange();
-        summary.textContent = dated() ? t('schedule.set') : t('schedule.none');
-      } }));
-    page.append(card(t('visibility'), null, group, status ? help : null, plan));
-  }
-  if (named('seo').length) page.append(buildForm(named('seo'), data, ctx));
-
-  page.append(versions(app, source));
-  if (type === 'page' || type === 'post') page.append(previewLinks(app, source));
-  const actions = [
-    type === 'page' && app.can('content') ? app.button(t('page.duplicateMore'), null, () => app.duplicate(slug), 've-tool') : null,
-    ['post', 'term', 'pattern', 'form'].includes(type) || (type === 'page' && slug !== 'index') ? app.button(t('delete.kindMore', { kind }), null, () => app.removeEntry(source), 've-tool ve-danger') : null,
-  ].filter(Boolean);
-  if (actions.length) page.append(card(null, null, el('div', { className: 've-actions-row' }, ...actions)));
+  const split = module.preview;
+  const showField = ([name]) => {
+    const owner = panels.find((p) => p.fields?.some((field) => field.name === name));
+    if (split && owner) app.selectPane(owner.pane);
+  };
+  if (split) header.classList.add('ve-entry-head');
+  page.append(content, settings);
   root.replaceChildren(page);
 
   let flashed = null;
   return {
+    split,
+    sectionOpen(index) {
+      return openByEntry.get(source).has(JSON.stringify(['sections', index]));
+    },
+    showPane(pane) {
+      if (!split) return;
+      content.hidden = pane === 'settings';
+      settings.hidden = !content.hidden;
+    },
     // Opens a list entry, e.g. the section clicked on the page, at the top of the panel and lights
     // it up briefly. options: { only, focus } of revealItem.
     reveal(path, options) {
+      showField(path);
       const item = revealItem(root, path, openByEntry.get(source), options);
       if (!item) return;
       item.classList.remove('ve-flash');
@@ -184,9 +169,38 @@ export function formView(app, root) {
       for (const item of page.querySelectorAll('[data-path^=\'["sections",\']')) item.classList.toggle('ve-selected', item.dataset.path === key);
     },
     revealField(fieldPath) {
+      showField(fieldPath);
       return revealField(page, fieldPath, openByEntry.get(source));
     },
   };
+}
+
+function visibilityPanel(fields, data, ctx, beforeChange) {
+  const status = fields.find((field) => field.name === 'status');
+  const schedule = fields.filter((field) => field !== status);
+  const help = el('p', { className: 've-hint ve-status-help' });
+  const group = status && el('div', { className: 've-seg ve-status', role: 'radiogroup', ariaLabel: t('visibility') });
+  if (status) {
+    const options = (status.options ?? []).map((o) => (typeof o === 'object' ? o : { label: o, value: o }));
+    const shown = () => { help.textContent = statusHelp(data.status ?? 'published') ?? ''; };
+    for (const o of options) {
+      const input = el('input', { type: 'radio', name: 've-status', checked: (data.status ?? 'published') === o.value });
+      input.addEventListener('change', () => { beforeChange(); data.status = o.value; shown(); ctx.onChange(); });
+      group.append(el('label', { className: 've-seg-option' }, input, el('span', {}, fieldText(o.label))));
+    }
+    shown();
+  }
+  const dated = () => schedule.some((f) => data[f.name]);
+  const summary = el('small', { className: 've-hint' }, dated() ? t('schedule.set') : t('schedule.none'));
+  const plan = schedule.length > 0 && el('details', { className: 've-fold ve-schedule', open: dated() },
+    el('summary', {}, t('schedule'), summary),
+    buildForm(schedule, data, { ...ctx, onChange() {
+      ctx.onChange();
+      summary.textContent = dated() ? t('schedule.set') : t('schedule.none');
+    } }));
+  const visibility = card(t('visibility'), null, group, status ? help : null, plan);
+  if (status) visibility.dataset.fieldPath = JSON.stringify(['status']);
+  return visibility;
 }
 
 // The saved versions of an entry, newest first, each restorable as an unsaved change.
@@ -277,7 +291,7 @@ const library = { query: '', filter: 'all' };
 
 export function mediaView(app, root) {
   if (!app.can('media')) {
-    root.replaceChildren(el('div', { className: 've-form-page' }, head(app, t('site'), t('images'), t('media.notAllowed'))));
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(t('site'), t('images'), t('media.notAllowed'))));
     return { reveal() {} };
   }
   const draw = () => { if (app.selection === 'media') mediaView(app, root); };
@@ -384,7 +398,7 @@ export function mediaView(app, root) {
   filter.addEventListener('change', () => { library.filter = filter.value; showList(); });
   showList();
   root.replaceChildren(el('div', { className: 've-form-page ve-wide-page' },
-    head(app, t('site'), t('images'), t('images.lead')),
+    head(t('site'), t('images'), t('images.lead')),
     el('p', { className: 've-actions-row' }, upload, camera),
     files.length ? el('p', { className: 've-actions-row ve-library-tools' }, search, filter) : null,
     list));
@@ -393,7 +407,7 @@ export function mediaView(app, root) {
 
 // Pages, posts, patterns and forms deleted in the history, each restorable as an unsaved change.
 export function deletedView(app, root) {
-  const page = el('div', { className: 've-form-page' }, head(app, t('site'), t('deleted'), t('deleted.lead')));
+  const page = el('div', { className: 've-form-page' }, head(t('site'), t('deleted'), t('deleted.lead')));
   root.replaceChildren(page);
   if (!app.can('content')) { page.append(card(null, t('deleted.notAllowed'))); return { reveal() {} }; }
   const list = card(null, null, el('p', { className: 've-hint' }, t('searching')));
@@ -411,11 +425,11 @@ export function deletedView(app, root) {
   return { reveal() {} };
 }
 
-// Who may edit the site. Each change applies at once.
 // What visitors sent through the site's forms (gateway/submissions.js): read, download as CSV,
 // delete. Like users, a deletion is stored at once.
-export function submissionsView(app, root) {
-  const page = el('div', { className: 've-form-page' }, head(app, t('site'), t('submissions'), t('submissions.lead')));
+// entry: the form whose submissions alone are shown ("form:<slug>"); none: every form's.
+export function submissionsView(app, root, { entry } = {}) {
+  const page = el('div', { className: 've-form-page' }, head(t('site'), t('submissions'), t('submissions.lead')));
   root.replaceChildren(page);
   if (!app.can('content')) { page.append(card(null, t('submissions.notAllowed'))); return { reveal() {} }; }
   const list = el('div', {}, card(null, null, el('p', { className: 've-hint' }, t('loading'))));
@@ -430,14 +444,15 @@ export function submissionsView(app, root) {
     URL.revokeObjectURL(link.href);
   };
   const draw = (forms) => {
-    list.replaceChildren(...(forms.length ? forms.map((form) => card(`${form.title} (${form.submissions.length})`, form.submissions.length ? null : t('submissions.none'),
+    const shown = entry ? forms.filter((form) => `form:${form.slug}` === entry) : forms;
+    list.replaceChildren(...(shown.length ? shown.map((form) => card(`${form.title} (${form.submissions.length})`, form.submissions.length ? null : t('submissions.none'),
       form.submissions.length ? el('div', { className: 've-actions-row' }, app.button(t('submissions.download'), t('submissions.downloadTitle', { title: form.title }), () => download(form), 've-tool')) : null,
       el('ul', { className: 've-people ve-submissions' }, ...form.submissions.map((s) => el('li', {},
         el('div', {}, el('strong', {}, dateTime(s.received_at)), ...Object.entries(s.fields).map(([name, value]) => el('small', {}, `${name}: ${text(value)}`))),
         app.button(t('delete'), t('submissions.deleteThing', { date: dateTime(s.received_at) }), async () => {
           if (await app.confirmDialog(t('submissions.deleteTitle'), t('submissions.deleteText'), t('delete'))) load({ method: 'POST', body: { delete: [s.id] } });
         }, 've-tool ve-danger'))))))
-      : [card(null, t('submissions.noForms'))]));
+      : [card(null, entry ? t('submissions.none') : t('submissions.noForms'))]));
   };
   const load = (options) => app.api('/submissions', options).then(({ forms }) => { draw(forms); if (options) app.toast(t('submissions.deleted')); },
     (e) => { list.replaceChildren(card(null, null, el('p', { className: 've-error', role: 'alert' }, e.message))); });
@@ -445,8 +460,9 @@ export function submissionsView(app, root) {
   return { reveal() {} };
 }
 
+// Who may edit the site. Each change applies at once.
 export function usersView(app, root) {
-  const page = el('div', { className: 've-form-page' }, head(app, t('site'), t('users'), t('users.lead')));
+  const page = el('div', { className: 've-form-page' }, head(t('site'), t('users'), t('users.lead')));
   root.replaceChildren(page);
   if (app.me.role !== 'administrator') { page.append(card(null, t('users.notAllowed'))); return { reveal() {} }; }
   const listCard = card(t('users.all'), null, el('p', { className: 've-hint' }, t('loading')));
@@ -507,7 +523,7 @@ export function usersView(app, root) {
 
 // "Mein Konto", for every role: one's own name and password, and signing out on all devices.
 export function accountView(app, root) {
-  const page = el('div', { className: 've-form-page' }, head(app, t('account.kind'), t('account'), t('account.lead', { email: app.me.email })));
+  const page = el('div', { className: 've-form-page' }, head(t('account.kind'), t('account'), t('account.lead', { email: app.me.email })));
   root.replaceChildren(page);
   const field = (label, input, hint) => el('div', { className: 've-control' }, el('label', { className: 've-label', htmlFor: input.id }, label), hint ? el('small', { className: 've-hint' }, hint) : null, input);
   const form = (card, inputs, submit, onSubmit) => {

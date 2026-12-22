@@ -31,12 +31,7 @@ try {
   const branchFiles = () => j.git('ls-tree', '-r', '--name-only', 'werft-submissions').trim().split('\n').filter(Boolean);
   const existing = new Set(j.git('branch', '--list', 'werft-submissions').trim() ? branchFiles() : []);
   update(tooMany);
-  const head = j.git('rev-parse', 'HEAD').trim();
-  for (const deadline = Date.now() + 15000; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
-    const response = await fetch(`${j.run.url}/_werft/build.json`);
-    if (response.ok && (await response.json()).commit === head) break;
-    expect(Date.now() < deadline, 'the site did not rebuild with the form fixture');
-  }
+  await j.built();
   await j.step('delivery rejection keeps the visitor’s fields', async (page) => {
     const rejected = page.waitForResponse((r) => r.url().endsWith('/api/werft/forms/anfrage') && r.status() === 502);
     await submit(page);

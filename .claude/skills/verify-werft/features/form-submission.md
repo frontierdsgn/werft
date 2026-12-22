@@ -11,6 +11,8 @@ neutralised, and delete them. Only a form with `"receive": true` takes submissio
 - `form-store` the submission is a file on `werft-submissions`; `main` is unchanged.
 - `form-optin` a form without `receive` answers 404 and stores nothing.
 - `form-read` "Einsendungen" lists it, newest first, for administrators and editors.
+- `form-scope` on a form, "Einsendungen" shows that form's only, also after a reload, and leads back
+  and to all of them (`journeys/submissions-scope.mjs`).
 - `form-csv` the CSV download holds it; a cell starting with `=`, `+`, `-`, `@` gets a leading `'`.
 - `form-delete` deleting removes it from every commit of `werft-submissions` (not in the journey yet).
 - `form-redirect-guard` a foreign referer or `_redirect` never leads off the site (gateway tests cover it; not in the journey).
@@ -41,3 +43,11 @@ Preconditions:
   sends the visitor to the gateway's host, which is the same here and different on PHP web space.
 - `_gotcha` filled in means "bot": success reply, nothing stored. Do not fill hidden fields.
 - 60 submissions per form per hour; many repeated runs on one instance hit 429.
+
+## When "Einsendungen" is offered
+
+`node journeys/submissions-offered.mjs "$RUN"`: in the menu and on a form while the form takes
+submissions or some are kept from before; not where every form posts elsewhere. `#submissions` opens
+either way. The journey deletes the submissions already kept on the run.
+
+- **Proof.** `offered.json` (menu, form Anfrage, form Newsletter, per state).

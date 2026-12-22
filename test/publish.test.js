@@ -29,7 +29,7 @@ before(async () => {
   write(web, 'foreign.html', 'not published by werft');
   // Start with an existing manifest so the first read can cache it before any writes.
   write(web, 'werft-publish-manifest.php', '<?php return [];');
-  server = spawn('php', ['-d', 'opcache.enable_cli=1', '-d', 'opcache.validate_timestamps=0', '-d', 'opcache.file_update_protection=0', '-S', `127.0.0.1:${PORT}`, '-t', web], { stdio: 'ignore' });
+  server = spawn('php', ['-d', 'opcache.enable_cli=1', '-d', 'opcache.validate_timestamps=0', '-d', 'opcache.file_update_protection=0', '-S', `127.0.0.1:${PORT}`, '-t', web], { stdio: 'ignore', env: { ...process.env, PHP_CLI_SERVER_WORKERS: '4' } });
   for (let i = 0; i < 50; i++) { try { await fetch(URL_); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 });
 after(() => server?.kill());
@@ -69,6 +69,169 @@ test('publishes changes and deletions, leaving other files alone', { skip: !hasP
   assert.deepEqual([read('index.html'), read('sub/old.html'), read('sub/page.html'), read('foreign.html')], ['two', null, 'page', 'not published by werft']);
   result = await publish({ outDir: out, url: URL_, secret: SECRET, exclude: ['admin'] });
   assert.deepEqual([result.changed, result.removed], [[], []], 'done keeps the unchanged files in the manifest');
+});
+
+const php = { skip: !hasPhp && 'php not installed' };
+const options = (more = {}) => ({ outDir: out, url: URL_, secret: SECRET, exclude: ['admin'], wait: 1, ...more });
+const ask = async (action, data = {}) => { const response = await signed(JSON.stringify({ action, ...data })); return { status: response.status, ...await response.json() }; };
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+const content = (text) => Buffer.from(text).toString('base64');
+const stagedFiles = () => fs.readdirSync(path.join(web, '.werft-publish')).filter((name) => /^[0-9a-f]{64}$/.test(name));
+// Passes requests on, noting their actions; before(action, n) may throw, after(action, n) too, once
+// the receiver has answered.
+const watched = ({ before = () => {}, after = () => {} } = {}) => {
+  const actions = [];
+  const fetchIt = async (url, init) => {
+    const { action } = JSON.parse(init.body);
+    actions.push(action);
+    before(action, actions.filter((a) => a === action).length);
+    const response = await fetch(url, init);
+    after(action, actions.filter((a) => a === action).length);
+    return response;
+  };
+  return { fetch: fetchIt, actions };
+};
+
+test('a publisher that cannot lock the site stops before replacing the active publish', php, async () => {
+  const { publish: active } = await ask('begin');
+  const lock = path.join(web, '.werft-publish', 'lock');
+  fs.unlinkSync(lock);
+  fs.mkdirSync(lock);
+  try {
+    const result = await signed(JSON.stringify({ action: 'begin' }));
+    assert.equal(result.status, 500);
+  } finally { fs.rmdirSync(lock); }
+  assert.equal((await ask('stage', { publish: active, files: [] })).status, 200);
+});
+
+test('an interrupted upload leaves the site as it was; the next publish goes on from there', php, async () => {
+  const texts = { 'index.html': 'drei', 'a.css': 'a', 'b.css': 'b', 'sub/page.html': 'page 3' };
+  for (const [name, text] of Object.entries(texts)) write(out, name, text);
+  const before = ['index.html', 'sub/page.html', 'a.css'].map(read);
+  const cut = watched({ before: (action, n) => { if (action === 'stage' && n > 1) throw new Error('offline'); } });
+  await assert.rejects(publish(options({ fetch: cut.fetch, batchBytes: 1 })), /Publish stage: offline/);
+  assert.deepEqual(['index.html', 'sub/page.html', 'a.css'].map(read), before, 'nothing changed on the site');
+  assert.equal(stagedFiles().length, 1);
+  const rest = watched();
+  await publish(options({ fetch: rest.fetch, batchBytes: 1 }));
+  assert.deepEqual(rest.actions, ['begin', 'stage', 'stage', 'stage', 'commit'], 'what was there is not sent again');
+  assert.deepEqual(Object.keys(texts).map(read), Object.values(texts));
+  assert.deepEqual(stagedFiles(), [], 'nothing is left behind');
+});
+
+test('the latest publish counts: one that began earlier stops without changing anything', php, async () => {
+  write(out, 'index.html', 'older');
+  let newer;
+  const older = watched({ after: (action) => { if (action === 'begin') newer = 'due'; } });
+  const race = publish(options({ fetch: async (url, init) => {
+    if (newer === 'due' && JSON.parse(init.body).action === 'commit') {
+      newer = 'done';
+      write(out, 'index.html', 'newer');
+      await publish(options());
+    }
+    return older.fetch(url, init);
+  } }));
+  await assert.rejects(race, /Publish commit: 409 A newer publish has taken over/);
+  assert.equal(read('index.html'), 'newer');
+});
+
+test('publishes at the same moment end with one of them, whole', php, async () => {
+  const dirs = ['x', 'y'].map((name) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `werft-pub-${name}-`));
+    for (let i = 0; i < 40; i++) write(dir, `teil/${i}.html`, `${name} ${i}`);
+    write(dir, 'index.html', name);
+    return dir;
+  });
+  const results = await Promise.allSettled(dirs.map((outDir) => publish(options({ outDir, batchBytes: 40 }))));
+  assert.ok(results.some((r) => r.status === 'fulfilled'));
+  const winner = read('index.html');
+  for (let i = 0; i < 40; i++) assert.equal(read(`teil/${i}.html`), `${winner} ${i}`);
+  for (const r of results.filter((x) => x.status === 'rejected')) assert.match(r.reason.message, /newer publish/);
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  await publish(options());
+});
+
+test('a lost answer is asked for again, and a host that is away for a moment is waited for', php, async () => {
+  write(out, 'index.html', 'vier');
+  const lost = watched({ after: (action, n) => { if (n === 1) throw new Error(`${action} answer lost`); } });
+  const result = await publish(options({ fetch: lost.fetch }));
+  assert.deepEqual(result.changed, ['index.html']);
+  assert.deepEqual(lost.actions, ['begin', 'begin', 'stage', 'stage', 'commit', 'commit']);
+  assert.equal(read('index.html'), 'vier');
+  await assert.rejects(publish(options({ fetch: async () => new Response('<b>Warning</b>') })), /did not answer like werft-publish\.php/);
+  let busy = 2;
+  await publish(options({ fetch: async (url, init) => (busy-- > 0 ? new Response('', { status: 503 }) : fetch(url, init)) }));
+  await assert.rejects(publish(options({ fetch: async () => new Response('', { status: 503 }) })), /Publish begin: 503/);
+});
+
+test('a commit cut off in the middle is finished by the next publish', { ...php, skip: php.skip || (process.getuid?.() === 0 && 'root ignores file modes') }, async () => {
+  write(out, 'index.html', 'fünf');
+  write(out, 'c.css', 'c');
+  write(out, 'sub/page.html', 'page 5');
+  write(out, 'sub/neu.html', 'neu');
+  fs.chmodSync(path.join(web, 'sub'), 0o555);
+  try { await assert.rejects(publish(options()), /Publish commit: 500/); } finally { fs.chmodSync(path.join(web, 'sub'), 0o755); }
+  assert.equal(read('c.css'), 'c', 'what pages refer to comes first');
+  assert.notEqual(read('sub/page.html'), 'page 5');
+  await publish(options());
+  assert.deepEqual(['index.html', 'c.css', 'sub/page.html', 'sub/neu.html'].map(read), ['fünf', 'c', 'page 5', 'neu']);
+  // And the files of the cut-off commit are still werft's to change.
+  write(out, 'c.css', 'c2');
+  await publish(options());
+  assert.equal(read('c.css'), 'c2');
+});
+
+test('files the web space lost come back; a page can become a folder, and two files the same', php, async () => {
+  fs.rmSync(path.join(web, 'a.css'));
+  assert.deepEqual((await publish(options())).changed, ['a.css']);
+  assert.equal(read('a.css'), 'a');
+  write(out, 'thema', 'als Datei');
+  await publish(options());
+  fs.rmSync(path.join(out, 'thema'));
+  write(out, 'thema/index.html', 'gleich');
+  write(out, 'thema/kopie.html', 'gleich');
+  write(out, '404', 'eine Zahl als Name');
+  assert.deepEqual((await publish(options())).removed, ['thema']);
+  assert.deepEqual(['thema/index.html', 'thema/kopie.html', '404'].map(read), ['gleich', 'gleich', 'eine Zahl als Name']);
+  assert.deepEqual((await publish(options())).changed, []);
+});
+
+test('a staged publish keeps every rule: names, .htaccess, foreign files, and all or nothing', php, async () => {
+  const { publish: id, files } = await ask('begin');
+  const stage = (name, text) => ask('stage', { publish: id, files: [{ path: name, content: content(text) }] });
+  const commit = (more) => ask('commit', { publish: id, files: { ...files, ...more } });
+  for (const name of ['x.php', '../x.html', 'php.ini', '.werft-publish/x.html', '.WERFT-publish/state.json']) assert.equal((await stage(name, 'x')).status, 422, name);
+  const handler = 'AddHandler application/x-httpd-php .html\n';
+  assert.equal((await stage('.htaccess', handler)).status, 422);
+  assert.equal((await stage('harmlos.txt', handler)).status, 200);
+  assert.equal((await stage('neu.html', 'neu')).status, 200);
+  const before = read('.htaccess');
+  assert.equal((await commit({ 'neu.html': sha256('neu'), '.htaccess': sha256(handler) })).status, 422, 'a text checked under another name');
+  assert.equal((await commit({ 'neu.html': sha256('neu'), 'x.php': sha256('neu') })).status, 422);
+  assert.equal((await commit({ 'neu.html': '../../neu' })).status, 422);
+  write(web, 'fremd.html', 'von jemand anderem');
+  assert.equal((await commit({ 'neu.html': sha256('neu'), 'fremd.html': sha256('neu') })).status, 409);
+  assert.deepEqual((await commit({ 'neu.html': sha256('neu'), 'fehlt.html': sha256('fehlt') })).missing, ['fehlt.html']);
+  assert.equal((await ask('commit', { publish: id, files: {} })).status, 422, 'an empty build does not empty the site');
+  assert.deepEqual([read('neu.html'), read('.htaccess'), read('fremd.html')], [null, before, 'von jemand anderem'], 'nothing changed');
+  assert.equal((await ask('commit', { publish: 'other', files })).status, 409);
+});
+
+test('an older receiver still works, file by file, and says what to do', php, async (t) => {
+  const web = fs.mkdtempSync(path.join(os.tmpdir(), 'werft-pub-old-'));
+  t.after(() => fs.rmSync(web, { recursive: true, force: true }));
+  const receiver = fs.readFileSync(new URL('../adapters/php/werft-publish.php', import.meta.url), 'utf8').replace('replace-with-the-output-of-werft-secret', SECRET).replace("case 'begin':", "case 'not yet':");
+  fs.writeFileSync(path.join(web, 'werft-publish.php'), receiver);
+  const port = 20000 + Math.floor(Math.random() * 1000);
+  const url = `http://127.0.0.1:${port}/werft-publish.php`;
+  const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', web], { stdio: 'ignore' });
+  t.after(() => server.kill());
+  for (let i = 0; i < 50; i++) { try { await fetch(url); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const lines = [];
+  await publish(options({ url, log: (line) => lines.push(line) }));
+  assert.equal(fs.readFileSync(path.join(web, 'index.html'), 'utf8'), fs.readFileSync(path.join(out, 'index.html'), 'utf8'));
+  assert.match(lines[0], /werft-publish\.php in the web space is an older one/);
+  assert.deepEqual((await publish(options({ url }))).changed, []);
 });
 
 test('refuses bad signatures, paths outside the web space and code', { skip: !hasPhp && 'php not installed' }, async () => {
@@ -136,7 +299,7 @@ test('a receiver that redirects stops the publish with the address to use', asyn
   write(out, 'index.html', 'one');
   const requests = [];
   const fetch = async (url, init) => { requests.push([url, init.method, init.redirect]); return new Response(null, { status: 301, headers: { location: 'https://site.example/werft-publish.php' } }); };
-  await assert.rejects(publish({ outDir: out, url: 'http://site.example/werft-publish.php', secret: SECRET, fetch }), { message: 'Publish manifest: http://site.example/werft-publish.php redirects to https://site.example/werft-publish.php; set WERFT_PUBLISH_URL to that address.' });
+  await assert.rejects(publish({ outDir: out, url: 'http://site.example/werft-publish.php', secret: SECRET, fetch }), { message: 'Publish begin: http://site.example/werft-publish.php redirects to https://site.example/werft-publish.php; set WERFT_PUBLISH_URL to that address.' });
   assert.deepEqual(requests, [['http://site.example/werft-publish.php', 'POST', 'manual']], 'the redirect is not followed');
   fs.rmSync(out, { recursive: true, force: true });
 });

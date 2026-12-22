@@ -78,24 +78,61 @@ export async function journey(runDir, name) {
     return { status: response.status, data: await response.json().catch(() => null) };
   }
 
+  const built = () => builtFrom(run, git('rev-parse', 'HEAD').trim());
+
   // Writes a text artifact (command output, response bodies) next to the screenshots.
   const record = (file, text) => fs.writeFileSync(path.join(dir, file), typeof text === 'string' ? text : `${JSON.stringify(text, null, 2)}\n`);
   // The site's git history, the record of every save.
   const git = (...args) => execFileSync('git', ['-C', run.site, ...args], { encoding: 'utf8' });
 
-  return { run, page, step, signIn, done, api, record, git, dir, errors, failed };
+  return { run, page, step, signIn, done, api, record, git, built, dir, errors, failed };
+}
+
+// Waits until the site and the admin are built from the commit `head`, after a fixture was committed:
+// `werft dev` replaces the admin's files with each build. A build that began between writing the
+// fixture and its commit names the commit before; a touched theme file asks for another one.
+// `since`: only a build that began after this time counts, for a fixture that is not committed.
+export async function builtFrom(run, head, timeout = 30000, since = 0) {
+  const theme = path.join(run.site, 'theme/index.js');
+  // The server reports a build shortly after its files are there; a page opened in between would
+  // reload while it starts.
+  const reported = (build) => fs.statSync(path.join(run.site, '../server.log')).mtimeMs >= Date.parse(build.built_at);
+  let nudge = Date.now() + 4000;
+  let asked = since; // that build reloads the editor too, so it is the one to wait for
+  for (const deadline = Date.now() + timeout; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
+    const build = await fetch(`${run.url}/_werft/build.json`).then((response) => response.json()).catch(() => null);
+    if (build?.commit === head && Date.parse(build.built_at) >= asked && reported(build) && (await fetch(`${run.url}/admin/werft/index.js`)).ok) return;
+    if (Date.now() > nudge) { asked = Date.now(); fs.utimesSync(theme, new Date(), new Date()); nudge = asked + 8000; }
+    if (Date.now() > deadline) throw new Error(`the site is not built from ${head}`);
+  }
 }
 
 export function expect(condition, message) { if (!condition) throw new Error(message); }
 
-// The admin's sidebar ("Inhalte"): a drawer behind "Seiten" in the top bar on a larger screen, the
+// The admin's sidebar: a drawer behind "Menü" in the top bar on a larger screen, the
 // first screen on a phone. Opens it when it is closed and returns the navigation in it.
 export async function sidebar(page) {
   const nav = page.getByRole('navigation');
   await page.locator('#ve-app:not([hidden])').waitFor();
-  const toggle = page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true });
+  const toggle = page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Menü', exact: true });
   // The drawer slides: its button says whether it is open, also while it moves.
   if (await toggle.isVisible() && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   await nav.waitFor({ state: 'visible' });
+  return nav;
+}
+
+// The open entry's panel: "Inhalt" (its fields and sections) or "Details" (visibility, address,
+// search engines, versions, preview links, duplicating and deleting).
+export async function pane(page, name) {
+  const tab = page.locator('#ve-pane-switch, #ve-phonebar').getByRole('button', { name, exact: true });
+  await tab.click();
+  if (await tab.getAttribute('aria-pressed') !== 'true') throw new Error(`"${name}" is not chosen`);
+}
+
+// Opens a collection's list in the sidebar ("Seiten", "Formulare", "Muster", a post type).
+export async function collection(page, name) {
+  const nav = await sidebar(page);
+  const toggle = nav.locator('.ve-module').filter({ has: page.getByText(name, { exact: true }) });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
   return nav;
 }

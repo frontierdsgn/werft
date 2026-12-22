@@ -1,5 +1,5 @@
-// Feature sidebar: the sidebar is a map in a drawer. "Seiten" opens it over the page; it lists the
-// pages with their status, "Website" with settings, menus, images (the number of files) and
+// Feature sidebar: the sidebar is a map in a drawer. "Menü" opens it over the page; it lists the
+// collections with their entries, "Website" with settings, menus, images (the number of files) and
 // submissions (the number of new ones), rarely used things under "Weitere Inhalte", the account at
 // the bottom; a choice opens the entry and closes the drawer, Escape closes it, Strg K searches.
 // Entries without a page fill the panel's whole width.
@@ -12,7 +12,8 @@ const j = await journey(process.argv[2], 'sidebar');
 const stamp = Date.now().toString(36);
 const wait = { timeout: 15000 };
 const nav = j.page.getByRole('navigation');
-const seiten = j.page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Seiten', exact: true });
+const menu = j.page.getByRole('toolbar', { name: 'Editor' }).getByRole('button', { name: 'Menü', exact: true });
+const pages = nav.getByRole('button', { name: /^Seiten/ });
 
 const config = path.join(j.run.site, 'werft.config.js');
 const theme = path.join(j.run.site, 'theme/index.js');
@@ -24,15 +25,16 @@ try {
     expect([200, 303].includes(response.status), `the form answered ${response.status}`);
   });
   await j.signIn();
-  await j.step('the sidebar is closed beside the page; "Seiten" opens it as a drawer', async (page) => {
+  await j.step('the sidebar is closed beside the page; "Menü" opens it as a drawer', async (page) => {
     expect(await nav.isHidden(), 'the sidebar is open at the start');
-    expect(await seiten.getAttribute('aria-expanded') === 'false', 'Seiten says it is open');
-    await seiten.click();
+    expect(await menu.getAttribute('aria-expanded') === 'false', 'Menü says it is open');
+    await menu.click();
     await nav.waitFor({ state: 'visible' });
-    expect(await seiten.getAttribute('aria-expanded') === 'true', 'Seiten says it is closed');
-    const groups = await nav.locator('h2, summary').allTextContents();
+    expect(await menu.getAttribute('aria-expanded') === 'true', 'Menü says it is closed');
+    const groups = await nav.getByRole('heading', { level: 2 }).allTextContents();
     j.record('groups.json', groups);
-    expect(['Seiten', 'Website', 'Weitere Inhalte'].every((g) => groups.includes(g)), `groups: ${JSON.stringify(groups)}`);
+    expect(['Inhalte', 'Website', 'Weitere Inhalte'].every((g) => groups.includes(g)), `groups: ${JSON.stringify(groups)}`);
+    expect(await pages.getAttribute('aria-expanded') === 'true' && await nav.getByRole('button', { name: /^Kontakt/ }).isVisible(), 'the pages are not listed');
   });
   await j.step('Website lists the number of files and of new submissions; the account is at the bottom', async () => {
     const files = j.git('ls-files', 'assets/img').split('\n').filter(Boolean).length;
@@ -54,20 +56,20 @@ try {
     expect(await page.locator('#ve-stage').isHidden() && await page.locator('#ve-app').getAttribute('data-canvas') === 'false', 'submissions are shown beside a page');
     const form = await page.locator('#ve-form').boundingBox();
     expect(form.width > 1300, `the sheet is ${form.width}px wide`);
-    await seiten.click();
+    await menu.click();
     expect(await nav.getByRole('button', { name: /^Einsendungen/ }).locator('.ve-count').count() === 0, 'submissions still count as new');
   });
-  await j.step('Tab wraps from Abmelden and Escape returns focus to Seiten', async (page) => {
+  await j.step('Tab wraps from Abmelden and Escape returns focus to Menü', async (page) => {
     const signOut = nav.getByRole('button', { name: 'Abmelden', exact: true });
     await signOut.focus();
     await page.keyboard.press('Tab');
-    const search = page.getByRole('searchbox', { name: 'Inhalte durchsuchen' });
-    expect(await search.evaluate((n) => n === document.activeElement), 'Tab escaped the drawer');
+    const close = page.locator('#ve-side').getByRole('button', { name: 'Schließen', exact: true });
+    expect(await close.evaluate((n) => n === document.activeElement), 'Tab escaped the drawer');
     await page.keyboard.press('Shift+Tab');
     expect(await signOut.evaluate((n) => n === document.activeElement), 'Shift+Tab escaped the drawer');
     await page.keyboard.press('Escape');
     await nav.waitFor({ state: 'hidden' });
-    expect(await seiten.evaluate((n) => n === document.activeElement), 'Escape did not return focus to Seiten');
+    expect(await menu.evaluate((n) => n === document.activeElement), 'Escape did not return focus to Menü');
   });
   await j.step('Strg K opens the drawer with the search; Enter opens the first match and closes it', async (page) => {
     await page.keyboard.press('Control+K');
@@ -77,7 +79,7 @@ try {
     await search.fill('Kontakt');
     await search.press('Escape');
     expect(await search.inputValue() === '', 'Escape did not clear the query');
-    await nav.getByRole('heading', { name: 'Seiten', exact: true }).waitFor(wait);
+    await pages.waitFor(wait);
     await search.press('Escape');
     await nav.waitFor({ state: 'hidden' });
     await page.keyboard.press('Control+k');
@@ -93,9 +95,9 @@ try {
     expect(await page.getByRole('main').getByRole('heading', { name: 'Danke', level: 1 }).evaluate((n) => document.activeElement === n), `the focus is on ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80))}`);
   });
   await j.step('reopening the drawer shows the list after opening a result', async (page) => {
-    await seiten.click();
+    await menu.click();
     expect(await page.getByRole('searchbox').inputValue() === '', 'search query survived opening a result');
-    await nav.getByRole('heading', { name: 'Seiten', exact: true }).waitFor(wait);
+    await pages.waitFor(wait);
     await page.keyboard.press('Escape');
   });
   await j.step('same-tab addresses open the entry and ask before leaving unsaved changes', async (page) => {
@@ -115,6 +117,7 @@ try {
     await page.locator('#ve-top .ve-pill').click();
     await page.getByRole('button', { name: 'Alle Änderungen verwerfen …' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Verwerfen' }).click();
+    await page.getByRole('status').getByText('Die Änderungen sind verworfen.').waitFor(wait);
     await address('page:danke');
     await page.getByRole('heading', { name: /^Danke/, level: 1 }).waitFor(wait);
   });
@@ -128,7 +131,7 @@ try {
     expect(decodeURIComponent(new URL(page.url()).hash) === '#page:kontakt', `address ${page.url()}`);
   });
   await j.step('the account at the bottom opens "Mein Konto" across the whole width', async (page) => {
-    await seiten.click();
+    await menu.click();
     await page.locator('#ve-side-foot').getByRole('button', { name: /^Mein Konto/ }).click();
     await page.getByRole('heading', { name: 'Mein Konto', level: 1 }).waitFor(wait);
     expect(await page.locator('#ve-app').getAttribute('data-canvas') === 'false', 'the account is shown beside a page');

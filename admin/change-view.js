@@ -79,7 +79,7 @@ function sides(change, mediaURL) {
 }
 
 // "Vorher / Nachher" of an entry in `dialog`; a change's name leads to its place (show).
-export function showCompare(dialog, entry, { show, mediaURL, onClose }) {
+export function showCompare(dialog, entry, { show, mediaURL, onClose, lead = t('changes.compareLead') }) {
   const close = button(t('close'), null, () => dialog.close(), 've-tool');
   // Closed by choosing a change, the focus goes to that change's place.
   let chosen = false;
@@ -92,7 +92,7 @@ export function showCompare(dialog, entry, { show, mediaURL, onClose }) {
         el('div', {}, el('h4', {}, t('changes.after')), after)));
   });
   dialog.replaceChildren(el('header', {}, el('h2', { id: 've-compare-title' }, t('changes.compare')), close),
-    el('p', { className: 've-hint' }, el('strong', {}, entry.text), el('br'), t('changes.compareLead')),
+    el('p', { className: 've-hint' }, el('strong', {}, entry.text), el('br'), lead),
     el('div', { className: 've-compare-list' }, ...rows));
   dialog.addEventListener('close', () => { if (!chosen) onClose?.(); }, { once: true });
   dialog.showModal();
