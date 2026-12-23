@@ -1162,12 +1162,19 @@ dates that switch it: it shows until someone unticks it.
   there is one: `${notice && html`<div class="wrap">${notice}</div>`}`.
 - Options: `class` (added to `werft-announcement`) and `sizes` for the image (see
   [Images](#images); default `(min-width: 40em) 20em, 100vw`).
+- `templates` lets editors choose how it looks, from what the theme offers:
+  `fields.announcement({ templates: [{ id: 'banner', label: 'Schmales Band' }, { id: 'card', label: 'Karte mit Bild' }] })`
+  adds the choice "Darstellung", stored as `announcement.template`. The chosen `id` is written on the
+  element (`<aside class="werft-announcement" data-template="card">`), for the theme's CSS, and is
+  `ctx.announcement().template`, for markup of its own around it. Without a choice, or with one the
+  theme no longer has (which `werft check` reports), it is the first. Without `templates` there is
+  neither the choice nor the attribute.
 - Neutral markup for the theme to style: `<aside class="werft-announcement">`, named by its title,
   with `<img class="werft-announcement-image">` (inside a `<picture>` when it has copies) and
   `<div class="werft-announcement-body">` holding `<h2 class="werft-announcement-heading">`,
   `<p class="werft-announcement-date">`, `<div class="werft-announcement-text">` and
   `<p class="werft-announcement-link"><a>`. Parts without content are left out. Use it once per page.
-- Stored in `content/settings/site.json` as `announcement: { enabled, heading, date_line, text,
+- Stored in `content/settings/site.json` as `announcement: { enabled, template, heading, date_line, text,
   image: { src, alt }, link: { label, url, new_window } }`. Page links are written as in the menus
   (`kontakt.html`) and lead to that page from every page.
 - In a site with several [languages](#languages), each language's settings translate the texts; until

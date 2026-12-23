@@ -754,6 +754,7 @@ export const fields = {
   'Ankündigung oben auf der Website': 'Announcement at the top of the website',
   'Ankündigung anzeigen': 'Show the announcement',
   'Erscheint, sobald ein Titel, ein Text oder ein Bild eingetragen ist. Zum Ausblenden den Haken entfernen und speichern; der Inhalt bleibt für das nächste Mal erhalten.': 'Appears once a title, a text or an image is filled in. To hide it, remove the tick and save; the content is kept for next time.',
+  'So sieht die Ankündigung auf der Website aus. Ohne Auswahl gilt die erste.': 'How the announcement looks on the website. Without a choice the first one applies.',
   'Datum, Uhrzeit oder Ort': 'Date, time or place',
   'So, wie es auf der Website stehen soll, z. B. „Sonntag, 14. Juni, 15 Uhr“': 'As it should read on the website, e.g. “Sunday 14 June, 3 pm”',
   'Kurzer Text': 'Short text',

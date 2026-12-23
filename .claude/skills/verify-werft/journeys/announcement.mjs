@@ -33,7 +33,7 @@ try {
     const original = await fs.readFile(at('theme/index.js'), 'utf8');
     if (!original.includes('fields.announcement')) {
       await fs.writeFile(at('theme/index.js'), original
-        .replace('  staticDir:', "  settingsFields: [fields.announcement({ edit: 'editor' })],\n  staticDir:")
+        .replace('  staticDir:', "  settingsFields: [fields.announcement({ edit: 'editor', templates: ['Eins', 'Zwei', 'Drei', 'Vier', 'Fünf'].map((label, i) => ({ id: `t${i + 1}`, label })) })],\n  staticDir:")
         .replace('</nav><main>', '</nav>${ctx.announcement()}<main>'));
       const readme = await fs.readFile(new URL('../../../../README.md', import.meta.url), 'utf8');
       const style = readme.match(/```css\n(\.werft-announcement[\s\S]*?)```/)[1];
@@ -58,6 +58,7 @@ try {
   await j.step('the announcement is off at first', async (page) => {
     await openSettings(page);
     expect(!(await show().isChecked()), 'the box should be unticked');
+    if (!stored().announcement) expect(await group().getByLabel('Darstellung').inputValue() === 't1', 'the first template should be chosen');
   });
   await j.step('the editor fills it in and switches it on', async (page) => {
     await group().getByLabel('Titel').fill(heading);
@@ -68,13 +69,15 @@ try {
     const link = group().getByRole('group', { name: 'Link', exact: true });
     await link.getByLabel('Text').fill('Zum Kontakt');
     await link.getByLabel('Adresse').fill('kontakt.html');
+    await group().getByLabel('Darstellung').selectOption({ label: 'Fünf' });
     await show().check();
     await show().scrollIntoViewIfNeeded();
     await group().screenshot({ path: path.join(j.dir, 'editor.png') });
     await save(page);
     expect(j.git('log', '-1', '--format=%ae').trim() === j.run.editor.email, 'the save should be the editor’s commit');
     j.record('site-on.json', stored());
-    expect(stored().announcement.enabled === true && stored().title === 'Verify Site', 'on, and everything else unchanged');
+    expect((await publicPage()).includes('data-template="t5"'), 'the page should name the chosen template');
+    expect(stored().announcement.enabled === true && stored().announcement.template === 't5' && stored().title === 'Verify Site', 'on, and everything else unchanged');
   });
   await j.step('the public page shows it on a phone and on a desktop', async () => {
     const visitor = await j.page.context().newPage();

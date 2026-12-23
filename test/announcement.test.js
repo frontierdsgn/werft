@@ -90,6 +90,44 @@ test('werft check accepts an announcement above the main heading and names an im
   assert.deepEqual(await findings({ ...full, image: { src: 'assets/img/logo.png' } }), ['empty-alt']);
 });
 
+const TEMPLATES = [{ id: 'banner', label: 'Schmales Band' }, { id: 'card', label: 'Karte mit Bild' }, { id: 'plain' }];
+const withTemplates = { ...theme, settingsFields: [fields.announcement({ edit: 'editor', templates: TEMPLATES })] };
+
+test('a theme with templates marks the announcement with the chosen one, else the first', async () => {
+  const templateIn = async (template) => /<aside class="werft-announcement" data-template="([^"]*)"/.exec((await built({ ...full, template }, { use: withTemplates }))['index.html'])?.[1];
+  assert.equal(await templateIn('card'), 'card');
+  for (const template of [undefined, '', null, 'gone', 'constructor', 5, ['card']]) assert.equal(await templateIn(template), 'banner', json(template));
+  assert.equal((await built({ ...full, template: 'card', enabled: false }, { use: withTemplates }))['index.html'], OFF);
+
+  // The theme's own markup can follow the choice.
+  const own = { ...withTemplates, renderPage: (page, ctx) => { const notice = ctx.announcement(); return html`${notice && html`<div class="${notice.template}">${notice}</div>`}`; } };
+  assert.match((await built({ ...full, template: 'card' }, { use: own }))['index.html'], /^<div class="card"><aside /);
+});
+
+test('a theme without templates offers no choice and ignores a stored one', async () => {
+  const plain = await built(full);
+  assert.ok(!plain['index.html'].includes('data-template'));
+  const stored = await built({ ...full, template: 'card' });
+  for (const file of ['index.html', 'programm/index.html', 'news/neu/index.html']) assert.equal(stored[file], plain[file], file);
+  assert.deepEqual(fields.announcement({ templates: [] }), fields.announcement());
+  assert.ok(!fields.announcement().fields.some((f) => f.name === 'template'));
+});
+
+test('the editor chooses among the templates by their labels, the first at first', () => {
+  const [announcement] = withTemplates.settingsFields;
+  const choice = announcement.fields[1];
+  assert.deepEqual([choice.name, choice.widget, choice.default], ['template', 'select', 'banner']);
+  assert.deepEqual(choice.options, [{ label: 'Schmales Band', value: 'banner' }, { label: 'Karte mit Bild', value: 'card' }, { label: 'plain', value: 'plain' }]);
+  const findings = (template) => {
+    const found = [];
+    validateFields({ announcement: { ...full, ...(template !== undefined && { template }) } }, [announcement], (path) => found.push(path.join('.')));
+    return found;
+  };
+  assert.deepEqual([undefined, '', 'card'].flatMap(findings), []);
+  assert.deepEqual(findings('gone'), ['announcement.template']);
+  assert.equal(refusedForEditors({ announcement: full }, { announcement: { ...full, template: 'card' } }, withTemplates.settingsFields), null);
+});
+
 test('links in an announcement lead to the same page from every page', async () => {
   for (const [url, home, page, post] of [
     ['programm.html', 'programm/', '../programm/', '../../programm/'],

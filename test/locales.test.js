@@ -96,7 +96,7 @@ function schemaTexts() {
     menus: { main: 'Theme menu' },
     postType: { name: 'events', label: 'Theme events', singular: 'Theme event', fields: [fields.string('title', 'Theme title'), fields.date('date', 'Theme date'), fields.terms('tags', 'Theme tags')] },
     taxonomies: [{ name: 'tags', label: 'Theme tags', singular: 'Theme tag' }],
-    settingsFields: [fields.organization(), fields.announcement()],
+    settingsFields: [fields.organization(), fields.announcement({ templates: [{ id: 'plain', label: 'Theme plain' }] })],
     formFields: [fields.string('intro', 'Theme intro')],
   };
   const texts = new Set();

@@ -6,12 +6,13 @@ hide it; the content stays.
 
 ## Driving it with journeys/lib.mjs
 
-`journeys/announcement.mjs` changes the fixture's theme (committed in the run's site): the field, the
+`journeys/announcement.mjs` changes the fixture's theme (committed in the run's site): the field with five templates, the
 notice above `<main>`, the README's style and an image `assets/img/hinweis.png`. As the editor:
 
 - **Off at first.** "Website-Einstellungen" has the group "Ankündigung oben auf der Website" with the
   tick box unticked; the public page has no `.werft-announcement`.
-- **On.** Title, date, image with alternative text and link are filled in, the box ticked, saved
+- **On.** "Darstellung" starts with the first template; the fifth is chosen and named on the public page
+  (`data-template`). Title, date, image with alternative text and link are filled in, the box ticked, saved
   (one commit by the editor). The public page shows the notice above `<main>`, without sideways
   scrolling at 390 and 1440 px; its link leads to Kontakt from Start and from Danke.
 - **On the page.** In the editor's page Start the title is editable in place.
