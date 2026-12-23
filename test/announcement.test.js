@@ -152,7 +152,7 @@ test('a relative address in an announcement never turns into one with a scheme',
     const out = await built({ enabled: true, heading: 'A', text: `[B](${url})`, link: { label: 'C', url } });
     for (const file of ['index.html', 'anfahrt/index.html', 'news/neu/index.html']) {
       assert.equal(hrefs(out[file]).length, 2, `${file}: ${url}`);
-      for (const href of hrefs(out[file])) assert.equal(new URL(href.replaceAll('&amp;', '&').replaceAll('&colon;', ':'), 'https://haus.example/a/b/').origin, 'https://haus.example', `${file}: ${url} → ${href}`);
+      for (const href of hrefs(out[file])) assert.equal(new URL(href.replace(/&(amp|colon);/g, (m, name) => ({ amp: '&', colon: ':' })[name]), 'https://haus.example/a/b/').origin, 'https://haus.example', `${file}: ${url} → ${href}`);
     }
   }
 });
