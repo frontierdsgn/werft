@@ -79,6 +79,7 @@ Which existing CMSs were evaluated first: [EVALUATION.md](EVALUATION.md).
 | Menus, site settings, SEO | [Menu locations](#menus) the theme declares, with editable sub-items; site settings; SEO title, description, share image and noindex per page, written into the page by [`ctx.head()`](#install). |
 | Revisions | Every save is a git commit. "Frühere Versionen" under each entry compares a version with the current one by content and brings it back as an unsaved change. "Gelöschte Inhalte" (under "Weitere Inhalte", administrators and editors) lists pages, posts, patterns and forms deleted in the last 30 (on request 100) commits that changed the content, and brings one back as it was last saved, a page or post as a draft, as an unsaved change. |
 | Reusable blocks | Patterns: sections shared by several pages. |
+| Announcement bar, notice | A theme's [announcement](#announcement) near the top of the site (an event, holidays): the editor ticks "Ankündigung anzeigen" to show it and unticks it to hide it, its texts and image stay. |
 | Forms, redirects | Form definitions edited in the admin (default field types or custom `formFields`, rendered with `ctx.formFields()` and `ctx.formHidden()` or custom markup); visitors' submissions kept in the repository and shown under "Einsendungen" (see [Form submissions](#form-submissions)); redirects such as `/alt/*` to `/neu/:splat` work in `_redirects`, `.htaccess` and the Node server. |
 
 ### Editor
@@ -486,7 +487,7 @@ show every part.
      (a responsive `<img>`, see [Images](#images)), `file(value)` (see [Files](#files)),
      `embed(value, options)` (see [Embeds](#embeds)), `posts()`, `form(slug)`,
      `formFields(form)`, `formHidden(form)` (see [Form submissions](#form-submissions)),
-     `organization()`, `md()`, `inline()`. `posts()` returns the published posts newest first by their date, posts
+     `organization()`, `announcement()` (see [Announcement](#announcement)), `md()`, `inline()`. `posts()` returns the published posts newest first by their date, posts
      without a date last by slug; `posts({ slugs })` returns the named posts in that order, and
      `limit` cuts the list. The admin lists posts newest first too. `posts({ type })` lists another
      post type, `posts({ taxonomy, term })` only the posts with that term; `postUrl(post)` leads to a
@@ -1134,6 +1135,52 @@ function menuList(items, ctx) {
 // In renderPage:
 const menu = ctx.menu('main');
 const navigation = ctx.html`<nav aria-label="${menu.label}">${menuList(menu.items, ctx)}</nav>`;
+```
+
+### Announcement
+
+A temporary notice near the top of the site (an event, holidays, a move) that editors switch on and
+off themselves. The theme declares it in `settingsFields` and places it in its page frame:
+
+```js
+settingsFields: [fields.announcement({ edit: 'editor' })], // without `edit`: administrators only
+
+// In renderPage (and renderPost), after the header; for the home page only:
+// page.slug === 'index' && ctx.announcement()
+html`<header>…</header>${ctx.announcement()}<main>${ctx.blocks(page.sections)}</main>`
+```
+
+In the editor it is the group "Ankündigung oben auf der Website" under "Website-Einstellungen"
+(`label` renames it): the tick box "Ankündigung anzeigen" (off at first), title, a line for date,
+time or place as it should read, a short text, an image or logo with its alternative text, and a
+link. Every part is optional. Unticked, the content stays for the next time and the site shows
+nothing. While it is on, its texts can also be edited on the page like any other. There are no
+dates that switch it: it shows until someone unticks it.
+
+- `ctx.announcement()` returns `null` while the announcement is off or has neither title, text nor
+  image, so no element is left on the page, and a theme can write a wrapper of its own only when
+  there is one: `${notice && html`<div class="wrap">${notice}</div>`}`.
+- Options: `class` (added to `werft-announcement`) and `sizes` for the image (see
+  [Images](#images); default `(min-width: 40em) 20em, 100vw`).
+- Neutral markup for the theme to style: `<aside class="werft-announcement">`, named by its title,
+  with `<img class="werft-announcement-image">` (inside a `<picture>` when it has copies) and
+  `<div class="werft-announcement-body">` holding `<h2 class="werft-announcement-heading">`,
+  `<p class="werft-announcement-date">`, `<div class="werft-announcement-text">` and
+  `<p class="werft-announcement-link"><a>`. Parts without content are left out. Use it once per page.
+- Stored in `content/settings/site.json` as `announcement: { enabled, heading, date_line, text,
+  image: { src, alt }, link: { label, url, new_window } }`. Page links are written as in the menus
+  (`kontakt.html`) and lead to that page from every page.
+- In a site with several [languages](#languages), each language's settings translate the texts; until
+  then the default language's show there. Switching it off in the default language switches it off
+  in all; a language can be switched off on its own.
+
+A style to start from, image beside the text on a wide screen and above it on a phone:
+
+```css
+.werft-announcement { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: center; padding: 1.5rem 1rem; }
+.werft-announcement-image { display: block; width: auto; max-width: min(100%, 20rem); height: auto; }
+.werft-announcement-body { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
+.werft-announcement-body > * { margin: 0 0 .5rem; }
 ```
 
 ### Addresses
