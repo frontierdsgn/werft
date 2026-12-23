@@ -77,6 +77,7 @@ test('each part of an announcement may be left out', async () => {
     /<a href="https:\/\/example\.org\/" target="_blank" rel="noopener">https:\/\/example\.org\/<\/a>/);
   const unsafe = (await built({ enabled: true, heading: '<b>', link: { label: 'X', url: 'javascript:alert(1)' } }))['index.html'];
   assert.ok(!unsafe.includes('javascript:') && !unsafe.includes('<b>'));
+  for (const alt of [{ toString: 'x' }, ['x'], 5, null]) assert.match((await built({ enabled: true, image: { ...full.image, alt } }))['index.html'], /<img [^>]*alt=""/, `alternative text ${json(alt)}`);
   const styled = { ...theme, renderPage: (page, ctx) => ctx.announcement({ class: 'notice' }) };
   assert.match((await built(full, { use: styled }))['index.html'], /^<aside class="werft-announcement notice"/);
 });
@@ -137,6 +138,7 @@ test('links in an announcement lead to the same page from every page', async () 
     ['news/neu.html', 'news/neu/', '../news/neu/', './'],
     ['assets/files/plan.pdf', 'assets/files/plan.pdf', '../assets/files/plan.pdf', '../../assets/files/plan.pdf'],
     [' //[ungültig', '//[ungültig', '//[ungültig', '//[ungültig'],
+    ['?tag=1', './?tag=1', '../?tag=1', '../../?tag=1'],
     ['#zeit', '#zeit', '#zeit', '#zeit'],
     ['tel:+4930123', 'tel:+4930123', 'tel:+4930123', 'tel:+4930123'],
   ]) {
@@ -149,6 +151,7 @@ test('a relative address in an announcement never turns into one with a scheme',
   for (const url of ['./javascript:alert(1)', 'x/../javascript:alert(1)', './/javascript:alert(1)', './JavaScript&colon;alert(1)', './data:text/html,x', 'assets/img/../../javascript:alert(1)']) {
     const out = await built({ enabled: true, heading: 'A', text: `[B](${url})`, link: { label: 'C', url } });
     for (const file of ['index.html', 'anfahrt/index.html', 'news/neu/index.html']) {
+      assert.equal(hrefs(out[file]).length, 2, `${file}: ${url}`);
       for (const href of hrefs(out[file])) assert.equal(new URL(href.replaceAll('&amp;', '&').replaceAll('&colon;', ':'), 'https://haus.example/a/b/').origin, 'https://haus.example', `${file}: ${url} → ${href}`);
     }
   }
