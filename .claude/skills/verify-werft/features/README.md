@@ -112,6 +112,8 @@ evidence and cleanup.
 - [Settings and menus for editors](./editor-settings.md): a theme opens the phone number and a
   menu to editors and keeps a code for administrators; the gateway refuses the rest. Journey
   `journeys/editor-settings.mjs`.
+- [Announcement](./announcement.md): a notice near the top of the site that an editor switches on and
+  off; off, the public page is as before and the content stays. Journey `journeys/announcement.mjs`.
 - [Users and roles](./users-roles.md): sign-in per role, own posts, read-only entries and media
   permissions. Journey `journeys/roles.mjs` covers authors and contributors.
 
