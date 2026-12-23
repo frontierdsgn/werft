@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/frontierdsgn/werft/compare/v0.11.0...v0.12.0) (2026-12-23)
+
+
+### Features
+
+* **theme:** add an announcement editors switch on and off ([#262](https://github.com/frontierdsgn/werft/issues/262)) ([8176015](https://github.com/frontierdsgn/werft/commit/817601522586ac933e5ca3b5fa25948d3a64e44a))
+
 ## [0.11.0](https://github.com/frontierdsgn/werft/compare/v0.10.1...v0.11.0) (2026-12-22)
 
 
