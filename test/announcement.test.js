@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './admin-imports.js';
 import { build, html, fields } from '../lib/index.js';
+import { localize } from '../lib/content.js';
 import { check } from '../lib/check.js';
 import { schema, validateFields, refusedForEditors } from '../lib/schema.js';
 
@@ -168,6 +169,13 @@ test('a language shows its own texts and can switch the announcement off for its
   assert.equal(germanOnly['en/index.html'], OFF);
   assert.notEqual(germanOnly['index.html'], OFF);
   assert.equal((await inEnglish({ ...full, enabled: false }, { heading: 'Summer party' }))['en/index.html'], OFF, 'off in the first language: off in the others');
+  // Also where the other language's own file switches it on.
+  const on = { ...full, heading: 'Summer party' };
+  assert.match((await inEnglish(full, on))['en/index.html'], />Summer party</);
+  for (const first of [{ ...full, enabled: false }, { ...full, enabled: undefined }, undefined]) {
+    const out = await inEnglish(first, on);
+    for (const file of ['index.html', 'programm/index.html', 'news/neu/index.html', 'en/index.html', 'en/programm/index.html']) assert.equal(out[file], OFF, `${file}: ${json(first)}`);
+  }
 });
 
 test('the editor offers the announcement with a switch that is off at first, to editors where the theme opens it', () => {
@@ -197,4 +205,13 @@ test('the editor\'s page shows the announcement with its texts to edit in place,
   assert.ok(['announcement.heading', 'announcement.date_line', 'announcement.text', 'announcement.link.label'].every((path) => marked.includes(path)), marked.join());
   assert.match(unmark(on.html), /<aside class="werft-announcement"/);
   assert.equal(unmark(draw({ ...full, enabled: false }).html), OFF);
+
+  // In another language too: off in the first language is off there, as on the site.
+  const english = (enabled) => {
+    const site = { mediaDirs: ['assets/img'], languages: ['de', 'en'] };
+    const of = (announcement) => ({ pages: [{ slug: 'index', title: 'Start' }], posts: [], patterns: [], forms: [], menus: {}, settings: { announcement } });
+    return unmark(pageRenderer({ site, theme, media })(localize({ ...of({ ...full, enabled }), languages: { en: of({ enabled: true }) } }, { site, lang: 'en' }), 'index').html);
+  };
+  assert.match(english(true), /<aside class="werft-announcement"/);
+  assert.equal(english(false), OFF);
 });

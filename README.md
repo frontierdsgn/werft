@@ -1178,8 +1178,10 @@ dates that switch it: it shows until someone unticks it.
   image: { src, alt }, link: { label, url, new_window } }`. Page links are written as in the menus
   (`kontakt.html`) and lead to that page from every page.
 - In a site with several [languages](#languages), each language's settings translate the texts; until
-  then the default language's show there. Switching it off in the default language switches it off
-  in all; a language can be switched off on its own.
+  then the default language's show there. It shows only while it is on in the default language:
+  switching it off there switches it off in all, also where a language's own settings have it on.
+  While it is on, a language can be switched off on its own. A theme that builds its own markup from
+  `ctx.settings.announcement` does so only when `ctx.announcement()` is not `null`.
 
 A style to start from, image beside the text on a wide screen and above it on a phone:
 
