@@ -106,6 +106,15 @@ test('links in an announcement lead to the same page from every page', async () 
   }
 });
 
+test('a relative address in an announcement never turns into one with a scheme', async () => {
+  for (const url of ['./javascript:alert(1)', 'x/../javascript:alert(1)', './/javascript:alert(1)', './JavaScript&colon;alert(1)', './data:text/html,x', 'assets/img/../../javascript:alert(1)']) {
+    const out = await built({ enabled: true, heading: 'A', text: `[B](${url})`, link: { label: 'C', url } });
+    for (const file of ['index.html', 'anfahrt/index.html', 'news/neu/index.html']) {
+      for (const href of hrefs(out[file])) assert.equal(new URL(href.replaceAll('&amp;', '&').replaceAll('&colon;', ':'), 'https://haus.example/a/b/').origin, 'https://haus.example', `${file}: ${url} → ${href}`);
+    }
+  }
+});
+
 test('a language shows its own texts and can switch the announcement off for itself', async () => {
   const page = json({ title: 'Page' });
   const inEnglish = async (announcement, own, urls) => built(announcement, {
