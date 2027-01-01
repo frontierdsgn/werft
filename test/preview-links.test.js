@@ -17,7 +17,7 @@ const theme = {
 };
 const site = { name: 'Test', contentDir: 'content', base: 'sub', languages: ['de', 'en'], mediaDirs: ['assets/img'], theme: './theme/index.js' };
 
-async function setup({ withRender = true, renderTheme = theme } = {}) {
+async function setup({ withRender = true, renderTheme = theme, fixedPages } = {}) {
   const hub = fakeGitHub();
   const down = { now: false };
   const users = [
@@ -39,7 +39,7 @@ async function setup({ withRender = true, renderTheme = theme } = {}) {
   const make = () => createGateway({
     storage: githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', api: hub.api, fetch: (...args) => (down.now ? Promise.resolve(new Response('{}', { status: 502 })) : hub.fetch(...args)) }),
     secret: 'x'.repeat(32), now: () => clock.t,
-    site: { name: 'Test', contentDir: 'content', postType: 'events', languages: ['de', 'en'], base: 'sub', mediaDirs: ['assets/img'] },
+    site: { name: 'Test', contentDir: 'content', postType: 'events', languages: ['de', 'en'], base: 'sub', mediaDirs: ['assets/img'], fixedPages },
     render: withRender ? { site, theme: renderTheme } : undefined,
   });
   const gateway = make();
@@ -83,6 +83,12 @@ test('posts and other languages render like the build, from their folder', async
   assert.match(english.data, /<base href="\/sub\/en\/neu\/">.*<h1>New page<\/h1>/s);
   assert.match(english.data, /href="\.\.\/\.\.\/assets\/site\.css"/, 'relative addresses work from the page\'s folder');
   assert.match(english.data, /<a href="\.\.\/\.\.\/kontakt\/">contact<\/a>/, 'a page the language has only as a draft links to the default language, as on the site');
+});
+
+test('with fixed pages an editor still shares them', async () => {
+  const { call, signIn } = await setup({ fixedPages: {} });
+  const ed = await signIn('ed@test', 'editor-password');
+  assert.equal((await call('/api/werft/previews', { token: ed, method: 'POST', body: { path: 'content/pages/neu.json' } })).status, 200);
 });
 
 test('a link stops working when it expires or is revoked, and a forged one never works', async () => {

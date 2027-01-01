@@ -107,6 +107,8 @@ export default {
   translate: 'Translate',
   'translate.title': 'Create “{title}” in {language}',
   'translate.done': 'Copy created. Translate the texts, choose “Published” and save.',
+  'page.otherFrame': 'This version has a different structure or different settings than the page has now. Only administrators can use it.',
+  'translate.adminsOnly': 'This page exists in {language}, but not in this language yet. Only administrators can create it.',
   'translate.lead': 'This page exists in {language}, but not in this language yet. “Translate” makes a copy; then replace the texts with the translation.',
   'posts.shared': 'In {language}, the website shows the {label} in {defaultLanguage}. What you create or change here applies to all languages.',
   'posts.waiting': 'Until one of these entries is published, the website in {language} keeps showing the {label} in {defaultLanguage}.',

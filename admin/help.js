@@ -14,7 +14,7 @@ export function helpContent(site, theme, modules) {
   ].filter(({ label }) => label);
   const guide = [
     { title: t('help.editText'), text: t('help.editText.steps') },
-    (!modules || modules.get('page').available) && { title: t('help.addPage'), text: t('help.addPage.steps') },
+    (!modules || (modules.get('page').available && modules.get('page').create)) && { title: t('help.addPage'), text: t('help.addPage.steps') },
     (!modules || [...modules.values()].some((m) => m.post && m.available)) && { title: t('help.addPost'), text: t('help.addPost.steps') },
     (!modules || modules.get('media').available) && { title: t('help.changeImage'), text: t('help.changeImage.steps') },
     { title: t('undo'), text: t('help.undo.steps') },

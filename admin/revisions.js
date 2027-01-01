@@ -9,7 +9,7 @@ import { t, intlLocale } from './i18n.js';
 
 const canon = (data) => JSON.stringify(data);
 
-// editor: { api, el, button, files, fileOf, changedPaths, canEdit(source), confirmDialog, toast, change,
+// editor: { api, el, button, files, fileOf, changedPaths, canEdit(source), mayReplace(source, data), confirmDialog, toast, change,
 // placesOf, uploadsIn(path), saveUploads(uploads), backToSaved(path), conflict(paths), compare(source, data),
 // drawBar, redraw, loaded }
 export function createRevisions(editor) {
@@ -82,6 +82,7 @@ export function createRevisions(editor) {
     if (editor.changedPaths().includes(path) && !(await editor.confirmDialog(t('revision.overTitle'), t('revision.overText'), t('replace')))) return;
     // What was published since they were kept stays, except where these changes say otherwise.
     const { data, overlaps } = r.before ? mergeEntry(r.before, structuredClone(r.data), JSON.parse(files.get(path).saved)) : { data: structuredClone(r.data), overlaps: [] };
+    if (!editor.mayReplace(source, data)) { editor.toast(t('page.otherFrame'), true); return; }
     continued.set(path, r.id);
     editor.change(() => { files.get(path).data = data; });
     editor.toast(overlaps.length ? t('revision.overlaps', { places: editor.placesOf(path, overlaps, data).join(', ') }) : t('revision.continued'), false, true);

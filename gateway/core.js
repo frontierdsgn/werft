@@ -31,7 +31,7 @@
 //   /api/werft/api/v1/repos/<o>/<r>/...   files, commits and saves (git/trees, file-contents, raw,
 //                                         contents, commits)
 import { USERS_FILE, DEFAULT_ITERATIONS, base64url, hashPassword, verifyPassword, signToken, readToken, stampOf, parseUsers, serializeUsers, findUser, publicUser } from './auth.js';
-import { ROLES, denial, classify, editable, statuses } from './roles.js';
+import { ROLES, denial, classify, editable, isFixedPage, statuses } from './roles.js';
 import { submissions } from './submissions.js';
 import { previewTarget, renderPreview } from './preview.js';
 import { contentRules } from './validate.js';
@@ -40,7 +40,7 @@ import { throttle, addressKey } from './throttle.js';
 import { newSecret, stepOf, otpauthURL, sealSecret, openSecret, newRecoveryCodes, recoveryHash } from './totp.js';
 import { loadContent, scheduleEvents, siteLanguages, postTypesOf, taxonomiesOf } from '../lib/content.js';
 import { matchesMediaType, mediaMaxBytes, mediaType, MAX_SAVE_BYTES } from '../lib/media.js';
-import { menuFields, siteFields } from '../lib/schema.js';
+import { fixedPageBlocks, menuFields, siteFields } from '../lib/schema.js';
 import { MESSAGES, say, messages, localeOf } from './messages.js';
 import { liveStatus } from './live.js';
 import { isAddress } from './mail.js';
@@ -114,8 +114,9 @@ async function sha256(text) {
 }
 
 // The gateway's view of a site (werft.config.js and its theme).
-// `settingsFields` and `menuFields` say which site settings and menus editors may change.
-export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], mediaMaxBytes: site.mediaMaxBytes, languages: siteLanguages(site), base: site.base, admin: site.admin, settingsFields: siteFields(theme), menuFields: menuFields(theme) });
+// `settingsFields` and `menuFields` say which site settings and menus editors may change, `fixedPages`
+// which fields of a page's sections when its frame is the administrators'.
+export const gatewaySite = (site, theme) => ({ twoFactor: site.twoFactor, name: site.name, contentDir: site.contentDir ?? site.content ?? 'content', postTypes: postTypesOf(theme).map((t) => t.name), taxonomies: taxonomiesOf(theme).map((t) => t.name), mediaDirs: site.mediaDirs ?? [], mediaMaxBytes: site.mediaMaxBytes, languages: siteLanguages(site), base: site.base, admin: site.admin, settingsFields: siteFields(theme), menuFields: menuFields(theme), fixedPages: fixedPageBlocks(theme) });
 
 // options: { storage, secret, branch, site: { name, contentDir, postTypes (or one postType), taxonomies?, mediaDirs, languages? },
 //   onCommit?(commit), onTick?({ due, head }) (due: the slugs, head: the branch's commit), tickKey?, maxFiles? (per save), now?(),
@@ -559,9 +560,10 @@ export function createGateway(options) {
       const settings = user.role === 'editor' && [source, path].some((p) => ['settings', 'structure'].includes(classify(p, site)));
       // Renaming into or out of the settings is the administrators'.
       if (settings && source !== path) return error(403, t('denied.adminsOnly'));
-      const before = settings && existing ? decoder.decode(await storage.read(head.sha, source)) : undefined;
+      const fixed = user.role === 'editor' && [source, path].some((p) => isFixedPage(p, site));
+      const before = (settings || fixed) && existing ? decoder.decode(await storage.read(head.sha, source)) : undefined;
       for (const [p, operation] of source !== path ? [[source, 'delete'], [path, 'create']] : [[path, file.operation]]) {
-        const text = (user.role === 'contributor' || settings) && data && !media ? decoder.decode(data) : undefined;
+        const text = (user.role === 'contributor' || settings || fixed) && data && !media ? decoder.decode(data) : undefined;
         const reason = denial(user, { operation, path: p, text, before, creator, wasPublished }, site);
         if (reason) return error(403, typeof reason === 'string' ? t(reason) : t(reason.key, reason));
       }
@@ -827,8 +829,8 @@ export function createGateway(options) {
   const PREVIEW_DAYS = [1, 7, 30];
   const previewURL = async (id, link) => `${PREFIX}/preview/${await signToken(secret, { typ: 'preview', id, path: link.path, exp: link.exp })}`;
 
-  // The key of the reason the user may not, or null.
-  async function mayChange(user, path) {
+  // The key of the reason the user may not, or null. `data`: what the entry is to become, for a change kept for later.
+  async function mayChange(user, path, data) {
     if (!previewTarget(path, site)) return 'preview.onlyEntries';
     const head = await storage.head(branch);
     const bytes = await storage.read(head.sha, path);
@@ -836,7 +838,8 @@ export function createGateway(options) {
     const text = decoder.decode(bytes);
     const ownPostsOnly = ['author', 'contributor'].includes(user.role);
     const creator = ownPostsOnly ? await storage.creator(branch, path) : null;
-    return denial(user, { operation: 'update', path, text, creator }, site);
+    const next = user.role === 'editor' && data !== undefined ? JSON.stringify(data) : text;
+    return denial(user, { operation: 'update', path, text: next, before: text, creator }, site);
   }
 
   async function previewsApi(request, url, user) {

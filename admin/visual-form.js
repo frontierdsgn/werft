@@ -678,6 +678,8 @@ function listControl(field, holder, ctx, path) {
       const { kind, text } = label(item, i);
       const type = typeOf(item);
       const unknown = typed && !type;
+      // A locked section without fields has nothing to change.
+      if (field.locked && !type?.fields.length) return [];
       const fixed = isFixedSection(field, item);
       const isSectionExpired = (entry) => typed && field.name === 'sections' && (isExpired(entry) || (entry?.type === 'pattern' && !!ctx.isPatternExpired?.(entry.pattern)));
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));
@@ -718,7 +720,7 @@ function listControl(field, holder, ctx, path) {
           openItems.delete(key(list.length - 1));
           list.splice(i, 1);
         }, { danger: true, focusAt: i }));
-      const fixedBadge = fixed && el('span', { className: 've-badge' }, t('section.fixed'));
+      const fixedBadge = fixed && !field.locked && el('span', { className: 've-badge' }, t('section.fixed'));
       // A page's sections keep their tools in one menu (⋯), with the words visible.
       const menu = typed && field.name === 'sections' && tools.childElementCount ? sectionMenu(tools, `${kind ?? ''} ${text}`.trim()) : null;
       const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, fixedBadge, menu ?? tools));

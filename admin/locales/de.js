@@ -107,6 +107,8 @@ export default {
   translate: 'Übersetzen',
   'translate.title': '„{title}“ auf {language} anlegen',
   'translate.done': 'Kopie angelegt. Übersetzen Sie die Texte, wählen Sie „Veröffentlicht“ und speichern Sie.',
+  'page.otherFrame': 'Diese Fassung hat einen anderen Aufbau oder andere Einstellungen als die jetzige Seite. Nur Administratoren können sie übernehmen.',
+  'translate.adminsOnly': 'Diese Seite gibt es auf {language}, aber noch nicht in dieser Sprache. Nur Administratoren können sie anlegen.',
   'translate.lead': 'Diese Seite gibt es auf {language}, aber noch nicht in dieser Sprache. „Übersetzen“ legt eine Kopie an; dann ersetzen Sie die Texte durch die Übersetzung.',
   'posts.shared': 'Auf {language} zeigt die Website die {label} auf {defaultLanguage}. Was Sie hier anlegen oder ändern, gilt für alle Sprachen.',
   'posts.waiting': 'Bis einer dieser Einträge veröffentlicht ist, zeigt die Website auf {language} weiter die {label} auf {defaultLanguage}.',

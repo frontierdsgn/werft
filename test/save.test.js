@@ -18,10 +18,10 @@ const page = (title, ...headings) => json({ title, status: 'published', sections
 const home = 'content/pages/index.json';
 const other = 'content/pages/kontakt.json';
 
-async function setup({ maxFiles, headings = ['Kurz'], render = { site: config, theme } } = {}) {
+async function setup({ maxFiles, headings = ['Kurz'], render = { site: config, theme }, role = 'administrator' } = {}) {
   const hub = fakeGitHub();
   hub.seed({
-    '.werft/users.json': serializeUsers([{ email: 'admin@test', name: 'Ada', role: 'administrator', password: await hashPassword('admin-password', 1000) }]),
+    '.werft/users.json': serializeUsers([{ email: 'admin@test', name: 'Ada', role, password: await hashPassword('admin-password', 1000) }]),
     [home]: page('Start', ...headings), [other]: page('Kontakt', 'Hallo'), 'content/settings/site.json': json({ title: 'Test' }),
   });
   const storage = githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', dir: '', api: hub.api, fetch: hub.fetch });
@@ -34,7 +34,7 @@ async function setup({ maxFiles, headings = ['Kurz'], render = { site: config, t
     if (change) await storage.commit({ branch: 'main', parent: (await storage.head('main')).sha, message: 'someone else', author: { name: 'Bo', email: 'bo@test' }, changes: [{ path: change[0], data: change[1] === null ? null : new TextEncoder().encode(change[1]) }] });
     return storage.commit(options);
   } };
-  const gateway = createGateway({ storage: racing, secret: 'x'.repeat(32), site: gatewaySite(config, theme), render, maxFiles });
+  const gateway = createGateway({ storage: racing, secret: 'x'.repeat(32), site: gatewaySite(config, render?.theme ?? theme), render, maxFiles });
   const call = async (path, body, token) => {
     const response = await gateway(new Request(`https://site.test/api/werft${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `token ${token}` }) }, body: JSON.stringify(body) }));
     return { status: response.status, data: await response.json() };
@@ -119,4 +119,20 @@ test('files the theme says nothing about, and a gateway without the theme, are l
   assert.equal((await save([{ operation: 'create', path: 'content/notes.json', content: '{"a":1}' }, { operation: 'create', path: 'readme.txt', content: 'x' }])).status, 201);
   const bare = await setup({ render: null });
   assert.equal((await bare.save([{ operation: 'update', path: home, sha: (await bare.shas())[home], content: page('Start', 'Viel zu lang für das Feld') }])).status, 201);
+});
+
+test('with fixed pages an editor saves what the sections hold and is refused the rest', async () => {
+  const fixed = { ...theme, fixedPages: true };
+  const { hub, save, shas } = await setup({ role: 'editor', render: { site: config, theme: fixed } });
+  const sha = (await shas())[home];
+  for (const files of [
+    [{ operation: 'update', path: home, sha, content: page('Anders', 'Kurz') }],
+    [{ operation: 'update', path: home, sha, content: page('Start', 'Kurz', 'Zwei') }],
+    [{ operation: 'delete', path: home, sha }],
+    [{ operation: 'update', path: 'content/pages/neu.json', from_path: home, sha, content: page('Start', 'Kurz') }],
+    [{ operation: 'create', path: 'content/pages/neu.json', content: page('Neu', 'Kurz') }],
+  ]) assert.equal((await save(files)).status, 403, JSON.stringify(files));
+  assert.equal(hub.fileAt('main', home), page('Start', 'Kurz'));
+  assert.equal((await save([{ operation: 'update', path: home, sha, content: page('Start', 'Neu') }])).status, 201);
+  assert.equal(hub.fileAt('main', home), page('Start', 'Neu'));
 });

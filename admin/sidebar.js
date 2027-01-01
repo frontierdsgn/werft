@@ -39,7 +39,7 @@ export function createSidebar(editor) {
 
   const group = (title, ...children) => el('section', { className: 've-group' }, el('h2', {}, title), ...children);
   const note = (...parts) => parts.filter(Boolean).join(' · ');
-  const createButton = (label, create) => button(label, null, create, 've-tool ve-wide');
+  const createButton = (label, create) => create && button(label, null, create, 've-tool ve-wide');
   // Only what is worth noticing: a status other than published.
   const tag = (data) => {
     const status = effectiveStatus(data);
@@ -86,7 +86,7 @@ export function createSidebar(editor) {
       // Pages of other languages this one lacks, offered as a copy to translate.
       const untranslated = [...new Set(languages.filter((l) => l !== lang).flatMap((l) => slugsIn('pages', l)))].filter((slug) => !slugsIn('pages').includes(slug))
         .map((slug) => ({ slug, data: { title: titleOf('pages', slug) } })).sort(order);
-      if (untranslated.length) {
+      if (untranslated.length && modules.get('page').create) {
         sections.push(group(t('untranslated'), el('p', { className: 've-hint' }, t('untranslated.hint', { language: languageName(lang) })),
           el('ul', {}, ...untranslated.map(({ slug, data }) => {
             const row = entry(`page:${slug}`, data.title, slug === 'index' ? t('page.home') : '');

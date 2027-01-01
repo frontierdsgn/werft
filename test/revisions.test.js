@@ -11,18 +11,18 @@ const home = 'content/pages/index.json';
 const news = 'content/news/a.json';
 const json = (data) => `${JSON.stringify(data)}\n`;
 
-async function setup() {
+async function setup({ page = { title: 'Start', status: 'published' }, ...site } = {}) {
   const hub = fakeGitHub();
   const password = await hashPassword('ein-langes-passwort', 1000);
   hub.seed({
     '.werft/users.json': serializeUsers(['administrator', 'editor', 'author', 'contributor'].map((role) => ({ email: `${role}@test`, name: role, role, password }))),
-    [home]: json({ title: 'Start', status: 'published' }), [news]: json({ title: 'A', status: 'published' }), 'content/settings/site.json': json({ title: 'Test' }),
+    [home]: json(page), [news]: json({ title: 'A', status: 'published' }), 'content/settings/site.json': json({ title: 'Test' }),
   });
   const storage = githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', dir: '', api: hub.api, fetch: hub.fetch });
   const hooks = { beforeCommit: null };
   const gateway = createGateway({
     storage: { ...storage, async commit(options) { const hook = hooks.beforeCommit; hooks.beforeCommit = null; await hook?.(); return storage.commit(options); } },
-    secret: 'x'.repeat(32), now: () => Date.parse('2026-06-01T10:00:00Z'), site: { name: 'Test', contentDir: 'content', postType: 'news' },
+    secret: 'x'.repeat(32), now: () => Date.parse('2026-06-01T10:00:00Z'), site: { name: 'Test', contentDir: 'content', postType: 'news', ...site },
   });
   const request = async (path, token, body) => {
     const response = await gateway(new Request(`https://site.test/api/werft${path}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(token && { authorization: `token ${token}` }) }, ...(body && { body: JSON.stringify(body) }) }));
@@ -100,4 +100,19 @@ test('takes pages and posts only, and content only as an object', async () => {
   for (const data of [null, [], 'x', undefined]) assert.equal((await admin.post({ path: home, sha: await sha(home), data })).status, 422);
   assert.equal((await admin.post({ path: 'content/pages/fehlt.json', sha: 'x', data: {} })).status, 403);
   assert.deepEqual(await admin.list(), []);
+});
+
+test('with fixed pages an editor keeps and discards changes to the sections only', async () => {
+  const page = { title: 'Start', status: 'published', sections: [{ type: 'text', heading: 'Alt' }] };
+  const { as, sha } = await setup({ page, fixedPages: { text: ['heading'] } });
+  const [editor, admin] = [await as('editor'), await as('administrator')];
+  const current = await sha(home);
+  const kept = await editor.post({ path: home, sha: current, data: { ...page, sections: [{ type: 'text', heading: 'Neu' }] } });
+  assert.equal(kept.status, 200);
+  const { id } = kept.data.revision;
+  for (const data of [{ ...page, title: 'Neu' }, { ...page, sections: [] }]) {
+    assert.equal((await editor.post({ path: home, sha: current, data, id })).status, 403);
+  }
+  assert.equal((await editor.post({ path: home, id, discard: true })).status, 200);
+  assert.equal((await admin.post({ path: home, sha: current, data: { ...page, title: 'Neu' } })).status, 200);
 });

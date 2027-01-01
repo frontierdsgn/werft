@@ -21,9 +21,11 @@ export function contextOf(source) {
 
 export function editorModules({ role, can, settingsFile, collection, theme, postTypes, taxonomies, newPage, newPost, newEntry, hasSubmissions, countMedia, countSubmissions, views }) {
   const content = can('content');
+  // The theme's `fixedPages`: editors change what the sections hold; the rest is the administrators'.
+  const fixed = theme?.fixedPages === true && role !== 'administrator';
   const modules = [
     { id: 'page', kind: 'collection', label: t('pages'), singular: t('page'), icon: 'pages', group: 'content', available: content,
-      folder: 'pages', preview: true, address: true, share: true, duplicate: true, revisions: true, create: newPage, createLabel: t('page.new') },
+      folder: 'pages', preview: true, address: !fixed, share: true, duplicate: !fixed, remove: !fixed, revisions: true, create: fixed ? undefined : newPage, createLabel: t('page.new') },
     ...postTypes.map((type) => ({
       id: `post.${type.name}`, kind: 'collection', label: type.label, singular: type.singular ?? t('post'), icon: 'post', group: 'content', available: can('post'),
       folder: type.name, preview: true, share: true, revisions: true, post: type, create: () => newPost({ type: type.name }),
@@ -35,16 +37,16 @@ export function editorModules({ role, can, settingsFile, collection, theme, post
     { id: 'menus', kind: 'settings', file: 'menus', lead: t('lead.menus'), label: t('menus'), icon: 'menu', group: 'site', available: !!settingsFile('menus'), hint: t('menus.sub'), localized: true },
     { id: 'settings', kind: 'settings', file: 'site', lead: t('lead.settings'), label: t('settings'), icon: 'settings', group: 'site', available: !!settingsFile('site'), hint: t('settings.sub'), localized: true },
     { id: 'users', kind: 'tool', label: t('users'), icon: 'users', group: 'site', available: role === 'administrator', hint: t('users.sub'), render: views.users, immediate: true },
-    { id: 'pattern', kind: 'collection', lead: t('lead.pattern'), label: t('patterns'), singular: t('pattern'), icon: 'layers', group: 'more', available: content,
+    { id: 'pattern', kind: 'collection', lead: t('lead.pattern'), label: t('patterns'), singular: t('pattern'), icon: 'layers', group: 'more', available: content && !fixed,
       folder: 'patterns', preview: true, hint: t('patterns.hint'), untranslated: t('pattern.untranslated'), create: () => newEntry('pattern'), createLabel: t('pattern.new') },
-    { id: 'form', kind: 'collection', lead: t('lead.form'), label: t('forms'), singular: t('form'), icon: 'form', group: 'more', available: content && !!collection('forms'),
+    { id: 'form', kind: 'collection', lead: t('lead.form'), label: t('forms'), singular: t('form'), icon: 'form', group: 'more', available: content && !fixed && !!collection('forms'),
       folder: 'forms', preview: true, untranslated: t('form.untranslated'), create: () => newEntry('form'), createLabel: t('form.new') },
     ...taxonomies.map((type) => ({
       id: `term.${type.name}`, kind: 'collection', label: type.label, lead: t('lead.term'), singular: type.singular ?? t('term'), icon: 'tag', group: 'more', available: content,
       folder: type.name, untranslated: t('term.untranslated', { kind: type.singular ?? t('term') }), create: () => newEntry(`term.${type.name}`), createLabel: t('posts.new', { kind: type.singular ?? t('term') }),
     })),
     { id: 'redirects', kind: 'settings', file: 'redirects', lead: t('lead.redirects'), label: t('redirects'), icon: 'redirect', group: 'more', available: can('structure'), hint: t('redirects.sub') },
-    { id: 'deleted', kind: 'tool', label: t('deleted'), icon: 'trash', group: 'more', available: content, hint: t('deleted.sub'), render: views.deleted },
+    { id: 'deleted', kind: 'tool', label: t('deleted'), icon: 'trash', group: 'more', available: content && !(fixed && !postTypes.length && !taxonomies.length), hint: t('deleted.sub'), render: views.deleted },
     { id: 'account', kind: 'tool', label: t('account'), icon: 'account', group: 'account', available: true, render: views.account, immediate: true },
   ];
   const kindOf = Object.fromEntries(modules.filter((m) => m.folder).map((m) => [m.folder, m.id]));
@@ -76,7 +78,8 @@ export function entryPanels(modules, source, fields) {
   panel('seo', 'settings', ['seo']);
   panels.push({ id: 'versions', pane: 'settings' });
   if (module.share) panels.push({ id: 'previewLinks', pane: 'settings' });
-  if (module.kind === 'collection') panels.push({ id: 'actions', pane: 'settings', duplicate: !!module.duplicate, remove: source !== 'page:index' });
+  const remove = module.remove !== false && source !== 'page:index';
+  if (module.kind === 'collection' && (module.duplicate || remove)) panels.push({ id: 'actions', pane: 'settings', duplicate: !!module.duplicate, remove });
   const main = fields.filter((field) => !assigned.has(field));
   if (main.length) panels.unshift({ id: 'fields', pane: 'content', fields: main });
   const tools = toolsFor(modules, source);

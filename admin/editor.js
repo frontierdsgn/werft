@@ -6,7 +6,7 @@
 // menus, images, submissions, users, the account) fills the panel's whole width. Changes stay in the
 // browser until "Speichern", which stores every changed file in one commit through the gateway and
 // then follows the site's build until the change is online.
-import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName } from 'werft/schema';
+import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName, changesPageFrame, fixedPageBlocks, withinFixedPage } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
@@ -193,6 +193,13 @@ function dataOf(source) {
 }
 // A copy that was not changed is no change.
 const unchangedCopy = (path, f) => f.saved === null && f.data !== null && copies.has(path) && holds(f.data, copies.get(path));
+// Whether the user may save `data` in place of an entry: with the theme's `fixedPages`, an editor's page
+// keeps its structure and settings, also when an earlier or kept version differs in them.
+const fixedBlocks = me.role === 'editor' ? fixedPageBlocks(theme) : undefined;
+function mayReplace(source, data) {
+  const saved = files.get(fileOf(source))?.saved;
+  return !fixedBlocks || !source.startsWith('page:') || (!!saved && !changesPageFrame(JSON.parse(saved), data, fixedBlocks));
+}
 // The gateway supplies the edit decision for existing posts with ownership restrictions.
 function canEditEntry(source) {
   if (isPost(source)) {
@@ -541,7 +548,7 @@ const mediaURL = (value) => {
 const renderer = pageRenderer({
   site, theme, media,
   // An editor changes only the settings and menus the theme opens to editors.
-  editable: editableOn({ can, fieldAt: schemaAt }),
+  editable: editableOn({ can, fieldAt: schemaAt, fixed: theme.fixedPages === true && me.role === 'editor' }),
 });
 
 // The page the form view previews for its selection: the page itself; for a pattern or a form the
@@ -1031,7 +1038,7 @@ function paintNow() {
     const def = schemaAt(`page:${current}`, ['sections', index]);
     const expired = isExpired(section) || (section.type === 'pattern' && isPatternExpired(section.pattern));
     const label = section.type === 'pattern' ? sourceLabel(`pattern:${section.pattern}`) : (fieldText(def?.label) ?? section.type);
-    return `${label}${expired ? ` · ${t('status.expired')}` : ''}${isFixedSection(field, section) ? ` · ${t('section.fixed')}` : ''}`;
+    return `${label}${expired ? ` · ${t('status.expired')}` : ''}${!field?.locked && isFixedSection(field, section) ? ` · ${t('section.fixed')}` : ''}`;
   };
   // The section under the pointer, outlined and named.
   const hoverSection = !active && structureOn() && hover.section != null && hover.section !== selected
@@ -1068,7 +1075,7 @@ function paintNow() {
       return b;
     };
     const bar = el('div', { className: 've-bar ve-section-bar', role: 'toolbar', ariaLabel: t('section') });
-    if (def) bar.append(tool('✎', t('section.edit'), () => editSection(index), { wide: !compact }));
+    if (def && (!field?.locked || def.fields.length)) bar.append(tool('✎', t('section.edit'), () => editSection(index), { wide: !compact }));
     if (!fixed && field) {
       for (const [offset, glyph, words] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
         const at = index + offset;
@@ -1084,16 +1091,19 @@ function paintNow() {
       }
       bar.append(tool('🗑', t('remove'), () => removeSection(index), { danger: true }));
     }
-    overlay.append(bar);
-    const barW = bar.offsetWidth * inv;
-    const barH = bar.offsetHeight * inv;
-    const gap = (short ? 40 : 22) * inv;
-    const top = compact ? sectionRect.top - barH - gap : sectionRect.top + 10 * inv;
-    const below = top < 4 * inv && compact;
-    place(bar, sectionRect.left + sectionRect.width - barW - 10 * inv,
-      below ? sectionRect.top + sectionRect.height + gap : Math.max(top, 10 * inv),
-      { clampBottom: !below });
-    if (compact) bridge(bar, sectionRect);
+    // A locked section without fields offers nothing.
+    if (bar.childElementCount) {
+      overlay.append(bar);
+      const barW = bar.offsetWidth * inv;
+      const barH = bar.offsetHeight * inv;
+      const gap = (short ? 40 : 22) * inv;
+      const top = compact ? sectionRect.top - barH - gap : sectionRect.top + 10 * inv;
+      const below = top < 4 * inv && compact;
+      place(bar, sectionRect.left + sectionRect.width - barW - 10 * inv,
+        below ? sectionRect.top + sectionRect.height + gap : Math.max(top, 10 * inv),
+        { clampBottom: !below });
+      if (compact) bridge(bar, sectionRect);
+    }
     for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
       if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
       const add = Object.assign(button(`+ ${t('section')}`, null, () => addSection(at), 've-add'), { title: t('section.addHere') });
@@ -2726,7 +2736,7 @@ async function findDeleted(limit) {
       return { commit: { sha: c.sha, date: c.commit.author.date, author: c.commit.author.name }, files: await historyTrees.get(c.sha) };
     })));
   }
-  const mayRestore = (path) => { const e = entryAt(path); return !!e && can(typeOfKind(e.kind) ? 'post' : 'content'); };
+  const mayRestore = (path) => { const e = entryAt(path); return !!e && can(typeOfKind(e.kind) ? 'post' : 'content') && !!modules.get(e.kind).available && !!modules.get(e.kind).create; };
   // A page whose old address redirects was moved (a new address), not deleted.
   const redirected = new Set((files.get(fileOf('redirects'))?.data?.redirects ?? []).map((r) => r.from));
   const moved = (path) => { const e = entryAt(path); return e?.kind === 'page' && [pageAddress(e.slug, e.lang ?? defaultLang), `${base}${langPrefix(e.lang ?? defaultLang)}${pageFile(e.slug)}`].some((a) => redirected.has(a)); };
@@ -2834,6 +2844,7 @@ function replaceFile(from, to) {
     for (const [p, f] of [...files]) if (unchangedCopy(p, f)) files.delete(p);
     const result = replaceEverywhere([...files].map(([p, f]) => [p, f.data]), from, to, {
       root: base, may: (p) => can(kindOf(p)), file: media[to],
+      ...(fixedBlocks && { allow: (p, data, next) => withinFixedPage(p.split('/').at(-2), data, next, fixedBlocks) }),
     });
     for (const [p, data] of result.changed) files.get(p).data = data;
     left = result.left;
@@ -2858,6 +2869,8 @@ const app = {
   savedText: (source) => files.get(fileOf(source))?.saved ?? null,
   // The file's content as it will be saved (for a language's settings: what differs).
   fileData: (source) => { syncViews(); return files.get(fileOf(source))?.data ?? null; },
+  mayReplace,
+  mayCreate: (source) => !!modules.get(source.split(':')[0])?.create,
   // For a page the editor's language lacks: the language it exists in, to translate it from.
   translatableFrom: (source) => source.startsWith('page:') && !dataOf(source) && languages.find((l) => l !== lang && slugsIn('pages', l).includes(source.slice(5))),
   translate, languageName, addressCard, duplicate, findDeleted, restoreDeleted,
@@ -2899,7 +2912,7 @@ const app = {
 const live = liveWatch({ api, toast, el, button, banner: $('#ve-banner'), onChange: () => drawBar() });
 const revisions = createRevisions({
   api, el, button, files, fileOf, changedPaths, confirmDialog, toast, change, placesOf, conflict: conflictOf,
-  canEdit: canEditEntry, drawBar,
+  canEdit: canEditEntry, mayReplace, drawBar,
   uploadsIn: (path) => pendingUploads().filter(([image]) => entriesWith(image).some(([p]) => p === path)),
   // A kept version is shown on any device, so its images go into the library now.
   async saveUploads(list) {

@@ -64,8 +64,8 @@ export function formView(app, root) {
   const from = !data && app.translatableFrom(source);
   if (from) {
     // A page of another language, not translated into the editor's language yet.
-    root.replaceChildren(el('div', { className: 've-form-page' }, head(kind, title, t('translate.lead', { language: app.languageName(from) })),
-      card(null, null, el('div', { className: 've-actions-row' }, app.button(t('translate'), null, () => app.translate(slug), 've-primary')))));
+    root.replaceChildren(el('div', { className: 've-form-page' }, head(kind, title, app.mayCreate(source) ? t('translate.lead', { language: app.languageName(from) }) : t('translate.adminsOnly', { language: app.languageName(from) })),
+      app.mayCreate(source) && card(null, null, el('div', { className: 've-actions-row' }, app.button(t('translate'), null, () => app.translate(slug), 've-primary')))));
     return { reveal() {} };
   }
   if (!data) {
@@ -279,6 +279,7 @@ function version(app, source, path, commit, newest) {
     if (!(await app.confirmDialog(t('version.restoreTitle'), t('version.restoreText', { date: dateTime(date) }), t('version.restoreYes')))) return;
     try {
       const data = JSON.parse(await read());
+      if (!app.mayReplace(source, data)) { app.toast(t('page.otherFrame'), true); return; }
       app.change(() => app.replaceData(source, data));
       app.toast(t('version.restored'));
     } catch (error) { app.toast(t('version.restoreFailed', { message: error.message }), true); }

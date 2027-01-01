@@ -1064,6 +1064,25 @@ Both editor views apply these rules. `werft check` reports unknown templates, di
 and invalid fixed sections as schema errors, including in drafts. If a change to the theme makes
 an existing page break those rules, editors can still save it.
 
+#### Pages editors cannot rebuild
+
+A site whose design depends on its sections can keep the pages as they are:
+
+```js
+export default {
+  fixedPages: true,
+  // …
+};
+```
+
+Editors then change what the sections of the existing pages hold, which is the fields their blocks
+declare, and nothing else. Adding, deleting, renaming, duplicating and translating pages, their
+title, status, schedule, SEO and template, the order and number of sections, patterns and forms are
+the administrators'. The editor does not offer them, and the gateway refuses a save that changes
+them. A block without fields (`fields: []`) is a part of the page editors see but cannot change.
+Posts, terms, media and the settings opened to editors stay as described elsewhere. An earlier
+version of a page can only be restored by an editor if the page had the same structure and settings.
+
 ### Post types, taxonomies and pages of listings
 
 A theme with more than one kind of post names them in `postTypes` (instead of `postType`, which
