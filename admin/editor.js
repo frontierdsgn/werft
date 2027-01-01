@@ -6,7 +6,7 @@
 // menus, images, submissions, users, the account) fills the panel's whole width. Changes stay in the
 // browser until "Speichern", which stores every changed file in one commit through the gateway and
 // then follows the site's build until the change is online.
-import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName, changesPageFrame, fixedPageBlocks } from 'werft/schema';
+import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName, changesPageFrame, fixedPageBlocks, withinFixedPage } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
@@ -1091,16 +1091,19 @@ function paintNow() {
       }
       bar.append(tool('🗑', t('remove'), () => removeSection(index), { danger: true }));
     }
-    overlay.append(bar);
-    const barW = bar.offsetWidth * inv;
-    const barH = bar.offsetHeight * inv;
-    const gap = (short ? 40 : 22) * inv;
-    const top = compact ? sectionRect.top - barH - gap : sectionRect.top + 10 * inv;
-    const below = top < 4 * inv && compact;
-    place(bar, sectionRect.left + sectionRect.width - barW - 10 * inv,
-      below ? sectionRect.top + sectionRect.height + gap : Math.max(top, 10 * inv),
-      { clampBottom: !below });
-    if (compact) bridge(bar, sectionRect);
+    // A locked section without fields offers nothing.
+    if (bar.childElementCount) {
+      overlay.append(bar);
+      const barW = bar.offsetWidth * inv;
+      const barH = bar.offsetHeight * inv;
+      const gap = (short ? 40 : 22) * inv;
+      const top = compact ? sectionRect.top - barH - gap : sectionRect.top + 10 * inv;
+      const below = top < 4 * inv && compact;
+      place(bar, sectionRect.left + sectionRect.width - barW - 10 * inv,
+        below ? sectionRect.top + sectionRect.height + gap : Math.max(top, 10 * inv),
+        { clampBottom: !below });
+      if (compact) bridge(bar, sectionRect);
+    }
     for (const [where, at] of [['top', index], ['bottom', index + 1]]) {
       if (!canAdd || (where === 'top' && fixed && section.template_slot === 0)) continue;
       const add = Object.assign(button(`+ ${t('section')}`, null, () => addSection(at), 've-add'), { title: t('section.addHere') });
@@ -2841,6 +2844,7 @@ function replaceFile(from, to) {
     for (const [p, f] of [...files]) if (unchangedCopy(p, f)) files.delete(p);
     const result = replaceEverywhere([...files].map(([p, f]) => [p, f.data]), from, to, {
       root: base, may: (p) => can(kindOf(p)), file: media[to],
+      ...(fixedBlocks && { allow: (p, data, next) => withinFixedPage(p.split('/').at(-2), data, next, fixedBlocks) }),
     });
     for (const [p, data] of result.changed) files.get(p).data = data;
     left = result.left;

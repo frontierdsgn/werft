@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { denial } from '../gateway/roles.js';
 import { gatewaySite } from '../gateway/core.js';
-import { schema, allowsSection, canShiftSections, isFixedSection } from '../lib/schema.js';
+import { schema, withinFixedPage, allowsSection, canShiftSections, isFixedSection } from '../lib/schema.js';
 import { fields } from '../lib/index.js';
+import { replaceEverywhere } from '../lib/images.js';
 
 const theme = {
   fixedPages: true, renderPage() {},
@@ -72,4 +73,19 @@ test('the editor offers the sections as they are', () => {
   assert.deepEqual(sections.types.find((t) => t.name === 'lines').fields, []);
   assert.deepEqual(sections.types.find((t) => t.name === 'pattern').fields, []);
   assert.ok(schema({ ...options, role: 'administrator' }).collections.find((c) => c.name === 'pages').fieldsFor(before).length > 1);
+});
+
+test('replacing a picture everywhere stays within what the editor may change', () => {
+  const [from, to] = ['img/a.webp', 'img/b.webp'];
+  const page = { ...before, seo: { image: from }, sections: [{ type: 'text', heading: from }, before.sections[1]] };
+  const entries = [['content/pages/index.json', page], ['content/pages/lines.json', { sections: [{ type: 'lines', image: from }] }],
+    ['content/patterns/a.json', { sections: [{ type: 'text', heading: from }] }], ['content/forms/a.json', { image: from }], ['content/posts/a.json', { image: from }]];
+  const replace = (list) => replaceEverywhere(list, from, to, { allow: (p, data, next) => withinFixedPage(p.split('/').at(-2), data, next, site.fixedPages) });
+  const { changed, left } = replace(entries);
+  assert.ok(left, 'the old file stays');
+  assert.deepEqual(changed.map(([p]) => p), ['content/pages/index.json', 'content/posts/a.json']);
+  const next = changed[0][1];
+  assert.deepEqual([next.sections[0].heading, next.seo.image], [to, from]);
+  assert.equal(denial(editor, { operation: 'update', path, before: JSON.stringify(page), text: JSON.stringify(next) }, site), null);
+  assert.equal(replace([['content/pages/index.json', { ...page, seo: undefined }]]).left, false);
 });
