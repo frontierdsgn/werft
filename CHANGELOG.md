@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/frontierdsgn/werft/compare/v0.12.0...v0.13.0) (2027-01-01)
+
+
+### Features
+
+* **theme:** let a theme keep the structure of its pages to administrators ([#267](https://github.com/frontierdsgn/werft/issues/267)) ([7bc88c2](https://github.com/frontierdsgn/werft/commit/7bc88c2ad53750a15e2ab824b9422b5911aacc10))
+
 ## [0.12.0](https://github.com/frontierdsgn/werft/compare/v0.11.0...v0.12.0) (2026-12-23)
 
 
