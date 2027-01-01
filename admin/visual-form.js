@@ -720,7 +720,7 @@ function listControl(field, holder, ctx, path) {
           openItems.delete(key(list.length - 1));
           list.splice(i, 1);
         }, { danger: true, focusAt: i }));
-      const fixedBadge = fixed && el('span', { className: 've-badge' }, t('section.fixed'));
+      const fixedBadge = fixed && !field.locked && el('span', { className: 've-badge' }, t('section.fixed'));
       // A page's sections keep their tools in one menu (⋯), with the words visible.
       const menu = typed && field.name === 'sections' && tools.childElementCount ? sectionMenu(tools, `${kind ?? ''} ${text}`.trim()) : null;
       const details = el('details', { className: 've-list-item', open: openItems.has(key(i)) }, el('summary', {}, title, badge, fixedBadge, menu ?? tools));

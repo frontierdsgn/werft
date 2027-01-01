@@ -65,7 +65,7 @@ test('the editor offers the sections as they are', () => {
   const options = { site: config, theme, editable: ['content', 'post', 'media'] };
   const { collections } = schema({ ...options, role: 'editor' });
   assert.deepEqual(collections.map((c) => c.name), ['pages']);
-  const [sections, ...others] = collections[0].fieldsFor?.(before) ?? collections[0].fields;
+  const [sections, ...others] = collections[0].fieldsFor(before);
   assert.equal(others.length, 0);
   assert.ok(isFixedSection(sections, before.sections[0]));
   assert.ok(!allowsSection(sections, 'text') && !canShiftSections(sections, before.sections, 0, 1));

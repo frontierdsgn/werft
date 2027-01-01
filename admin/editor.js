@@ -1031,7 +1031,7 @@ function paintNow() {
     const def = schemaAt(`page:${current}`, ['sections', index]);
     const expired = isExpired(section) || (section.type === 'pattern' && isPatternExpired(section.pattern));
     const label = section.type === 'pattern' ? sourceLabel(`pattern:${section.pattern}`) : (fieldText(def?.label) ?? section.type);
-    return `${label}${expired ? ` · ${t('status.expired')}` : ''}${isFixedSection(field, section) ? ` · ${t('section.fixed')}` : ''}`;
+    return `${label}${expired ? ` · ${t('status.expired')}` : ''}${!field?.locked && isFixedSection(field, section) ? ` · ${t('section.fixed')}` : ''}`;
   };
   // The section under the pointer, outlined and named.
   const hoverSection = !active && structureOn() && hover.section != null && hover.section !== selected
