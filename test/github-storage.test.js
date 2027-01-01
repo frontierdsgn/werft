@@ -61,8 +61,8 @@ test('reuses a GitHub App token until five minutes before it expires', async () 
   // Line breaks pasted as spaces still give a usable key.
   const app = (clock) => githubApp({ appId: 42, privateKey: keys.privateKey.replace(/\n/g, ' '), owner: hub.owner, repo: hub.repo, api: hub.api, fetch: hub.fetch, now: clock });
   const auth = app(() => now);
-  const [first, same] = await Promise.all([auth(), auth()]);
-  assert.equal(same.token, first.token);
+  const first = await auth();
+  assert.equal((await auth()).token, first.token);
   now += 54 * 60 * 1000;
   assert.equal((await auth()).token, first.token);
   now += 2 * 60 * 1000;

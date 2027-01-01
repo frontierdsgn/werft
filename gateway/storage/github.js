@@ -30,6 +30,9 @@ const encodeBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; 
 export function githubStorage({ owner, repo, token, auth = async () => ({ token }), dir = '', api = 'https://api.github.com', fetch: request = globalThis.fetch.bind(globalThis) }) {
   const prefix = dir.replace(/^\/+|\/+$/g, '');
   const full = (p) => (prefix ? `${prefix}/${p}` : p);
+  // The caches hold results, never a promise that is still pending: on Cloudflare Workers a promise
+  // belongs to the request that made it, and once that request has ended (its browser went away)
+  // every other request waiting for it fails. So requests that come at the same time each ask GitHub.
   const commits = new Map();
   const trees = new Map();
   const blobs = new Map();
@@ -49,7 +52,7 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   }
 
   async function commitObject(sha) {
-    if (!commits.has(sha)) commits.set(sha, gh(`/git/commits/${sha}`).then((r) => r.data).catch((e) => { commits.delete(sha); throw e; }));
+    if (!commits.has(sha)) commits.set(sha, (await gh(`/git/commits/${sha}`)).data);
     return commits.get(sha);
   }
 
@@ -60,22 +63,24 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   }
 
   // The site directory's files at a commit, from the directory's tree (recursive, one request).
-  function tree(sha) {
-    if (!trees.has(sha)) {
-      trees.set(sha, (async () => {
-        let treeSha = (await commitObject(sha)).tree.sha;
-        for (const segment of prefix ? prefix.split('/') : []) {
-          const entry = (await gh(`/git/trees/${treeSha}`)).data.tree.find((e) => e.path === segment && e.type === 'tree');
-          if (!entry) return [];
-          treeSha = entry.sha;
-        }
-        const { data } = await gh(`/git/trees/${treeSha}?recursive=1`);
-        if (data.truncated) throw new Error('The site directory has too many files for one GitHub tree request.');
-        return data.tree.filter((e) => e.type === 'blob').map(({ path, mode, sha: blob, size }) => ({ path, mode, type: 'blob', sha: blob, size }));
-      })().catch((e) => { trees.delete(sha); throw e; }));
-      if (trees.size > 20) trees.delete(trees.keys().next().value);
+  async function tree(sha) {
+    const known = trees.get(sha);
+    if (known) return known;
+    const files = await filesAt(sha);
+    trees.set(sha, files);
+    if (trees.size > 20) trees.delete(trees.keys().next().value);
+    return files;
+  }
+  async function filesAt(sha) {
+    let treeSha = (await commitObject(sha)).tree.sha;
+    for (const segment of prefix ? prefix.split('/') : []) {
+      const entry = (await gh(`/git/trees/${treeSha}`)).data.tree.find((e) => e.path === segment && e.type === 'tree');
+      if (!entry) return [];
+      treeSha = entry.sha;
     }
-    return trees.get(sha);
+    const { data } = await gh(`/git/trees/${treeSha}?recursive=1`);
+    if (data.truncated) throw new Error('The site directory has too many files for one GitHub tree request.');
+    return data.tree.filter((e) => e.type === 'blob').map(({ path, mode, sha: blob, size }) => ({ path, mode, type: 'blob', sha: blob, size }));
   }
 
   async function read(sha, path) {
@@ -158,7 +163,7 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
       if (e.github === 422 || e.github === 409) throw Object.assign(new Error('The branch has moved on.'), { status: 409 });
       throw e;
     }
-    commits.set(created.sha, Promise.resolve(created));
+    commits.set(created.sha, created);
     const blobsByPath = Object.fromEntries(entries.filter((e) => e.sha || e.id).map((e) => [prefix ? e.path.slice(prefix.length + 1) : e.path, e.sha ?? e.id]));
     return { sha: created.sha, date: created.committer?.date ?? date, blobs: blobsByPath };
   }
@@ -185,7 +190,9 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     if (a === b) return true;
     const key = `${a}...${b}`;
     if (!ancestry.has(key)) {
-      ancestry.set(key, gh(`/compare/${a}...${b}?per_page=1`).then((r) => ['identical', 'ahead'].includes(r.data.status), (e) => { ancestry.delete(key); if (e.github === 404) return false; throw e; }));
+      const status = await gh(`/compare/${a}...${b}?per_page=1`).then((r) => r.data.status, (e) => { if (e.github === 404) return null; throw e; });
+      if (status === null) return false;
+      ancestry.set(key, ['identical', 'ahead'].includes(status));
       if (ancestry.size > 100) ancestry.delete(ancestry.keys().next().value);
     }
     return ancestry.get(key);

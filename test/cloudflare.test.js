@@ -213,3 +213,30 @@ test('a save stays within the free plan limit of 50 outgoing requests', async ()
   assert.equal(refused.status, 413);
   assert.match((await refused.json()).message, /höchstens 30/);
 });
+
+// On Workers a promise belongs to the request that made it. When that request ends early, because its
+// browser went away, nothing it was waiting for ever settles, and a later request must not wait for it.
+test('a request that ends early does not hold up the requests after it', async () => {
+  const { hub } = await setup(appEnv);
+  const env = { ...appEnv, WERFT_SECRET: 's'.repeat(32), WERFT_REPO: `${hub.owner}/${hub.repo}`, WERFT_DIR: 'web', ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  const signIn = () => new Request('https://x.pages.dev/api/werft/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@test', password: 'admin-password' }) });
+  const soon = (promise) => { let timer; return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, 2000, null); })]).finally(() => clearTimeout(timer)); };
+  // The first request stops at each of its calls to GitHub in turn.
+  let stops = 0;
+  for (let at = 1; ; at++) {
+    let calls = 0;
+    let reached;
+    const stopped = new Promise((resolve) => { reached = resolve; });
+    const onRequest = pagesFunction({ site, theme, fetch: (url, init) => {
+      if (++calls !== at) return hub.fetch(url, init);
+      reached(true);
+      return new Promise(() => {});
+    } });
+    const ended = onRequest({ request: signIn(), env });
+    if (await Promise.race([stopped, ended.then(() => false)]) === false) break;
+    stops++;
+    const response = await soon(onRequest({ request: signIn(), env }));
+    assert.equal(response?.status, 200, `after the first request stopped at its call ${at} to GitHub`);
+  }
+  assert.ok(stops >= 7, `${stops} calls: installation, token, bot, branch, commit, tree, file and sessions`);
+});
