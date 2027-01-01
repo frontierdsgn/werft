@@ -146,3 +146,16 @@ test('a mistake in a tool leaves that tool out, says what is wrong and keeps the
   assert.equal(toolsOf({ tools: {} }).problems.length, 1);
   assert.ok(!setup({ theme: { tools: [{ id: 'norender', label: 'x' }] } }).modules.has('tool.norender'));
 });
+
+test('with fixed pages editors get no commands that change more than the sections', () => {
+  const theme = { fixedPages: true };
+  const { modules } = setup({ theme, postTypes: [], taxonomies: [] });
+  assert.ok(modules.get('page').available && !modules.get('page').create);
+  for (const id of ['pattern', 'form', 'deleted']) assert.ok(!modules.get(id).available, id);
+  const panels = entryPanels(modules, 'page:contact', [{ name: 'sections' }]).map((p) => p.id);
+  assert.ok(!panels.includes('actions') && !panels.includes('address'));
+  assert.ok(panels.includes('versions'));
+  assert.ok(!helpContent({}, {}, modules).guide.map((item) => item.title).includes(t('help.addPage')));
+  const admin = setup({ theme, role: 'administrator', can: () => true }).modules;
+  assert.ok(admin.get('page').create && admin.get('pattern').available);
+});

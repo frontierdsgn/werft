@@ -541,7 +541,7 @@ const mediaURL = (value) => {
 const renderer = pageRenderer({
   site, theme, media,
   // An editor changes only the settings and menus the theme opens to editors.
-  editable: editableOn({ can, fieldAt: schemaAt }),
+  editable: editableOn({ can, fieldAt: schemaAt, fixed: theme.fixedPages === true && me.role === 'editor' }),
 });
 
 // The page the form view previews for its selection: the page itself; for a pattern or a form the
@@ -1068,7 +1068,7 @@ function paintNow() {
       return b;
     };
     const bar = el('div', { className: 've-bar ve-section-bar', role: 'toolbar', ariaLabel: t('section') });
-    if (def) bar.append(tool('✎', t('section.edit'), () => editSection(index), { wide: !compact }));
+    if (def && (!field?.locked || def.fields.length)) bar.append(tool('✎', t('section.edit'), () => editSection(index), { wide: !compact }));
     if (!fixed && field) {
       for (const [offset, glyph, words] of [[-1, '↑', t('moveUp')], [1, '↓', t('moveDown')]]) {
         const at = index + offset;
@@ -2726,7 +2726,7 @@ async function findDeleted(limit) {
       return { commit: { sha: c.sha, date: c.commit.author.date, author: c.commit.author.name }, files: await historyTrees.get(c.sha) };
     })));
   }
-  const mayRestore = (path) => { const e = entryAt(path); return !!e && can(typeOfKind(e.kind) ? 'post' : 'content'); };
+  const mayRestore = (path) => { const e = entryAt(path); return !!e && can(typeOfKind(e.kind) ? 'post' : 'content') && !!modules.get(e.kind).available && !!modules.get(e.kind).create; };
   // A page whose old address redirects was moved (a new address), not deleted.
   const redirected = new Set((files.get(fileOf('redirects'))?.data?.redirects ?? []).map((r) => r.from));
   const moved = (path) => { const e = entryAt(path); return e?.kind === 'page' && [pageAddress(e.slug, e.lang ?? defaultLang), `${base}${langPrefix(e.lang ?? defaultLang)}${pageFile(e.slug)}`].some((a) => redirected.has(a)); };
@@ -2859,7 +2859,7 @@ const app = {
   // The file's content as it will be saved (for a language's settings: what differs).
   fileData: (source) => { syncViews(); return files.get(fileOf(source))?.data ?? null; },
   // For a page the editor's language lacks: the language it exists in, to translate it from.
-  translatableFrom: (source) => source.startsWith('page:') && !dataOf(source) && languages.find((l) => l !== lang && slugsIn('pages', l).includes(source.slice(5))),
+  translatableFrom: (source) => source.startsWith('page:') && modules.get('page').create && !dataOf(source) && languages.find((l) => l !== lang && slugsIn('pages', l).includes(source.slice(5))),
   translate, languageName, addressCard, duplicate, findDeleted, restoreDeleted,
   snapshot, pushUndo: (snap) => { undoStack.push(snap); if (undoStack.length > 100) undoStack.shift(); redoStack.length = 0; },
   // After a change in a form: the top bar at once, the page as soon as typing pauses.

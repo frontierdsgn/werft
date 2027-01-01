@@ -678,6 +678,8 @@ function listControl(field, holder, ctx, path) {
       const { kind, text } = label(item, i);
       const type = typeOf(item);
       const unknown = typed && !type;
+      // A locked section without fields has nothing to change.
+      if (field.locked && !type?.fields.length) return [];
       const fixed = isFixedSection(field, item);
       const isSectionExpired = (entry) => typed && field.name === 'sections' && (isExpired(entry) || (entry?.type === 'pattern' && !!ctx.isPatternExpired?.(entry.pattern)));
       const title = el('span', { className: 've-list-title' }, kind ? el('strong', {}, kind) : null, el('span', {}, text));

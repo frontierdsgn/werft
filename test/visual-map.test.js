@@ -62,6 +62,8 @@ test('on the page, settings and menus follow the role and the fields the theme o
   assert.ok(editor('settings', ['phone']));
   assert.ok(!editor('settings', ['tracking']) && !editor('menus', ['main', 'label']));
   assert.ok(editor('page:index', ['title']));
+  const fixed = editableOn({ can: () => true, fieldAt: field, fixed: true });
+  assert.ok(fixed('page:index', ['phone']) && !fixed('page:index', ['title']), 'fixed pages open only fields');
   // The page's own data goes to the field lookup, so the editor needs not read the entry again.
   const roots = [];
   const theme = { blocks: {}, renderPage: (page, ctx) => ctx.html`<p>${ctx.settings.phone}</p>` };

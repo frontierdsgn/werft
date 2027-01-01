@@ -3,12 +3,13 @@
 //
 //   administrator  everything: site settings, menus, redirects, users, theme and code
 //   editor         all pages, posts, patterns, forms and media, including other people's, and
-//                  the site settings and menus the theme opens to editors (lib/schema.js)
+//                  the site settings and menus the theme opens to editors (lib/schema.js); with the
+//                  theme's `fixedPages` of the pages only what their sections hold, no patterns or forms
 //   author         their own posts, published or not, and uploading media
 //   contributor    their own posts as draft or pending review; no publishing, no uploads
 
 import { mediaType } from '../lib/media.js';
-import { forEditors, refusedForEditors } from '../lib/schema.js';
+import { changesPageFrame, forEditors, refusedForEditors } from '../lib/schema.js';
 
 export const ROLES = {
   administrator: { label: 'Administrator' },
@@ -63,6 +64,19 @@ function editorSettings(change, site) {
   return refused.length ? { key: 'denied.editorField', field: refused.join(' › ') } : 'denied.adminsOnly';
 }
 
+// Whether a path holds a page, pattern or form, whose frame `fixedPages` keeps to administrators.
+export function isFixedPage(path, site) {
+  if (!site.fixedPages || classify(path, site) !== 'content') return false;
+  return ['pages', 'patterns', 'forms'].includes(path.split('/').at(-2));
+}
+
+// An editor's change to a page with fixed pages: only the fields of its sections.
+function fixedPage(change, site) {
+  const page = change.path.split('/').at(-2) === 'pages';
+  if (!page || change.operation !== 'update' || change.before === undefined) return 'denied.adminsOnly';
+  return changesPageFrame(parse(change.before), parse(change.text ?? ''), site.fixedPages) ? 'denied.pageFrame' : null;
+}
+
 // The status an entry's text is saved with; a file without one is published.
 const statusOf = (data) => {
   try { return JSON.parse(data).status ?? 'published'; } catch { return 'published'; }
@@ -71,7 +85,7 @@ const statusOf = (data) => {
 // Returns null when `user` may make `change`, otherwise the reason it may not.
 // change: { operation: 'create' | 'update' | 'delete', path, text?, before?, creator? }
 // `text` is the new content, `before` the file's content before the change (for an editor's change
-// to the settings), `creator` the e-mail of whoever added the current file, for existing
+// to the settings or a fixed page), `creator` the e-mail of whoever added the current file, for existing
 // files. Returns null when the user may, else the key of the reason (gateway/messages.js), or
 // { key, …values } for a reason with values.
 export function denial(user, change, site) {
@@ -84,6 +98,7 @@ export function denial(user, change, site) {
     case 'administrator':
       return null;
     case 'editor':
+      if (isFixedPage(change.path, site)) return fixedPage(change, site);
       if (['post', 'content', 'media'].includes(kind)) return null;
       return kind === 'settings' || kind === 'structure' ? editorSettings(change, site) : 'denied.adminsOnly';
     case 'author':

@@ -77,11 +77,12 @@ export function sourcesOf(content, slug) {
 
 // Whether the signed-in user may change a text or image of `source` at `path` on the page: the
 // settings and menus where the role may change the whole file, else only where `fieldAt(source,
-// path, root)` finds a field the theme opens to the role; every other source with `content`.
+// path, root)` finds a field the theme opens to the role; every other source with `content`, with
+// `fixed` pages (the theme's `fixedPages`, for an editor) again only where there is a field.
 // `root` is the source's data as the page shows it.
-export const editableOn = ({ can, fieldAt }) => (source, path, root) => {
+export const editableOn = ({ can, fieldAt, fixed = false }) => (source, path, root) => {
   const kind = { settings: 'settings', menus: 'structure' }[source];
-  if (!kind) return can('content');
+  if (!kind) return can('content') && (!fixed || !!fieldAt(source, path, root));
   return can(kind) || !!fieldAt(source, path, root);
 };
 
