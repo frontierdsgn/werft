@@ -61,7 +61,7 @@ export function githubApp({ appId, privateKey, owner, repo, api = 'https://api.g
     const { id, app_slug: slug } = installation;
     const access = await gh(`/app/installations/${id}/access_tokens`, { method: 'POST', token: signed, body: { repositories: [repo], permissions: { contents: 'write' } } }).catch((e) => {
       // Reinstalled: the next attempt looks the installation up again.
-      if (e.github === 404) installation = null;
+      if (e.github === 404 && installation?.id === id) installation = null;
       throw e;
     });
     // The bot's user id is part of its commit e-mail address.
@@ -75,8 +75,11 @@ export function githubApp({ appId, privateKey, owner, repo, api = 'https://api.g
   // permission yet. Kept like the contents token; a refusal is asked again next time.
   let actionsToken = null;
   const fresh = (c) => (c && c.expires - now() >= RENEW_BEFORE ? c : null);
+  // Answers can arrive in another order than they were asked for: the token that lasts longer stays.
+  const later = (a, b) => (a && a.expires > b.expires ? a : b);
   async function actions() {
-    const valid = fresh(actionsToken) ?? (actionsToken = await issueActions());
+    const valid = fresh(actionsToken) ?? await issueActions();
+    actionsToken = later(actionsToken, valid);
     return { token: valid.token };
   }
   async function issueActions() {
@@ -84,7 +87,7 @@ export function githubApp({ appId, privateKey, owner, repo, api = 'https://api.g
     installation ??= await gh(`/repos/${owner}/${repo}/installation`, { token: signed });
     const { id } = installation;
     const access = await gh(`/app/installations/${id}/access_tokens`, { method: 'POST', token: signed, body: { repositories: [repo], permissions: { actions: 'write' } } }).catch((e) => {
-      if (e.github === 404) installation = null;
+      if (e.github === 404 && installation?.id === id) installation = null;
       if (e.github === 422) throw Object.assign(new Error(german('tick.appPermission')), { permission: true, reason: { key: 'tick.appPermission' } });
       throw e;
     });
@@ -92,8 +95,9 @@ export function githubApp({ appId, privateKey, owner, repo, api = 'https://api.g
   }
 
   const credentials = async () => {
-    const { token, committer } = fresh(current) ?? (current = await issue());
-    return { token, committer };
+    const valid = fresh(current) ?? await issue();
+    current = later(current, valid);
+    return { token: valid.token, committer: valid.committer };
   };
   return Object.assign(credentials, { actions });
 }

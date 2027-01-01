@@ -73,6 +73,70 @@ test('reuses a GitHub App token until five minutes before it expires', async () 
   await assert.rejects(app(() => now + 15 * 60 * 1000)(), /401/);
 });
 
+test('reads many files although another request fills the cache meanwhile', async () => {
+  const names = Array.from({ length: 50 }, (_, i) => `f${i}.json`);
+  const hub = fakeGitHub();
+  hub.seed(Object.fromEntries(names.map((n) => [n, `"${n}"`])));
+  let meanwhile = null;
+  const storage = githubStorage({ owner: hub.owner, repo: hub.repo, token: 't', api: hub.api, fetch: async (url, init) => {
+    const response = await hub.fetch(url, init);
+    if (url.endsWith('/graphql')) await meanwhile?.();
+    return response;
+  } });
+  let { sha } = await storage.head('main');
+  const first = sha;
+  const later = [];
+  for (let i = 0; i < 21; i++) {
+    ({ sha } = await storage.commit({ branch: 'main', parent: sha, message: `edit ${i}`, author: { name: 'A', email: 'a@test' }, changes: [{ path: 'x.json', data: bytes(`${i}`) }] }));
+    later.push(sha);
+  }
+  let used;
+  meanwhile = async () => { for (const other of later) await storage.tree(other); used = hub.requests.length; };
+  const files = await storage.readMany(first, names);
+  assert.deepEqual(files.map((b) => new TextDecoder().decode(b)), names.map((n) => `"${n}"`));
+  assert.equal(hub.requests.length, used, 'nothing is asked for again');
+});
+
+test('one save uses one GitHub App token, also when the last one runs out just then', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  let now = Date.now();
+  const hub = fakeGitHub({ app: { id: 42, slug: 'werft', publicKey: keys.publicKey }, now: () => now });
+  hub.seed({ 'a.json': '{}' });
+  const auth = githubApp({ appId: 42, privateKey: keys.privateKey, owner: hub.owner, repo: hub.repo, api: hub.api, fetch: hub.fetch, now: () => now });
+  const storage = githubStorage({ owner: hub.owner, repo: hub.repo, auth, api: hub.api, fetch: hub.fetch });
+  const { sha: parent } = await storage.head('main');
+  now += 56 * 60 * 1000;
+  const images = Array.from({ length: 30 }, (_, i) => ({ path: `${i}.jpg`, data: Uint8Array.from([0xff, 0xd8, 0, i]) }));
+  const { sha } = await storage.commit({ branch: 'main', parent, message: 'images', author: { name: 'A', email: 'a@test' }, changes: images });
+  assert.equal(hub.tokens.size, 2);
+  const other = githubStorage({ owner: hub.owner, repo: hub.repo, auth, api: hub.api, fetch: hub.fetch });
+  await other.tree(sha);
+  now += 56 * 60 * 1000;
+  assert.deepEqual(await other.readMany(sha, images.map((i) => i.path)), images.map((i) => i.data));
+  assert.ok(hub.tokens.size <= 4, `${hub.tokens.size} tokens`);
+});
+
+test('keeps the GitHub App token that lasts longer when answers arrive in another order', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  let now = Date.now();
+  const hub = fakeGitHub({ app: { id: 42, slug: 'werft', publicKey: keys.publicKey }, now: () => now });
+  const held = [];
+  let hold = false;
+  const auth = githubApp({ appId: 42, privateKey: keys.privateKey, owner: hub.owner, repo: hub.repo, api: hub.api, now: () => now, fetch: async (url, init) => {
+    const response = await hub.fetch(url, init);
+    if (hold && url.endsWith('/access_tokens')) { hold = false; await new Promise((resolve) => held.push(resolve)); }
+    return response;
+  } });
+  hold = true;
+  const early = auth();
+  while (!held.length) await new Promise((resolve) => setTimeout(resolve, 1));
+  now += 60 * 1000;
+  const { token } = await auth();
+  held[0]();
+  assert.notEqual((await early).token, token);
+  assert.equal((await auth()).token, token);
+});
+
 test('finds the GitHub App again after it was reinstalled', async () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
   let now = Date.now();

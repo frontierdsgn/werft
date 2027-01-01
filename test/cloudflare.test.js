@@ -205,10 +205,16 @@ test('a save stays within the free plan limit of 50 outgoing requests', async ()
     // Binary files: each needs its own request to GitHub.
     body: JSON.stringify({ branch: 'main', message: 'upload', files: Array.from({ length: n }, (_, i) => ({ operation: 'create', path: `assets/img/${n}-${i}.jpg`, content: Buffer.from([0xff, 0xd8, i]).toString('base64') })) }),
   });
-  const before = hub.requests.length;
-  assert.equal((await upload(30)).status, 201);
-  const used = hub.requests.length - before;
-  assert.ok(used <= 50, `${used} requests`);
+  const used = async (n) => {
+    const before = hub.requests.length;
+    assert.equal((await upload(n)).status, 201);
+    return hub.requests.length - before;
+  };
+  assert.equal(await used(30), 43);
+  // Once somebody has signed out, the list of ended sessions is read as well.
+  const other = await (await call('/api/werft/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@test', password: 'admin-password' }) })).json();
+  assert.equal((await call('/api/werft/session', { method: 'DELETE', headers: { authorization: `token ${other.access_token}` } })).status, 200);
+  assert.equal(await used(29) + 1, 47);
   const refused = await upload(31);
   assert.equal(refused.status, 413);
   assert.match((await refused.json()).message, /höchstens 30/);

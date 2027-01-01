@@ -859,9 +859,10 @@ use a second token limited to actions, kept the same way: two requests for a new
 Limits of the free plan that apply: Pages Functions share the Workers free plan's daily request
 quota, with 50 outgoing requests and 10 ms CPU time per request. The gateway reads up to 100 content
 files in one GraphQL request and sends text files with the commit; each image costs one request, so
-one save takes at most 30 files (30 images measured at 39 requests against a stand-in GitHub, 42
-with the GitHub App's token requests). Signing in hashes the password with
-PBKDF2 (100,000 iterations, the most Workers allow); on this machine that takes about 22 ms in Node.
+one save takes at most 30 files (30 images measured against a stand-in GitHub on a new instance with
+the GitHub App: 43 requests, 47 once there is a list of ended sessions). Signing in hashes the
+password with PBKDF2 (100,000 iterations, the most Workers allow); on this machine that takes about
+22 ms in Node.
 On the free plan, measured on 17 October 2026 with werft 0.4.0 (inselsalon.pages.dev, Cloudflare's
 analytics): a sign-in took 16–18 ms CPU time and went through, as did every other request (opening
 the editor, saving, form submissions, up to 16 ms), with no errors. Cloudflare tolerated the excess
