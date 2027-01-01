@@ -117,7 +117,9 @@ export function fakeGitHub({ owner = 'o', repo = 'r', api = 'https://api.github.
           continue;
         }
         const sha = objects.get(commit) && flatten(objects.get(commit).tree).get(rest.join(':'));
-        result[`f${key.slice(1)}`] = sha ? { __typename: 'Blob', text: Buffer.from(objects.get(sha).data, 'base64').toString(), isBinary: false, isTruncated: false } : null;
+        const data = sha && Buffer.from(objects.get(sha).data, 'base64');
+        const isBinary = !!data && data.includes(0);
+        result[`f${key.slice(1)}`] = sha ? { __typename: 'Blob', text: isBinary ? null : data.toString(), isBinary, isTruncated: false } : null;
       }
       return json({ data: { repository: result } });
     }

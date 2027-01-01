@@ -30,9 +30,23 @@ const encodeBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; 
 export function githubStorage({ owner, repo, token, auth = async () => ({ token }), dir = '', api = 'https://api.github.com', fetch: request = globalThis.fetch.bind(globalThis) }) {
   const prefix = dir.replace(/^\/+|\/+$/g, '');
   const full = (p) => (prefix ? `${prefix}/${p}` : p);
+  // The caches hold results, never a promise that is still pending: on Cloudflare Workers a promise
+  // belongs to the request that made it, and once that request has ended (its browser went away)
+  // every other request waiting for it fails. So requests that come at the same time each ask GitHub.
   const commits = new Map();
   const trees = new Map();
   const blobs = new Map();
+  const keep = (cache, key, value, limit) => {
+    cache.set(key, value);
+    if (cache.size > limit) cache.delete(cache.keys().next().value);
+    return value;
+  };
+  // The credentials for several calls at the same time: each asking for its own would get a token of
+  // its own when the current one has just run out, and a request has 50 calls in all.
+  const held = async () => {
+    const own = await auth();
+    return async () => own;
+  };
 
   async function gh(path, { method = 'GET', body, root = `/repos/${owner}/${repo}`, credentials = auth } = {}) {
     const { token: bearer } = await credentials();
@@ -49,8 +63,7 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   }
 
   async function commitObject(sha) {
-    if (!commits.has(sha)) commits.set(sha, gh(`/git/commits/${sha}`).then((r) => r.data).catch((e) => { commits.delete(sha); throw e; }));
-    return commits.get(sha);
+    return commits.get(sha) ?? keep(commits, sha, (await gh(`/git/commits/${sha}`)).data, 500);
   }
 
   async function head(branch) {
@@ -60,34 +73,26 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   }
 
   // The site directory's files at a commit, from the directory's tree (recursive, one request).
-  function tree(sha) {
-    if (!trees.has(sha)) {
-      trees.set(sha, (async () => {
-        let treeSha = (await commitObject(sha)).tree.sha;
-        for (const segment of prefix ? prefix.split('/') : []) {
-          const entry = (await gh(`/git/trees/${treeSha}`)).data.tree.find((e) => e.path === segment && e.type === 'tree');
-          if (!entry) return [];
-          treeSha = entry.sha;
-        }
-        const { data } = await gh(`/git/trees/${treeSha}?recursive=1`);
-        if (data.truncated) throw new Error('The site directory has too many files for one GitHub tree request.');
-        return data.tree.filter((e) => e.type === 'blob').map(({ path, mode, sha: blob, size }) => ({ path, mode, type: 'blob', sha: blob, size }));
-      })().catch((e) => { trees.delete(sha); throw e; }));
-      if (trees.size > 20) trees.delete(trees.keys().next().value);
+  async function tree(sha) {
+    return trees.get(sha) ?? keep(trees, sha, await filesAt(sha), 20);
+  }
+  async function filesAt(sha) {
+    let treeSha = (await commitObject(sha)).tree.sha;
+    for (const segment of prefix ? prefix.split('/') : []) {
+      const entry = (await gh(`/git/trees/${treeSha}`)).data.tree.find((e) => e.path === segment && e.type === 'tree');
+      if (!entry) return [];
+      treeSha = entry.sha;
     }
-    return trees.get(sha);
+    const { data } = await gh(`/git/trees/${treeSha}?recursive=1`);
+    if (data.truncated) throw new Error('The site directory has too many files for one GitHub tree request.');
+    return data.tree.filter((e) => e.type === 'blob').map(({ path, mode, sha: blob, size }) => ({ path, mode, type: 'blob', sha: blob, size }));
   }
 
   async function read(sha, path) {
     const entry = (await tree(sha)).find((e) => e.path === path);
-    if (!entry) return null;
-    if (!blobs.has(entry.sha)) {
-      const { data } = await gh(`/git/blobs/${entry.sha}`);
-      blobs.set(entry.sha, decodeBase64(data.content));
-      if (blobs.size > 500) blobs.delete(blobs.keys().next().value);
-    }
-    return blobs.get(entry.sha);
+    return entry ? blobs.get(entry.sha) ?? loadBlob(entry.sha) : null;
   }
+  const loadBlob = async (sha, credentials) => keep(blobs, sha, decodeBase64((await gh(`/git/blobs/${sha}`, { credentials })).data.content), 500);
 
   async function objectsAt(expressions, selection) {
     const aliases = expressions.map((_, i) => `e${i}`);
@@ -106,16 +111,24 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   async function readMany(sha, paths) {
     const files = await tree(sha);
     const entries = paths.map((p) => files.find((e) => e.path === p) ?? null);
-    const missing = [...new Set(entries.filter((e) => e && !blobs.has(e.sha)).map((e) => e.path))];
-    for (let i = 0; i < missing.length; i += 100) {
-      const chunk = missing.slice(i, i + 100);
-      const objects = await objectsAt(chunk.map((p) => `${sha}:${full(p)}`), '... on Blob { text isBinary isTruncated }');
-      chunk.forEach((p, j) => {
+    // Held here as well: the caches may let go of a file while others are still on their way.
+    const found = new Map(entries.filter((e) => e && blobs.has(e.sha)).map((e) => [e.sha, blobs.get(e.sha)]));
+    const missing = () => [...new Map(entries.filter((e) => e && !found.has(e.sha)).map((e) => [e.sha, e])).values()];
+    const wanted = missing();
+    for (let i = 0; i < wanted.length; i += 100) {
+      const chunk = wanted.slice(i, i + 100);
+      const objects = await objectsAt(chunk.map((e) => `${sha}:${full(e.path)}`), '... on Blob { text isBinary isTruncated }');
+      chunk.forEach((e, j) => {
         const blob = objects[j];
-        if (blob && blob.text != null && !blob.isBinary && !blob.isTruncated) blobs.set(entries.find((e) => e?.path === p).sha, new TextEncoder().encode(blob.text));
+        if (blob && blob.text != null && !blob.isBinary && !blob.isTruncated) found.set(e.sha, keep(blobs, e.sha, new TextEncoder().encode(blob.text), 500));
       });
     }
-    return Promise.all(entries.map((e) => (e ? read(sha, e.path) : null)));
+    const rest = missing();
+    if (rest.length) {
+      const credentials = await held();
+      await Promise.all(rest.map(async (e) => found.set(e.sha, await loadBlob(e.sha, credentials))));
+    }
+    return entries.map((e) => (e ? found.get(e.sha) : null));
   }
 
   // Moves a branch to a commit that does not follow from its head, only if the head is still `from`.
@@ -138,27 +151,28 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
     const wrong = changes.find((c) => !validPath(c.path));
     if (wrong) throw Object.assign(new Error(`Invalid path ${JSON.stringify(wrong.path)}`), { status: 422 });
     const base = parent && await commitObject(parent);
+    const credentials = await held();
     const entries = await Promise.all(changes.map(async ({ path, data }) => {
       if (!data) return { path: full(path), mode: '100644', type: 'blob', sha: null };
       const text = asText(data);
       if (text != null) return { path: full(path), mode: '100644', type: 'blob', content: text, id: await blobId(data) };
-      const { data: blob } = await gh('/git/blobs', { method: 'POST', body: { content: encodeBase64(data), encoding: 'base64' } });
+      const { data: blob } = await gh('/git/blobs', { method: 'POST', body: { content: encodeBase64(data), encoding: 'base64' }, credentials });
       return { path: full(path), mode: '100644', type: 'blob', sha: blob.sha };
     }));
-    const { data: newTree } = await gh('/git/trees', { method: 'POST', body: { ...(base && { base_tree: base.tree.sha }), tree: entries.map(({ id, ...e }) => e) } });
+    const { data: newTree } = await gh('/git/trees', { method: 'POST', body: { ...(base && { base_tree: base.tree.sha }), tree: entries.map(({ id, ...e }) => e) }, credentials });
     const date = new Date().toISOString();
-    const { committer } = await auth();
-    const { data: created } = await gh('/git/commits', { method: 'POST', body: { message, tree: newTree.sha, parents: parent && !squash ? [parent] : [], author: { ...author, date }, ...(committer && { committer: { ...committer, date } }) } });
+    const { committer } = await credentials();
+    const { data: created } = await gh('/git/commits', { method: 'POST', body: { message, tree: newTree.sha, parents: parent && !squash ? [parent] : [], author: { ...author, date }, ...(committer && { committer: { ...committer, date } }) }, credentials });
     try {
-      if (!parent) await gh('/git/refs', { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: created.sha } });
+      if (!parent) await gh('/git/refs', { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: created.sha }, credentials });
       else if (squash) await replaceRef(branch, parent, created.sha);
-      else await gh(`/git/refs/heads/${encodeURIComponent(branch)}`, { method: 'PATCH', body: { sha: created.sha, force: false } });
+      else await gh(`/git/refs/heads/${encodeURIComponent(branch)}`, { method: 'PATCH', body: { sha: created.sha, force: false }, credentials });
     } catch (e) {
       // Not a fast-forward, or the branch exists already: someone saved in between.
       if (e.github === 422 || e.github === 409) throw Object.assign(new Error('The branch has moved on.'), { status: 409 });
       throw e;
     }
-    commits.set(created.sha, Promise.resolve(created));
+    keep(commits, created.sha, created, 500);
     const blobsByPath = Object.fromEntries(entries.filter((e) => e.sha || e.id).map((e) => [prefix ? e.path.slice(prefix.length + 1) : e.path, e.sha ?? e.id]));
     return { sha: created.sha, date: created.committer?.date ?? date, blobs: blobsByPath };
   }
@@ -184,11 +198,9 @@ export function githubStorage({ owner, repo, token, auth = async () => ({ token 
   async function contains(a, b) {
     if (a === b) return true;
     const key = `${a}...${b}`;
-    if (!ancestry.has(key)) {
-      ancestry.set(key, gh(`/compare/${a}...${b}?per_page=1`).then((r) => ['identical', 'ahead'].includes(r.data.status), (e) => { ancestry.delete(key); if (e.github === 404) return false; throw e; }));
-      if (ancestry.size > 100) ancestry.delete(ancestry.keys().next().value);
-    }
-    return ancestry.get(key);
+    if (ancestry.has(key)) return ancestry.get(key);
+    const status = await gh(`/compare/${a}...${b}?per_page=1`).then((r) => r.data.status, (e) => { if (e.github === 404) return null; throw e; });
+    return status === null ? false : keep(ancestry, key, ['identical', 'ahead'].includes(status), 100);
   }
 
   // A workflow's runs for a commit on a branch, newest first, without those of pull requests (which
