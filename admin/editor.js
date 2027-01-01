@@ -6,7 +6,7 @@
 // menus, images, submissions, users, the account) fills the panel's whole width. Changes stay in the
 // browser until "Speichern", which stores every changed file in one commit through the gateway and
 // then follows the site's build until the change is online.
-import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName } from 'werft/schema';
+import { schema as adminSchema, schemaForContent, validateField, validateFields, visibleLength, allowsSection, canShiftSections, isFixedSection, nextFormFieldName, changesPageFrame, fixedPageBlocks } from 'werft/schema';
 import { createContext, mediaPaths, markdown, raw, escape, imageSize, isPublic, isExpired } from 'werft';
 import { downscale, downscaleTarget, maxSize, replaceEverywhere, picturesOf } from 'werft/images';
 import { isImage, matchesMediaType, mediaAccept, mediaLimitMB, mediaMaxBytes, mediaType, MAX_MEDIA_BYTES } from 'werft/media';
@@ -193,6 +193,13 @@ function dataOf(source) {
 }
 // A copy that was not changed is no change.
 const unchangedCopy = (path, f) => f.saved === null && f.data !== null && copies.has(path) && holds(f.data, copies.get(path));
+// Whether the user may save `data` in place of an entry: with the theme's `fixedPages`, an editor's page
+// keeps its structure and settings, also when an earlier or kept version differs in them.
+const fixedBlocks = me.role === 'editor' ? fixedPageBlocks(theme) : undefined;
+function mayReplace(source, data) {
+  const saved = files.get(fileOf(source))?.saved;
+  return !fixedBlocks || !source.startsWith('page:') || (!!saved && !changesPageFrame(JSON.parse(saved), data, fixedBlocks));
+}
 // The gateway supplies the edit decision for existing posts with ownership restrictions.
 function canEditEntry(source) {
   if (isPost(source)) {
@@ -2858,8 +2865,10 @@ const app = {
   savedText: (source) => files.get(fileOf(source))?.saved ?? null,
   // The file's content as it will be saved (for a language's settings: what differs).
   fileData: (source) => { syncViews(); return files.get(fileOf(source))?.data ?? null; },
+  mayReplace,
+  mayCreate: (source) => !!modules.get(source.split(':')[0])?.create,
   // For a page the editor's language lacks: the language it exists in, to translate it from.
-  translatableFrom: (source) => source.startsWith('page:') && modules.get('page').create && !dataOf(source) && languages.find((l) => l !== lang && slugsIn('pages', l).includes(source.slice(5))),
+  translatableFrom: (source) => source.startsWith('page:') && !dataOf(source) && languages.find((l) => l !== lang && slugsIn('pages', l).includes(source.slice(5))),
   translate, languageName, addressCard, duplicate, findDeleted, restoreDeleted,
   snapshot, pushUndo: (snap) => { undoStack.push(snap); if (undoStack.length > 100) undoStack.shift(); redoStack.length = 0; },
   // After a change in a form: the top bar at once, the page as soon as typing pauses.
@@ -2899,7 +2908,7 @@ const app = {
 const live = liveWatch({ api, toast, el, button, banner: $('#ve-banner'), onChange: () => drawBar() });
 const revisions = createRevisions({
   api, el, button, files, fileOf, changedPaths, confirmDialog, toast, change, placesOf, conflict: conflictOf,
-  canEdit: canEditEntry, drawBar,
+  canEdit: canEditEntry, mayReplace, drawBar,
   uploadsIn: (path) => pendingUploads().filter(([image]) => entriesWith(image).some(([p]) => p === path)),
   // A kept version is shown on any device, so its images go into the library now.
   async saveUploads(list) {

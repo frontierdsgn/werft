@@ -70,5 +70,6 @@ test('the editor offers the sections as they are', () => {
   assert.ok(isFixedSection(sections, before.sections[0]));
   assert.ok(!allowsSection(sections, 'text') && !canShiftSections(sections, before.sections, 0, 1));
   assert.deepEqual(sections.types.find((t) => t.name === 'lines').fields, []);
+  assert.deepEqual(sections.types.find((t) => t.name === 'pattern').fields, []);
   assert.ok(schema({ ...options, role: 'administrator' }).collections.find((c) => c.name === 'pages').fieldsFor(before).length > 1);
 });

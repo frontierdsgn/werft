@@ -829,8 +829,8 @@ export function createGateway(options) {
   const PREVIEW_DAYS = [1, 7, 30];
   const previewURL = async (id, link) => `${PREFIX}/preview/${await signToken(secret, { typ: 'preview', id, path: link.path, exp: link.exp })}`;
 
-  // The key of the reason the user may not, or null.
-  async function mayChange(user, path) {
+  // The key of the reason the user may not, or null. `data`: what the entry is to become, for a change kept for later.
+  async function mayChange(user, path, data) {
     if (!previewTarget(path, site)) return 'preview.onlyEntries';
     const head = await storage.head(branch);
     const bytes = await storage.read(head.sha, path);
@@ -838,7 +838,8 @@ export function createGateway(options) {
     const text = decoder.decode(bytes);
     const ownPostsOnly = ['author', 'contributor'].includes(user.role);
     const creator = ownPostsOnly ? await storage.creator(branch, path) : null;
-    return denial(user, { operation: 'update', path, text, creator }, site);
+    const next = user.role === 'editor' && data !== undefined ? JSON.stringify(data) : text;
+    return denial(user, { operation: 'update', path, text: next, before: text, creator }, site);
   }
 
   async function previewsApi(request, url, user) {

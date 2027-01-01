@@ -86,11 +86,11 @@ export function createSidebar(editor) {
       // Pages of other languages this one lacks, offered as a copy to translate.
       const untranslated = [...new Set(languages.filter((l) => l !== lang).flatMap((l) => slugsIn('pages', l)))].filter((slug) => !slugsIn('pages').includes(slug))
         .map((slug) => ({ slug, data: { title: titleOf('pages', slug) } })).sort(order);
-      if (untranslated.length) {
+      if (untranslated.length && modules.get('page').create) {
         sections.push(group(t('untranslated'), el('p', { className: 've-hint' }, t('untranslated.hint', { language: languageName(lang) })),
           el('ul', {}, ...untranslated.map(({ slug, data }) => {
             const row = entry(`page:${slug}`, data.title, slug === 'index' ? t('page.home') : '');
-            if (modules.get('page').create) row.append(button(t('translate'), t('translate.title', { title: data.title, language: languageName(lang) }), () => editor.translate(slug), 've-tool'));
+            row.append(button(t('translate'), t('translate.title', { title: data.title, language: languageName(lang) }), () => editor.translate(slug), 've-tool'));
             return row;
           }))));
       }

@@ -19,8 +19,8 @@ const decoder = new TextDecoder();
 const parse = (bytes) => { try { return JSON.parse(decoder.decode(bytes)); } catch { return null; } };
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// branch: where they are kept; content: the branch of the site. mayChange(user, path): null, or why
-// the user may not change the live entry (the same check as for a preview link).
+// branch: where they are kept; content: the branch of the site. mayChange(user, path, data): null, or why
+// the user may not change the live entry (to `data`) (the same check as for a preview link).
 export function revisions({ storage, branch, content, site, now, mayChange }) {
   const refuse = (status, key, values) => { throw Object.assign(new Error(key), { refused: { status, key, values } }); };
 
@@ -72,7 +72,7 @@ export function revisions({ storage, branch, content, site, now, mayChange }) {
     const { path, id = null, data } = body;
     if (!validPath(path) || !previewTarget(path, site)) refuse(422, 'revision.onlyEntries');
     if (id !== null && typeof id !== 'string') refuse(422, 'unknownAction');
-    const reason = await mayChange(user, path);
+    const reason = await mayChange(user, path, body.discard === true ? undefined : data);
     if (reason) refuse(403, reason);
     if (body.discard === true) {
       await write(user, path, id, `Zurückgestellte Änderungen verworfen: ${path}`);
